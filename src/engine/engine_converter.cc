@@ -269,6 +269,7 @@ bool EngineConverter::Convert(const composer::Composer& composer,
   typing_correction_offered_ = false;
   sentence_typo_pool_.clear();
   sentence_typo_pool_key_.clear();
+  sentence_typo_pool_can_learn_ = false;
 
   DCHECK(request_);
   DCHECK(config_);
@@ -934,7 +935,7 @@ void EngineConverter::Commit(const composer::Composer& composer,
     ResetState();
     return;
   }
-  MaybeLearnTypingCorrection(composer);
+  MaybeLearnTypingCorrection(composer, context);
 
   for (size_t i = 0; i < segments_.conversion_segments_size();
        i += GetSegmentSpan(i)) {
@@ -1317,6 +1318,27 @@ size_t TrailingAsciiLetters(absl::string_view preedit) {
   return n;
 }
 
+// Mozlumi: the learned typos (the typo habits and the fixes the user typed
+// again) follow the rules of Mozc's user history. They are not even read in
+// incognito mode or when learning is off (NO_HISTORY).
+bool CanUseLearnedTypos(const config::Config& config,
+                        const commands::Request& request) {
+  return !config.incognito_mode() && !request.is_incognito_mode() &&
+         config.history_learning_level() != config::Config::NO_HISTORY;
+}
+
+// Only the default learning level learns, and never from private input or
+// password fields.
+bool CanLearnTypos(const config::Config& config,
+                   const commands::Request& request,
+                   const commands::Context& context,
+                   const composer::Composer& composer) {
+  return CanUseLearnedTypos(config, request) &&
+         config.history_learning_level() == config::Config::DEFAULT_HISTORY &&
+         !context.is_private_input() &&
+         composer.GetInputFieldType() != commands::Context::PASSWORD;
+}
+
 }  // namespace
 
 bool EngineConverter::AddDanglingRomajiFix(const composer::Composer& composer,
@@ -1347,8 +1369,12 @@ bool EngineConverter::AddDanglingRomajiFix(const composer::Composer& composer,
                absl::string_view(raw).substr(0, fixed_prefix);
   });
   prediction::TypoHabitStore* habits = prediction::TypoHabitStore::Get();
-  for (prediction::RomanTypoCandidate& c : candidates) {
-    c.cost = std::max(0.0f, c.cost + habits->CostAdjustment(c.edit));
+  const bool learn_typos =
+      CanLearnTypos(*config_, *request_, context, composer);
+  if (CanUseLearnedTypos(*config_, *request_)) {
+    for (prediction::RomanTypoCandidate& c : candidates) {
+      c.cost = std::max(0.0f, c.cost + habits->CostAdjustment(c.edit));
+    }
   }
   std::stable_sort(candidates.begin(), candidates.end(),
                    [](const prediction::RomanTypoCandidate& a,
@@ -1433,7 +1459,9 @@ bool EngineConverter::AddDanglingRomajiFix(const composer::Composer& composer,
     candidate->display_value.clear();
     // The fix becomes the visible one; the typed text stays second.
     top_segment->insert_candidate(0, std::move(candidate));
-    habits->Remember(raw, key, fix.edit);
+    if (learn_typos) {
+      habits->Remember(raw, key, fix.edit);
+    }
     ++added;
   }
   if (added == 0) {
@@ -1473,11 +1501,17 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
   // (TypoSelfFixStore, learned by the session). They are offered first, even
   // when the typed text converts naturally (一寸 for "issunn" meant as 一瞬).
   constexpr size_t kMaxLearnedFixes = 2;
+  const bool use_learned_typos = CanUseLearnedTypos(*config_, *request_);
+  const bool learn_typos =
+      CanLearnTypos(*config_, *request_, context, composer);
   const std::string typed_value = SentenceValue(segments_);
   std::vector<SentenceTypoCandidate> learned;
-  for (const prediction::TypoSelfFixStore::Fix& f :
-       prediction::TypoSelfFixStore::Get()->FindFixes(composer.GetRawString(),
-                                                      kMaxLearnedFixes)) {
+  std::vector<prediction::TypoSelfFixStore::Fix> self_fixes;
+  if (use_learned_typos) {
+    self_fixes = prediction::TypoSelfFixStore::Get()->FindFixes(
+        composer.GetRawString(), kMaxLearnedFixes);
+  }
+  for (const prediction::TypoSelfFixStore::Fix& f : self_fixes) {
     std::optional<SentenceTypoCandidate> c = ConvertSentenceTypoFix(
         *converter_, composer, f.romaji, *request_, *config_, context,
         conversion_preferences_.use_history, options);
@@ -1497,7 +1531,8 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
   prediction::TypoHabitStore* habits = prediction::TypoHabitStore::Get();
   const SentenceTypoAnalysis analysis = AnalyzeSentenceTypos(
       *converter_, composer, segments_, *request_, *config_, context,
-      conversion_preferences_.use_history, options, habits);
+      conversion_preferences_.use_history, options,
+      use_learned_typos ? habits : nullptr);
   const std::vector<size_t> offers =
       RankSentenceTypoOffers(analysis, decision, kMaxOffers);
 
@@ -1552,6 +1587,7 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
       sentence_typo_pool_.push_back(std::move(fix));
     }
     sentence_typo_pool_key_ = sentence_typo_pool_.empty() ? "" : typed_key;
+    sentence_typo_pool_can_learn_ = learn_typos;
   }
 
   if (offers.empty() && learned.empty()) {
@@ -1599,7 +1635,7 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
     top_segment->insert_candidate(
         std::min<int>(position, static_cast<int>(top_segment->candidates_size())),
         std::move(candidate));
-    if (fix.edit != "learned") {
+    if (learn_typos && fix.edit != "learned") {
       habits->Remember(raw, fix.key, fix.edit);
     }
     ++position;
@@ -1619,11 +1655,11 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
 }
 
 void EngineConverter::MaybeLearnTypingCorrection(
-    const composer::Composer& composer) {
-  // Mozlumi: nothing is learned in incognito mode or in password fields.
-  if (!config_->use_typing_correction() || config_->incognito_mode() ||
-      request_->is_incognito_mode() ||
-      composer.GetInputFieldType() == commands::Context::PASSWORD ||
+    const composer::Composer& composer, const commands::Context& context) {
+  // Mozlumi: nothing is learned in incognito mode, in private input, in
+  // password fields, or unless the learning level is the default one.
+  if (!config_->use_typing_correction() ||
+      !CanLearnTypos(*config_, *request_, context, composer) ||
       segments_.conversion_segments_size() == 0) {
     return;
   }
@@ -1717,7 +1753,8 @@ int EngineConverter::ReplaceSentenceTypoFixes(
         std::min<int>(position,
                       static_cast<int>(top_segment->candidates_size())),
         std::move(candidate));
-    if (!raw_string.empty() && !choice.edit.empty()) {
+    if (sentence_typo_pool_can_learn_ && !raw_string.empty() &&
+        !choice.edit.empty()) {
       habits->Remember(raw_string, choice.key, choice.edit);
     }
     ++position;
@@ -1984,7 +2021,7 @@ bool EngineConverter::CommitSuggestionInternal(
     // just after the committed segment.
     DCHECK_GT(segments_.conversion_segments_size(), 0);
   } else {
-    MaybeLearnTypingCorrection(composer);
+    MaybeLearnTypingCorrection(composer, context);
     // Not partial suggestion so let's reset the state.
     if (!converter_->CommitSegmentValue(&segments_, 0,
                                         GetCandidateIndexForConverter(0))) {
@@ -2751,6 +2788,7 @@ void EngineConverter::ResetState() {
   typing_correction_offered_ = false;
   sentence_typo_pool_.clear();
   sentence_typo_pool_key_.clear();
+  sentence_typo_pool_can_learn_ = false;
   state_ = COMPOSITION;
   segment_index_ = 0;
   previous_suggestions_.clear();

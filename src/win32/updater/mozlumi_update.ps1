@@ -531,6 +531,17 @@ function Save-WebFile([string]$Url, [string]$Path, [long]$Total, [long]$MaxBytes
 # --------------------------------------------------------------------------
 # The check
 
+# Removes the lock folder. It is always empty, and it is in LocalLow, where
+# programs with a low integrity level can write too. So it is removed without
+# going into it (Remove-Item -Recurse could go into a junction placed there
+# and delete what it points to). A folder that is not empty stays.
+function Remove-LockDir([string]$Path) {
+  try {
+    [IO.Directory]::Delete($Path, $false)
+  } catch {
+  }
+}
+
 # The same folder as SystemUtil::GetUserProfileDirectory():
 # %USERPROFILE%\AppData\LocalLow\Mozlumi.
 function Get-StateDir {
@@ -605,7 +616,7 @@ function Invoke-Check {
     if ((Test-Path -LiteralPath $lockDir) -and
         (Get-Item -LiteralPath $lockDir).LastWriteTimeUtc -lt
             [DateTime]::UtcNow.AddDays(-1)) {
-      Remove-Item -LiteralPath $lockDir -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-LockDir $lockDir
     }
     return 0
   }
@@ -759,7 +770,7 @@ function Invoke-Check {
     if ($null -ne $workDir) {
       Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
     }
-    Remove-Item -LiteralPath $lockDir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-LockDir $lockDir
   }
 }
 

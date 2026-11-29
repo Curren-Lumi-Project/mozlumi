@@ -166,6 +166,13 @@ int TypoHabitStore::Count(std::string_view edit) const {
   return it == counts_.end() ? 0 : it->second;
 }
 
+void TypoHabitStore::Clear() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  counts_.clear();
+  recent_.clear();
+  SaveLocked();
+}
+
 void TypoHabitStore::LoadLocked() {
   counts_.clear();
   if (path_.empty()) {

@@ -127,6 +127,12 @@ std::vector<TypoSelfFixStore::Fix> TypoSelfFixStore::FindFixes(
   return result;
 }
 
+void TypoSelfFixStore::Clear() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  fixes_.clear();
+  SaveLocked();
+}
+
 void TypoSelfFixStore::LoadLocked() {
   fixes_.clear();
   if (path_.empty()) {

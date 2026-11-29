@@ -56,6 +56,24 @@ TEST(TypoSelfFixStoreTest, LearnFindAndSave) {
   EXPECT_TRUE(store.FindFixes("kyouhaame", 2).empty());
 }
 
+// Mozlumi (Build 69): clearing the learning forgets the fixes, also in the
+// file.
+TEST(TypoSelfFixStoreTest, ClearForgetsEverything) {
+  TempDirectory temp_dir = testing::MakeTempDirectoryOrDie();
+  const std::string path =
+      FileUtil::JoinPath(temp_dir.path(), "typo_self_fixes.tsv");
+  {
+    TypoSelfFixStore store(path);
+    ASSERT_TRUE(
+        store.Learn("issunnnodekigotodatta", "issyunnnodekigotodatta"));
+    ASSERT_FALSE(store.FindFixes("sorehaissunnnokotodesita", 2).empty());
+    store.Clear();
+    EXPECT_TRUE(store.FindFixes("sorehaissunnnokotodesita", 2).empty());
+  }
+  TypoSelfFixStore loaded(path);
+  EXPECT_TRUE(loaded.FindFixes("sorehaissunnnokotodesita", 2).empty());
+}
+
 // Mozlumi: the profile path may contain non-ASCII characters (e.g. a user name
 // in Japanese).
 TEST(TypoSelfFixStoreTest, SavesUnderNonAsciiDirectory) {
