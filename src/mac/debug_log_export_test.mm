@@ -6,6 +6,9 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <cstdint>
 #include <string>
 
@@ -58,6 +61,34 @@ TEST(DebugLogExportTest, ReturnsFalseWithoutLogs) {
   std::string bundle;
   EXPECT_FALSE(
       BuildDebugLogBundle(MakeTempDirectory(), "version: test\n", &bundle));
+}
+
+// Mozlumi (Build 69): a symbolic link is not followed, so no other file goes
+// into the log.
+TEST(DebugLogExportTest, DoesNotFollowSymbolicLinks) {
+  const std::string dir = MakeTempDirectory();
+  const std::string other = MakeTempDirectory() + "/other.txt";
+  WriteFile(other, "not a log");
+  ASSERT_EQ(symlink(other.c_str(), (dir + "/zenz_debug.log").c_str()), 0);
+  WriteFile(dir + "/candidate_position.log", "position data");
+
+  std::string bundle;
+  ASSERT_TRUE(BuildDebugLogBundle(dir, "version: test\n", &bundle));
+  EXPECT_EQ(bundle.find("not a log"), std::string::npos);
+  EXPECT_EQ(bundle.find("===== zenz_debug.log "), std::string::npos);
+  EXPECT_NE(bundle.find("position data"), std::string::npos);
+}
+
+// Mozlumi (Build 69): a FIFO is skipped without waiting for a writer.
+TEST(DebugLogExportTest, SkipsFifoWithoutWaiting) {
+  const std::string dir = MakeTempDirectory();
+  ASSERT_EQ(mkfifo((dir + "/zenz_debug.log").c_str(), 0600), 0);
+  WriteFile(dir + "/candidate_position.log", "position data");
+
+  std::string bundle;
+  ASSERT_TRUE(BuildDebugLogBundle(dir, "version: test\n", &bundle));
+  EXPECT_EQ(bundle.find("===== zenz_debug.log "), std::string::npos);
+  EXPECT_NE(bundle.find("position data"), std::string::npos);
 }
 
 TEST(DebugLogExportTest, OnlyThePrivateKeyCanReadTheFile) {

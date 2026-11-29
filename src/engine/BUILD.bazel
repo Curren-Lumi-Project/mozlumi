@@ -220,6 +220,8 @@ mozc_cc_library(
         "//data_manager",
         "//dictionary:user_dictionary",
         "//prediction:predictor",
+        "//prediction:typo_habit_store",
+        "//prediction:typo_self_fix_store",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "//protocol:engine_builder_cc_proto",

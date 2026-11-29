@@ -131,6 +131,9 @@ class SessionTestPeer : testing::TestPeer<Session> {
   PEER_METHOD(AttachCachedLiveConversionSuggestionCandidateWindow);
   PEER_METHOD(OutputCurrentLiveConversionWithZenzPending);
   PEER_METHOD(RestoreDeferredZenzLivePresentationForEditing);
+  PEER_METHOD(GetZenzContextView);
+  PEER_METHOD(UpdateRecentCommitContext);
+  PEER_METHOD(RecentCommitGet);
 
   PEER_VARIABLE(context_);
   PEER_VARIABLE(undo_contexts_);
@@ -5245,6 +5248,51 @@ TEST_F(SessionTest, LiveConversionPreservesClientContext) {
   command.Clear();
   ASSERT_TRUE(session_peer.MaybeStartLiveConversion(&command));
   EXPECT_TRUE(command.output().live_conversion());
+}
+
+// Mozlumi (Build 69): text committed in incognito mode or in private input is
+// neither kept nor reused as the AI context of the next conversion.
+TEST_F(SessionTest, RecentCommitContextIsNotKeptInIncognitoOrPrivateInput) {
+  MockEngine engine;
+  std::shared_ptr<MockConverter> backend = CreateEngineConverterMock(&engine);
+  Session session(engine);
+  SessionTestPeer session_peer(session);
+  InitSessionToPrecomposition(&session);
+  config::Config config;
+  config::ConfigHandler::GetDefaultConfig(&config);
+  session.SetConfig(config);
+
+  commands::Command commit;
+  commit.mutable_output()->mutable_result()->set_value("ひみつ");
+
+  // Normally, the committed text is the context of the next conversion.
+  session_peer.UpdateRecentCommitContext(commit, ImeContext::COMPOSITION,
+                                         false);
+  EXPECT_EQ(session_peer.RecentCommitGet(absl::Now()), "ひみつ");
+  EXPECT_EQ(session_peer.GetZenzContextView(nullptr).preceding_text,
+            "ひみつ");
+
+  // Incognito mode does not reuse it, does not keep new text, and forgets
+  // the text kept before.
+  config.set_incognito_mode(true);
+  session.SetConfig(config);
+  EXPECT_EQ(session_peer.GetZenzContextView(nullptr).preceding_text, "");
+  session_peer.UpdateRecentCommitContext(commit, ImeContext::COMPOSITION,
+                                         false);
+  EXPECT_EQ(session_peer.RecentCommitGet(absl::Now()), "");
+  config.set_incognito_mode(false);
+  session.SetConfig(config);
+
+  // The same in private input.
+  session_peer.UpdateRecentCommitContext(commit, ImeContext::COMPOSITION,
+                                         false);
+  ASSERT_EQ(session_peer.RecentCommitGet(absl::Now()), "ひみつ");
+  session_peer.context_()->mutable_client_context()->set_is_private_input(
+      true);
+  EXPECT_EQ(session_peer.GetZenzContextView(nullptr).preceding_text, "");
+  session_peer.UpdateRecentCommitContext(commit, ImeContext::COMPOSITION,
+                                         false);
+  EXPECT_EQ(session_peer.RecentCommitGet(absl::Now()), "");
 }
 
 TEST_F(SessionTest, PostalLiveFirstSpaceSelectsExistingAddressCandidate) {

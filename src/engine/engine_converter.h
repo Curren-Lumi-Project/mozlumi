@@ -177,7 +177,8 @@ class EngineConverter : public EngineConverterInterface {
       const commands::Context& context) override;
   // Mozlumi: learns the user's typo habit when a corrected candidate is
   // committed.
-  void MaybeLearnTypingCorrection(const composer::Composer& composer);
+  void MaybeLearnTypingCorrection(const composer::Composer& composer,
+                                  const commands::Context& context);
   // Mozlumi: when the composition ends with romaji that could not become kana
   // (e.g. "よくやry" for "yokuyary"), puts the conversion of the most
   // plausible fix ("よくやる") first. Returns true if a fix was added.
@@ -527,6 +528,9 @@ class EngineConverter : public EngineConverterInterface {
   // for the session to score with Zenz, and the reading they fix.
   std::vector<SentenceTypoFixForZenz> sentence_typo_pool_;
   std::string sentence_typo_pool_key_;
+  // Mozlumi: whether the typos of that conversion may be learned (see
+  // CanLearnTypos() in engine_converter.cc).
+  bool sentence_typo_pool_can_learn_ = false;
 
   // Indicates whether config_ will be updated by the command candidate.
   converter::Candidate::Command updated_command_;

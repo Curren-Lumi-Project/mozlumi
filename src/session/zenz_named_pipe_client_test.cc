@@ -477,6 +477,31 @@ TEST(ZenzNamedPipeClientTest, OversizedPromptIsRejectedBeforePipeOpen) {
   EXPECT_EQ(response.debug, "prompt_too_large");
 }
 
+// Mozlumi (Build 69): a pipe name that is not a pipe on this computer is
+// rejected before anything is opened (a remote name would connect to that
+// server). ".invalid" is a reserved domain, never resolved.
+TEST(ZenzNamedPipeClientTest, NonLocalPipeNameIsRejectedBeforePipeOpen) {
+  for (const char* pipe_name :
+       {"\\\\remote.invalid\\pipe\\mozlumi_zenz_scorer",
+        "\\\\.\\pipe\\..\\mozlumi_zenz_scorer", "\\\\.\\pipe\\",
+        "\\\\.\\pipe\\..", "//./pipe/mozlumi_zenz_scorer",
+        "\\\\?\\pipe\\mozlumi_zenz_scorer", "C:\\mozlumi_zenz_scorer"}) {
+    SCOPED_TRACE(pipe_name);
+    ZenzLiveRequest request = MakeRequest(MakeTestPipeName(), 78);
+    request.pipe_name = pipe_name;
+
+    ZenzNamedPipeClient client(500);
+    const auto started = std::chrono::steady_clock::now();
+    const ZenzLiveResponse response = client.Convert(request);
+
+    EXPECT_FALSE(response.ok);
+    EXPECT_FALSE(response.timeout);
+    EXPECT_EQ(response.debug, "invalid_pipe_name");
+    EXPECT_LT(std::chrono::steady_clock::now() - started,
+              std::chrono::seconds(1));
+  }
+}
+
 #endif  // _WIN32
 
 #if !defined(_WIN32)

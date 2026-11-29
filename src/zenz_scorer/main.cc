@@ -1192,6 +1192,19 @@ bool HttpPostLlamaCompletionBody(
     return false;
   }
 
+  // Mozlumi: the scorer talks only to its own llama-server on this computer.
+  // A redirect (e.g. from another program that took the port) is never
+  // followed.
+  DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+  if (!WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY,
+                        &redirect_policy, sizeof(redirect_policy))) {
+    WinHttpCloseHandle(request);
+    WinHttpCloseHandle(connect);
+    WinHttpCloseHandle(session);
+    *debug = "winhttp_redirect_policy_failed";
+    return false;
+  }
+
   std::wstring headers = L"Content-Type: application/json; charset=utf-8\r\n";
   headers += L"Authorization: Bearer ";
   headers += Utf8ToWide(options.api_key);

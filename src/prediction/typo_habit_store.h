@@ -81,6 +81,10 @@ class TypoHabitStore {
 
   int Count(std::string_view edit) const;
 
+  // Mozlumi (Build 69): forgets everything learned, also in the file. Called
+  // when the user clears the learning ("学習履歴のクリア").
+  void Clear();
+
  private:
   struct Recent {
     std::string raw;

@@ -8235,8 +8235,10 @@ void ConfigDialog::ClearUserHistory() {
   if (QMessageBox::Ok !=
       QMessageBox::question(
           this, windowTitle(),
-          tr("This operation clears Mozc conversion learning, including "
-             "learning reflected from accepted Zenz results. Input history "
+          tr("This operation clears the conversion learning, including "
+             "learning reflected from accepted Zenz results, and the "
+             "learning of the typing correction (typo habits and retyped "
+             "fixes). Input history "
              "data and Zenz learning data itself are not cleared. To remove "
              "input history data, use \"Suggestion\" -> \"Clear all history\". "
              "To manage Zenz learning data, use "

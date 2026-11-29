@@ -109,6 +109,26 @@ TEST(TypoHabitStoreTest, SavesRepeatedlyUnderNonAsciiDirectory) {
   EXPECT_EQ(loaded.Count("s:iu"), 2);
 }
 
+// Mozlumi (Build 69): clearing the learning forgets the habits and the
+// remembered corrections, also in the file.
+TEST(TypoHabitStoreTest, ClearForgetsEverything) {
+  TempDirectory temp_dir = testing::MakeTempDirectoryOrDie();
+  const std::string path =
+      FileUtil::JoinPath(temp_dir.path(), "typo_habits.tsv");
+  {
+    TypoHabitStore store(path);
+    store.Remember("sunkai", "しんかい", "s:iu");
+    ASSERT_TRUE(store.LearnCommitted("sunkai", "しんかい"));
+    store.Remember("kqisya", "かいしゃ", "s:aq");
+    store.Clear();
+    EXPECT_EQ(store.Count("s:iu"), 0);
+    EXPECT_EQ(store.CostAdjustment("s:iu"), 0.0f);
+    EXPECT_FALSE(store.LearnCommitted("kqisya", "かいしゃ"));
+  }
+  TypoHabitStore loaded(path);
+  EXPECT_EQ(loaded.Count("s:iu"), 0);
+}
+
 }  // namespace
 }  // namespace prediction
 }  // namespace mozc

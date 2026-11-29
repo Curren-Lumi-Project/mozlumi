@@ -56,6 +56,10 @@ class TypoSelfFixStore {
   // Fixes for the romaji input `raw`, most frequent first.
   std::vector<Fix> FindFixes(std::string_view raw, size_t max_fixes) const;
 
+  // Mozlumi (Build 69): forgets everything learned, also in the file. Called
+  // when the user clears the learning ("学習履歴のクリア").
+  void Clear();
+
  private:
   void LoadLocked();
   void SaveLocked() const;

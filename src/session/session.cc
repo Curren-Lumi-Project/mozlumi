@@ -1249,6 +1249,17 @@ bool CanPersistZenzLearningFromInput(const ImeContext& context) {
          context.composer().GetInputFieldType() != commands::Context::PASSWORD;
 }
 
+// Mozlumi: the recently committed text is kept only in memory, for the AI
+// context of the next conversion. Still, text typed in incognito mode, in
+// private input (e.g. a private browser window on Windows) or in a password
+// field is neither kept nor reused.
+bool CanKeepRecentCommitContext(const ImeContext& context) {
+  return !context.GetConfig().incognito_mode() &&
+         !context.GetRequest().is_incognito_mode() &&
+         !context.client_context().is_private_input() &&
+         context.composer().GetInputFieldType() != commands::Context::PASSWORD;
+}
+
 bool CanRecordZenzFeedback(const ImeContext& context) {
   return context.GetConfig().use_zenz_feedback_recording() &&
          CanPersistZenzLearningFromInput(context);
@@ -8549,8 +8560,11 @@ void Session::UpdateSelfFixLearning(const commands::Command& command,
                                     ImeContext::State state_before,
                                     const std::string& raw_before) {
   // Same as the Zenz learning: not in incognito mode, private input or
-  // password fields.
+  // password fields. Like Mozc's user history, only the default learning
+  // level learns.
   if (!context_->GetConfig().use_typing_correction() ||
+      context_->GetConfig().history_learning_level() !=
+          config::Config::DEFAULT_HISTORY ||
       !CanPersistZenzLearningFromInput(*context_)) {
     self_fix_converted_raws_.clear();
     return;
@@ -8610,8 +8624,7 @@ ZenzClientContextView Session::GetZenzContextView(
   // answered; then its answer is used as it is.
   if (client_context.has_preceding_text() ||
       client_context.has_zenz_preceding_text() ||
-      context_->composer().GetInputFieldType() ==
-          commands::Context::PASSWORD) {
+      !CanKeepRecentCommitContext(*context_)) {
     return view;
   }
   recent_commit_snapshot_ = RecentCommitGet(Clock::GetAbslTime());
@@ -8677,8 +8690,7 @@ const char* Session::RecentCommitScope() const {
 void Session::UpdateRecentCommitContext(const commands::Command& command,
                                         ImeContext::State state_before,
                                         bool from_send_key) {
-  if (context_->composer().GetInputFieldType() ==
-      commands::Context::PASSWORD) {
+  if (!CanKeepRecentCommitContext(*context_)) {
     RecentCommitClear();
     return;
   }

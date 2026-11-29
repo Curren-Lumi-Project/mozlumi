@@ -6,9 +6,14 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstddef>
 #include <cstdint>
-#include <fstream>
-#include <ios>
 #include <string>
 
 #include "absl/strings/str_cat.h"
@@ -21,18 +26,40 @@ namespace {
 
 // A log file is renamed to ".1" when it grows over 1 MiB.  Read a little
 // more, in case it grew in the meantime.
-constexpr std::streamsize kMaxLogFileBytes = 2 << 20;
+constexpr size_t kMaxLogFileBytes = 2 << 20;
 
 // Reads the file at |path| into |content|.  Returns false when it cannot be
 // opened (usually because it does not exist).
+// Mozlumi (Build 69): only a regular file is read. A symbolic link is not
+// followed (O_NOFOLLOW), so no other file goes into the log, and a FIFO or a
+// device is not read (O_NONBLOCK and S_ISREG), so the input method does not
+// wait for it.
 bool ReadLogFile(const std::string &path, std::string *content) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) {
+  const int fd =
+      ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) {
+    return false;
+  }
+  struct stat st;
+  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    ::close(fd);
     return false;
   }
   content->resize(kMaxLogFileBytes);
-  in.read(content->data(), kMaxLogFileBytes);
-  content->resize(static_cast<size_t>(in.gcount()));
+  size_t total = 0;
+  while (total < kMaxLogFileBytes) {
+    const ssize_t n =
+        ::read(fd, content->data() + total, kMaxLogFileBytes - total);
+    if (n < 0 && errno == EINTR) {
+      continue;
+    }
+    if (n <= 0) {
+      break;
+    }
+    total += static_cast<size_t>(n);
+  }
+  ::close(fd);
+  content->resize(total);
   return true;
 }
 

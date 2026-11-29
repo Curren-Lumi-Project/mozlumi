@@ -50,6 +50,8 @@
 #include "engine/modules.h"
 #include "engine/supplemental_model_interface.h"
 #include "prediction/predictor.h"
+#include "prediction/typo_habit_store.h"
+#include "prediction/typo_self_fix_store.h"
 #include "protocol/engine_builder.pb.h"
 #include "rewriter/rewriter.h"
 #include "rewriter/rewriter_interface.h"
@@ -144,6 +146,10 @@ bool Engine::ClearUserHistory() {
   if (converter_) {
     converter_->rewriter().Clear();
   }
+  // Mozlumi (Build 69): the learning of the typing correction (the typo
+  // habits and the fixes the user typed again) is cleared too.
+  prediction::TypoHabitStore::Get()->Clear();
+  prediction::TypoSelfFixStore::Get()->Clear();
   return true;
 }
 

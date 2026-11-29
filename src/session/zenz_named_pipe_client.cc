@@ -254,6 +254,40 @@ std::wstring Utf8ToWidePipeName(const std::string& s) {
   return output;
 }
 
+// Mozlumi: only a pipe on this computer ("\\.\pipe\<name>") is opened. A
+// remote name ("\\server\pipe\x") in a changed config would make Windows
+// connect to that server (SMB) before the server identity is checked.
+bool IsLocalPipeName(const std::wstring& name) {
+  static constexpr wchar_t kLocalPrefix[] = L"\\\\.\\pipe\\";
+  constexpr size_t kPrefixLength = sizeof(kLocalPrefix) / sizeof(wchar_t) - 1;
+  constexpr size_t kMaxNameLength = 200;
+  if (name.size() <= kPrefixLength ||
+      name.size() > kPrefixLength + kMaxNameLength) {
+    return false;
+  }
+  for (size_t i = 0; i < kPrefixLength; ++i) {
+    wchar_t c = name[i];
+    if (c >= L'A' && c <= L'Z') {
+      c = static_cast<wchar_t>(c - L'A' + L'a');
+    }
+    if (c != kLocalPrefix[i]) {
+      return false;
+    }
+  }
+  // Letters, digits, '_', '-' and '.' only: no separators, no NUL.
+  for (size_t i = kPrefixLength; i < name.size(); ++i) {
+    const wchar_t c = name[i];
+    const bool allowed = (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
+                         (c >= L'0' && c <= L'9') || c == L'_' || c == L'-' ||
+                         c == L'.';
+    if (!allowed) {
+      return false;
+    }
+  }
+  const std::wstring rest = name.substr(kPrefixLength);
+  return rest != L"." && rest != L"..";
+}
+
 void ZenzPipeDebugOutput(const std::wstring& message) {
   std::wstring line = L"[zenz-pipe] ";
   line.append(message);
@@ -269,13 +303,16 @@ std::wstring RedactedStatsWide(const wchar_t* label, size_t bytes) {
 }
 
 HANDLE TryOpenPipeOnce(const std::wstring& pipe_name) {
+  // Mozlumi: SECURITY_ANONYMOUS. The pipe server must not act as this user
+  // (impersonation); the scorer does not need to know who the client is.
   return ::CreateFileW(
       pipe_name.c_str(),
       GENERIC_READ | GENERIC_WRITE,
       0,
       nullptr,
       OPEN_EXISTING,
-      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
+      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT |
+          SECURITY_ANONYMOUS,
       nullptr);
 }
 
@@ -646,7 +683,7 @@ ZenzLiveResponse ZenzNamedPipeClient::Convert(
   }
 
   const std::wstring pipe_name = Utf8ToWidePipeName(request.pipe_name);
-  if (pipe_name.empty()) {
+  if (pipe_name.empty() || !IsLocalPipeName(pipe_name)) {
     response.ok = false;
     response.debug = "invalid_pipe_name";
     return response;

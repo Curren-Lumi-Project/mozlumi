@@ -122,6 +122,27 @@ bool CandidateLess(const RomanTypoCandidate& a, const RomanTypoCandidate& b) {
   return a.romaji < b.romaji;
 }
 
+// Mozlumi: the learned typo habits follow the rules of Mozc's user history.
+// They are not even read in incognito mode or when learning is off
+// (NO_HISTORY).
+bool CanUseTypoHabits(const ConversionRequest& request) {
+  return !request.incognito_mode() &&
+         request.config().history_learning_level() !=
+             config::Config::NO_HISTORY;
+}
+
+// Only the default level learns. Private input is read-only
+// (ConversionRequestBuilder makes it READ_ONLY; it is checked here too), and
+// password fields never learn.
+bool CanLearnTypoHabits(const ConversionRequest& request) {
+  return CanUseTypoHabits(request) &&
+         request.config().history_learning_level() ==
+             config::Config::DEFAULT_HISTORY &&
+         !request.context().is_private_input() &&
+         request.composer().GetInputFieldType() !=
+             commands::Context::PASSWORD;
+}
+
 }  // namespace
 
 bool RomanTypoCorrector::IsEnabled(const ConversionRequest& request) {
@@ -212,9 +233,12 @@ std::vector<composer::TypeCorrectedQuery> RomanTypoCorrector::Correct(
       TrailingAsciiLength(request.composer().GetStringForPreedit());
 
   const std::string raw = request.composer().GetRawString();
+  const bool use_habits = CanUseTypoHabits(request);
+  const bool learn_habits = CanLearnTypoHabits(request);
   // Typos the user has made before are more plausible.
-  auto apply_habits = [this](std::vector<RomanTypoCandidate>* cands) {
-    if (habit_store_ == nullptr) {
+  auto apply_habits = [this,
+                       use_habits](std::vector<RomanTypoCandidate>* cands) {
+    if (habit_store_ == nullptr || !use_habits) {
       return;
     }
     for (RomanTypoCandidate& c : *cands) {
@@ -303,7 +327,7 @@ std::vector<composer::TypeCorrectedQuery> RomanTypoCorrector::Correct(
   std::vector<composer::TypeCorrectedQuery> queries;
   queries.reserve(accepted.size());
   for (Scored& s : accepted) {
-    if (habit_store_ != nullptr) {
+    if (habit_store_ != nullptr && learn_habits) {
       habit_store_->Remember(raw, s.key, s.edit);
     }
     composer::TypeCorrectedQuery query;

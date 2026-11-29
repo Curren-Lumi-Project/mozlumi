@@ -75,6 +75,7 @@ class RomanTypoCorrectorTest : public testing::TestWithTempUserProfile {
     return ConversionRequestBuilder()
         .SetComposer(*composer_)
         .SetRequest(request_)
+        .SetContext(context_)
         .SetConfig(config_)
         .SetRequestType(type)
         .SetKey(composer_->GetQueryForPrediction())
@@ -82,6 +83,7 @@ class RomanTypoCorrectorTest : public testing::TestWithTempUserProfile {
   }
 
   commands::Request request_;
+  commands::Context context_;
   config::Config config_;
   std::shared_ptr<composer::Table> table_;
   std::unique_ptr<composer::Composer> composer_;
@@ -215,6 +217,85 @@ TEST_F(RomanTypoCorrectorTest, LearnedHabitRanksFirst) {
   queries = corrector.Correct(MakeRequest("sunkai"));
   ASSERT_FALSE(queries.empty());
   EXPECT_EQ(queries[0].correction, "すんまい");
+}
+
+// Mozlumi (Build 69): the learned habits follow the rules of the user
+// history. They are not used in incognito mode or when learning is off.
+TEST_F(RomanTypoCorrectorTest, HabitsAreNotUsedInIncognitoOrNoHistory) {
+  ON_CALL(dictionary_, HasKey(absl::string_view("しんかい")))
+      .WillByDefault(Return(true));
+  ON_CALL(dictionary_, HasKey(absl::string_view("すんまい")))
+      .WillByDefault(Return(true));
+  TypoHabitStore store("");
+  RomanTypoCorrector corrector(dictionary_, &store);
+  ASSERT_GE(corrector.Correct(MakeRequest("sunkai")).size(), 2);
+  for (int i = 0; i < 3; ++i) {
+    ASSERT_TRUE(store.LearnCommitted("sunkai", "すんまい"));
+  }
+  std::vector<composer::TypeCorrectedQuery> queries =
+      corrector.Correct(MakeRequest("sunkai"));
+  ASSERT_FALSE(queries.empty());
+  EXPECT_EQ(queries[0].correction, "すんまい");
+
+  config_.set_incognito_mode(true);
+  queries = corrector.Correct(MakeRequest("sunkai"));
+  ASSERT_FALSE(queries.empty());
+  EXPECT_EQ(queries[0].correction, "しんかい");
+
+  config_.set_incognito_mode(false);
+  config_.set_history_learning_level(config::Config::NO_HISTORY);
+  queries = corrector.Correct(MakeRequest("sunkai"));
+  ASSERT_FALSE(queries.empty());
+  EXPECT_EQ(queries[0].correction, "しんかい");
+
+  // Read-only still uses what was learned.
+  config_.set_history_learning_level(config::Config::READ_ONLY);
+  queries = corrector.Correct(MakeRequest("sunkai"));
+  ASSERT_FALSE(queries.empty());
+  EXPECT_EQ(queries[0].correction, "すんまい");
+}
+
+// Mozlumi (Build 69): the habits are learned only at the default learning
+// level, and not in incognito mode or private input.
+TEST_F(RomanTypoCorrectorTest, HabitsAreLearnedOnlyByDefault) {
+  ON_CALL(dictionary_, HasKey(absl::string_view("しんかい")))
+      .WillByDefault(Return(true));
+  ON_CALL(dictionary_, HasKey(absl::string_view("すんまい")))
+      .WillByDefault(Return(true));
+  {
+    TypoHabitStore store("");
+    RomanTypoCorrector corrector(dictionary_, &store);
+    corrector.Correct(MakeRequest("sunkai"));
+    EXPECT_TRUE(store.LearnCommitted("sunkai", "すんまい"));
+  }
+  {
+    SCOPED_TRACE("incognito");
+    config_.set_incognito_mode(true);
+    TypoHabitStore store("");
+    RomanTypoCorrector corrector(dictionary_, &store);
+    corrector.Correct(MakeRequest("sunkai"));
+    EXPECT_FALSE(store.LearnCommitted("sunkai", "すんまい"));
+    config_.set_incognito_mode(false);
+  }
+  for (const config::Config::HistoryLearningLevel level :
+       {config::Config::READ_ONLY, config::Config::NO_HISTORY}) {
+    SCOPED_TRACE(level);
+    config_.set_history_learning_level(level);
+    TypoHabitStore store("");
+    RomanTypoCorrector corrector(dictionary_, &store);
+    corrector.Correct(MakeRequest("sunkai"));
+    EXPECT_FALSE(store.LearnCommitted("sunkai", "すんまい"));
+  }
+  config_.set_history_learning_level(config::Config::DEFAULT_HISTORY);
+  {
+    SCOPED_TRACE("private input");
+    context_.set_is_private_input(true);
+    TypoHabitStore store("");
+    RomanTypoCorrector corrector(dictionary_, &store);
+    corrector.Correct(MakeRequest("sunkai"));
+    EXPECT_FALSE(store.LearnCommitted("sunkai", "すんまい"));
+    context_.set_is_private_input(false);
+  }
 }
 
 }  // namespace
