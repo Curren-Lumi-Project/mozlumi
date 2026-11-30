@@ -188,6 +188,25 @@ mozc_cc_test(
     ],
 )
 
+# Mozlumi (1.3.4 Build 70): the rectangle that the candidate window avoids.
+mozc_cc_library(
+    name = "candidate_rectangle",
+    srcs = ["candidate_rectangle.cc"],
+    hdrs = ["candidate_rectangle.h"],
+    deps = ["//protocol:renderer_cc_proto"],
+)
+
+mozc_cc_test(
+    name = "candidate_rectangle_test",
+    size = "small",
+    srcs = ["candidate_rectangle_test.cc"],
+    deps = [
+        ":candidate_rectangle",
+        "//protocol:renderer_cc_proto",
+        "//testing:gunit_main",
+    ],
+)
+
 # Mozlumi (1.3.4): exports the debug mode logs, encrypted for the developer.
 mozc_objc_library(
     name = "debug_log_export",
@@ -233,6 +252,7 @@ mozc_objc_library(
     ],
     tags = ["manual"],
     deps = [
+        ":candidate_rectangle",
         ":common",
         ":debug_log_export",
         ":keycode_map",

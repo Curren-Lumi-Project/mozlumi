@@ -50,6 +50,7 @@
 
 #import "mac/KeyCodeMap.h"
 #import "mac/renderer_receiver.h"
+#include "mac/candidate_rectangle.h"
 #include "mac/debug_log_export.h"
 #include "mac/mozlumi_debug_public_key.h"
 #include "mac/zenz_context_acquisition.h"
@@ -92,6 +93,9 @@ using SetOfString = std::set<std::string, std::less<>>;
 - (void)updateWritingDirectionFromAttributes:(NSDictionary *)attributes;
 - (void)queryRendererRectangles:(RendererCommand *)command
                          reason:(const char *)reason;
+- (void)widenRendererRectangle:(RendererCommand *)command
+                      position:(int32_t)position
+                        reason:(const char *)reason;
 - (void)cancelRendererPositionRecheck;
 - (void)scheduleRendererPositionRecheck;
 - (void)probeRendererPosition:(NSNumber *)delayMs;
@@ -265,6 +269,19 @@ void SetRendererRectangle(
   rectangle->set_right(baseline.x + right_offset);
   rectangle->set_top(baseline.y + top_offset);
   rectangle->set_bottom(baseline.y);
+}
+
+// Mozlumi (1.3.4 Build 70): the height of the base screen (the screen at the
+// origin of the Cocoa screen coordinates), as the renderer uses it.
+double GetBaseScreenHeight() {
+  NSRect baseFrame = NSZeroRect;
+  for (NSScreen *baseScreen in [NSScreen screens]) {
+    baseFrame = [baseScreen frame];
+    if (baseFrame.origin.x == 0 && baseFrame.origin.y == 0) {
+      break;
+    }
+  }
+  return baseFrame.size.height;
 }
 
 // Mozlumi: how long to wait before asking the application again where the
@@ -1308,11 +1325,64 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
       }
     }
 
+    [self widenRendererRectangle:command position:position reason:reason];
   } @catch (NSException *exception) {
     LOG(ERROR) << "Exception from [" << clientBundle_ << "] " << [[exception name] UTF8String]
                << "," << [[exception reason] UTF8String];
     [self writeCandidatePositionLog:absl::StrCat(
         "imk ask reason=", reason, " app=", clientBundle_, " failed")];
+  }
+}
+
+// Mozlumi (1.3.4 Build 70): some applications answer
+// attributesForCharacterIndex:lineHeightRectangle: with another line than the
+// one where the composition is drawn (for example right after the input field
+// grows), and the candidate window then covers the composition.  The
+// application is also asked with firstRectForCharacterRange:actualRange:, and
+// when that answer is on another line close by, the candidate window avoids
+// both lines (see WidenCandidateRectangle).  This is the same for every
+// application.  Vertical writing is left as it was.
+- (void)widenRendererRectangle:(RendererCommand *)command
+                      position:(int32_t)position
+                        reason:(const char *)reason {
+  if (verticalWriting_) {
+    return;
+  }
+  id client = [self client];
+  if (![client respondsToSelector:@selector(markedRange)] ||
+      ![client respondsToSelector:@selector(firstRectForCharacterRange:actualRange:)]) {
+    return;
+  }
+  @try {
+    const NSRange marked = [client markedRange];
+    if (marked.location == NSNotFound || marked.length == 0) {
+      return;
+    }
+    const NSUInteger offset = std::min<NSUInteger>(
+        static_cast<NSUInteger>(std::max<int32_t>(position, 0)),
+        marked.length - 1);
+    NSRange actual = NSMakeRange(NSNotFound, 0);
+    const NSRect first = [client
+        firstRectForCharacterRange:NSMakeRange(marked.location + offset, 1)
+                       actualRange:&actual];
+    const bool widened = mozc::mac::WidenCandidateRectangle(
+        first.origin.x, first.origin.y, first.size.width, first.size.height,
+        GetBaseScreenHeight(), command->mutable_preedit_rectangle());
+
+    // Mozlumi (diagnostic): what the application answered to the second
+    // question.
+    [self writeCandidatePositionLog:absl::StrCat(
+        "imk first reason=", reason, " app=", clientBundle_,
+        " marked=(", marked.location, ",", marked.length, ")",
+        " first=(", first.origin.x, ",", first.origin.y, ",",
+        first.size.width, ",", first.size.height, ")",
+        " widened=", widened ? 1 : 0,
+        " rect=", FormatRendererRectangle(command->preedit_rectangle()))];
+  } @catch (NSException *exception) {
+    LOG(ERROR) << "Exception from [" << clientBundle_ << "] " << [[exception name] UTF8String]
+               << "," << [[exception reason] UTF8String];
+    [self writeCandidatePositionLog:absl::StrCat(
+        "imk first reason=", reason, " app=", clientBundle_, " failed")];
   }
 }
 
