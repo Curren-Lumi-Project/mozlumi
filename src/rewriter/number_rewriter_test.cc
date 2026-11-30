@@ -31,6 +31,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -1271,6 +1272,89 @@ TEST_F(NumberRewriterTest, EraseExistingCandidates) {
             segments.segment(0).candidate(daiji_pos).lid);
   EXPECT_EQ(pos_matcher_.GetNumberId(),
             segments.segment(0).candidate(daiji_pos).rid);
+}
+
+// Mozlumi: "一万" with the number POS is ranked below "一万" as a common noun
+// and "一萬".  The number candidate takes the rank of the common noun, instead
+// of the common noun being erased and "一萬" becoming the top candidate.
+TEST_F(NumberRewriterTest, LiftNumberCandidateOverSameSurface) {
+  std::unique_ptr<NumberRewriter> number_rewriter(CreateNumberRewriter());
+
+  Segments segments;
+  Segment* segment = segments.push_back_segment();
+  segment->set_key("いちまん");
+  struct CandData {
+    absl::string_view value;
+    int pos_id;
+  };
+  const CandData kCandList[] = {
+      {"一万", pos_matcher_.GetGeneralNounId()},
+      {"一萬", pos_matcher_.GetGeneralNounId()},
+      {"糸満", pos_matcher_.GetGeneralNounId()},
+      {"一万", pos_matcher_.GetKanjiNumberId()},
+  };
+  for (const CandData& cand_data : kCandList) {
+    converter::Candidate* cand = segment->add_candidate();
+    cand->key = "いちまん";
+    cand->content_key = cand->key;
+    cand->value = cand_data.value;
+    cand->content_value = cand->value;
+    cand->lid = cand_data.pos_id;
+    cand->rid = cand_data.pos_id;
+  }
+
+  EXPECT_TRUE(number_rewriter->Rewrite(default_request_, &segments));
+  ASSERT_GT(segment->candidates_size(), 2);
+  EXPECT_EQ(segment->candidate(0).value, "一万");
+  EXPECT_EQ(segment->candidate(0).lid, pos_matcher_.GetKanjiNumberId());
+
+  // The common noun "一万" is not left as a duplicate.
+  for (size_t i = 0; i < segment->candidates_size(); ++i) {
+    SCOPED_TRACE(absl::StrFormat("i = %d", i));
+    EXPECT_FALSE(segment->candidate(i).value == "一万" &&
+                 segment->candidate(i).lid == pos_matcher_.GetGeneralNounId());
+  }
+
+  int old_form_pos = 0;
+  EXPECT_TRUE(FindCandidateId(*segment, "一萬", &old_form_pos));
+  EXPECT_GT(old_form_pos, 0);
+}
+
+// Mozlumi: a candidate that must not be modified keeps its rank.
+TEST_F(NumberRewriterTest, DoNotLiftNumberCandidateOverNoModification) {
+  std::unique_ptr<NumberRewriter> number_rewriter(CreateNumberRewriter());
+
+  Segments segments;
+  Segment* segment = segments.push_back_segment();
+  segment->set_key("いちまん");
+  struct CandData {
+    absl::string_view value;
+    int pos_id;
+    uint32_t attributes;
+  };
+  const CandData kCandList[] = {
+      {"一万", pos_matcher_.GetGeneralNounId(),
+       converter::Attribute::NO_MODIFICATION},
+      {"一萬", pos_matcher_.GetGeneralNounId(), 0},
+      {"一万", pos_matcher_.GetKanjiNumberId(), 0},
+  };
+  for (const CandData& cand_data : kCandList) {
+    converter::Candidate* cand = segment->add_candidate();
+    cand->key = "いちまん";
+    cand->content_key = cand->key;
+    cand->value = cand_data.value;
+    cand->content_value = cand->value;
+    cand->lid = cand_data.pos_id;
+    cand->rid = cand_data.pos_id;
+    cand->attributes = cand_data.attributes;
+  }
+
+  number_rewriter->Rewrite(default_request_, &segments);
+  ASSERT_GT(segment->candidates_size(), 0);
+  EXPECT_EQ(segment->candidate(0).value, "一万");
+  EXPECT_EQ(segment->candidate(0).lid, pos_matcher_.GetGeneralNounId());
+  EXPECT_TRUE(segment->candidate(0).attributes &
+              converter::Attribute::NO_MODIFICATION);
 }
 
 TEST_F(NumberRewriterTest, SeparatedArabicsTest) {
