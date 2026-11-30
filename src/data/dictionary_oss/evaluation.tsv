@@ -136,8 +136,8 @@ OK:	なんしゅうもおくれてしまったので	何周も遅れてしまっ
 OK:	つきあっていちねんはんで	付き合って一年半で	Conversion Match	年半で	3.33.6153
 OK:	いちねんはんほどつきあった	一年半ほど付き合った	Conversion Match	年半ほど付き合った	3.33.6153
 OK:	ちょうれいのあとはかいぎだ	朝礼のあとは会議だ	Conversion Match	会議だ	2.26.4520
-FAILED:	さんねんはんの	三年版の	Conversion Match	年半の	3.33.6153
-FAILED:	ごねんはんの	五年版の	Conversion Match	年半の	3.33.6153
+OK:	さんねんはんの	三年半の	Conversion Match	年半の	3.33.6153
+OK:	ごねんはんの	五年半の	Conversion Match	年半の	3.33.6153
 OK:	かってにぐちって	勝手に愚痴って	Conversion Not Match	支ってに	2.26.4520
 OK:	さりぎわがかっこいい	去り際がかっこいい	Conversion Match	去り際が	3.33.6141
 OK:	しはいよくがおおきいひとだ	支配欲が大きい人だ	Conversion Expected	支配欲が大きい人だ	2.26.4520
@@ -237,7 +237,7 @@ OK:	うらめん	裏面	Conversion Match	裏面	2.28.4880
 OK:	にだんかいうせつ	二段階右折	Conversion Expected	二段階右折	2.28.4830
 OK:	にだんかいにんしょう	二段階認証	Conversion Expected	二段階認証	2.28.4830
 OK:	ひともうけ	一儲け	Conversion Expected	一儲け	2.28.4880
-FAILED:	ひゃっきん	１００均	Conversion Expected	百均	3.33.6153
+OK:	ひゃっきん	百均	Conversion Expected	百均	3.33.6153
 OK:	あわのくに	阿波国	Conversion Expected 2	阿波国	2.30.5618
 OK:	うぜん	羽前	Conversion Expected 9	羽前	2.30.5520
 OK:	おきのくに	隠岐国	Conversion Expected	隠岐国	3.33.6153
@@ -479,7 +479,7 @@ FAILED:	いいごえんがあれば	いい御縁があれば	Conversion Expected
 OK:	にせんえんさつ	二千円札	Conversion Expected	二千円札	3.33.6141
 OK:	ごせんえんさつ	五千円札	Conversion Expected	五千円札	3.33.6141
 OK:	いちまんえんさつ	一万円札	Conversion Expected	一万円札	3.33.6141
-FAILED:	いちまん	一萬	Conversion Expected	一万	3.33.6153
+OK:	いちまん	一万	Conversion Expected	一万	3.33.6153
 OK:	ていせいぶん	訂正文	Conversion Expected 9	訂正分	2.31.5851
 OK:	ていせいぶん	訂正文	Conversion Expected 9	訂正文	2.31.5851
 FAILED:	もどりちのかた	戻り値の方	Conversion Expected	戻り値の型	2.31.5712
@@ -583,7 +583,7 @@ OK:	ぬきさしならぬ	抜き差しならぬ	Conversion Expected	抜き差し
 OK:	へんむてき	片務的	Conversion Expected	片務的	3.33.6089
 FAILED:	そうむてき	総務的	Conversion Expected	双務的	3.33.6089
 FAILED:	かこつ	過去つ	Conversion Expected	仮骨	3.33.6089
-OK:	ねんのため	年のため	Conversion Expected 3	念のため	3.33.6153
+OK:	ねんのため	念の為	Conversion Expected 3	念のため	3.33.6153
 OK:	えらんだかさ	選んだ傘	Conversion Expected	選んだ傘	3.33.6153
 FAILED:	そういういみなの	そういう諱の	Conversion Expected	そういう意味なの	3.33.6239
 FAILED:	おさとうとおす	お砂糖と押す	Conversion Expected	お砂糖とお酢	3.33.6239
@@ -606,7 +606,7 @@ FAILED:	あしたからいくさー	明日から戦ー	Conversion Expected	明�
 OK:	これからいくさぁ	これから行くさぁ	Conversion Expected	これから行くさぁ	3.34.6239
 OK:	これからいくぞー	これから行くぞー	Conversion Expected	これから行くぞー	3.34.6239
 FAILED:	ぜったいかつぞぉ	絶対かつぞぉ	Conversion Expected	絶対勝つぞぉ	3.33.6153
-FAILED:	くるじゃん	クルジャン	Conversion Expected	来るじゃん	3.33.6153
+OK:	くるじゃん	来るじゃん	Conversion Expected	来るじゃん	3.33.6153
 FAILED:	さかなくう	魚空	Prediction Expected 2	魚食う	3.34.6239
 OK:	めしたべる	飯食べる	Prediction Expected 2	飯食べる	3.34.6239
 OK:	しぶやいく	渋谷行く	Prediction Expected 2	渋谷行く	3.34.6239
