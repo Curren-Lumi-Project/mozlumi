@@ -33,6 +33,7 @@
 #import <Cocoa/Cocoa.h>
 #import <InputMethodKit/IMKInputController.h>
 #import <InputMethodKit/IMKServer.h>
+#import <objc/runtime.h>
 
 #include <unistd.h>
 
@@ -51,6 +52,7 @@
 #import "mac/KeyCodeMap.h"
 #import "mac/renderer_receiver.h"
 #include "mac/candidate_rectangle.h"
+#include "mac/client_rect_query.h"
 #include "mac/debug_log_export.h"
 #include "mac/mozlumi_debug_public_key.h"
 #include "mac/zenz_context_acquisition.h"
@@ -96,6 +98,11 @@ using SetOfString = std::set<std::string, std::less<>>;
 - (void)widenRendererRectangle:(RendererCommand *)command
                       position:(int32_t)position
                         reason:(const char *)reason;
+- (void)logCharacterAtRendererRectangle:
+            (const RendererCommand::Rectangle *)rectangle
+                                 client:(id)client
+                             baseHeight:(double)baseHeight
+                                 reason:(const char *)reason;
 - (void)cancelRendererPositionRecheck;
 - (void)scheduleRendererPositionRecheck;
 - (void)probeRendererPosition:(NSNumber *)delayMs;
@@ -1342,6 +1349,10 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
 // when that answer is on another line close by, the candidate window avoids
 // both lines (see WidenCandidateRectangle).  This is the same for every
 // application.  Vertical writing is left as it was.
+//
+// Build 71: the rectangle is received through NSInvocation
+// (AskFirstRectForCharacterRange), because the rectangle returned by the
+// direct call in Build 70 was not a position in any application.
 - (void)widenRendererRectangle:(RendererCommand *)command
                       position:(int32_t)position
                         reason:(const char *)reason {
@@ -1349,6 +1360,12 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
     return;
   }
   id client = [self client];
+  const double baseHeight = GetBaseScreenHeight();
+  [self logCharacterAtRendererRectangle:&command->preedit_rectangle()
+                                 client:client
+                             baseHeight:baseHeight
+                                 reason:reason];
+
   if (![client respondsToSelector:@selector(markedRange)] ||
       ![client respondsToSelector:@selector(firstRectForCharacterRange:actualRange:)]) {
     return;
@@ -1361,18 +1378,23 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
     const NSUInteger offset = std::min<NSUInteger>(
         static_cast<NSUInteger>(std::max<int32_t>(position, 0)),
         marked.length - 1);
-    NSRange actual = NSMakeRange(NSNotFound, 0);
-    const NSRect first = [client
-        firstRectForCharacterRange:NSMakeRange(marked.location + offset, 1)
-                       actualRange:&actual];
-    const bool widened = mozc::mac::WidenCandidateRectangle(
-        first.origin.x, first.origin.y, first.size.width, first.size.height,
-        GetBaseScreenHeight(), command->mutable_preedit_rectangle());
+    NSRect first = NSZeroRect;
+    std::string returnType;
+    const bool asked = mozc::mac::AskFirstRectForCharacterRange(
+        client, NSMakeRange(marked.location + offset, 1), &first, nullptr,
+        &returnType);
+    const bool widened =
+        asked && mozc::mac::WidenCandidateRectangle(
+                     first.origin.x, first.origin.y, first.size.width,
+                     first.size.height, baseHeight,
+                     command->mutable_preedit_rectangle());
 
     // Mozlumi (diagnostic): what the application answered to the second
-    // question.
+    // question, and how it was asked.
     [self writeCandidatePositionLog:absl::StrCat(
         "imk first reason=", reason, " app=", clientBundle_,
+        " client=", class_getName(object_getClass(client)),
+        " type=", returnType, " asked=", asked ? 1 : 0,
         " marked=(", marked.location, ",", marked.length, ")",
         " first=(", first.origin.x, ",", first.origin.y, ",",
         first.size.width, ",", first.size.height, ")",
@@ -1383,6 +1405,47 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
                << "," << [[exception reason] UTF8String];
     [self writeCandidatePositionLog:absl::StrCat(
         "imk first reason=", reason, " app=", clientBundle_, " failed")];
+  }
+}
+
+// Mozlumi (diagnostic, Build 71): in debug mode only, asks the application
+// whether the middle of the line in its first answer is on the composition
+// (characterIndexForPoint:tracking:inMarkedRange:), and writes the answer to
+// the candidate position log.  The window is not moved by this.  The text
+// itself is not written.
+- (void)logCharacterAtRendererRectangle:
+            (const RendererCommand::Rectangle *)rectangle
+                                 client:(id)client
+                             baseHeight:(double)baseHeight
+                                 reason:(const char *)reason {
+  if (imkClientForTest_ || !mozc::renderer::IsCandidatePositionLogEnabled()) {
+    return;
+  }
+  if (rectangle == nullptr || baseHeight <= 0 ||
+      rectangle->bottom() <= rectangle->top() ||
+      ![client respondsToSelector:@selector(characterIndexForPoint:tracking:inMarkedRange:)]) {
+    return;
+  }
+  // Cocoa screen coordinates (Y grows upward from the bottom of the base
+  // screen).
+  const NSPoint point =
+      NSMakePoint(rectangle->left() + 2,
+                  baseHeight - (rectangle->top() + rectangle->bottom()) / 2.0);
+  @try {
+    BOOL inMarkedRange = NO;
+    const NSInteger index = [client characterIndexForPoint:point
+                                                  tracking:kIMKNearestBoundaryMode
+                                             inMarkedRange:&inMarkedRange];
+    [self writeCandidatePositionLog:absl::StrCat(
+        "imk point reason=", reason, " app=", clientBundle_,
+        " point=(", point.x, ",", point.y, ")",
+        " index=", index == NSNotFound ? int64_t{-1} : static_cast<int64_t>(index),
+        " in_marked=", inMarkedRange ? 1 : 0)];
+  } @catch (NSException *exception) {
+    LOG(ERROR) << "Exception from [" << clientBundle_ << "] " << [[exception name] UTF8String]
+               << "," << [[exception reason] UTF8String];
+    [self writeCandidatePositionLog:absl::StrCat(
+        "imk point reason=", reason, " app=", clientBundle_, " failed")];
   }
 }
 

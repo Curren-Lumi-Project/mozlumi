@@ -207,6 +207,25 @@ mozc_cc_test(
     ],
 )
 
+# Mozlumi (1.3.4 Build 71): asks the application for the rectangle of the
+# composition through NSInvocation.
+mozc_objc_library(
+    name = "client_rect_query",
+    srcs = ["client_rect_query.mm"],
+    hdrs = ["client_rect_query.h"],
+    sdk_frameworks = ["Foundation"],
+)
+
+mozc_objc_test(
+    name = "client_rect_query_test",
+    size = "small",
+    srcs = ["client_rect_query_test.mm"],
+    deps = [
+        ":client_rect_query",
+        "//testing:gunit_main_objc",
+    ],
+)
+
 # Mozlumi (1.3.4): exports the debug mode logs, encrypted for the developer.
 mozc_objc_library(
     name = "debug_log_export",
@@ -253,6 +272,7 @@ mozc_objc_library(
     tags = ["manual"],
     deps = [
         ":candidate_rectangle",
+        ":client_rect_query",
         ":common",
         ":debug_log_export",
         ":keycode_map",
