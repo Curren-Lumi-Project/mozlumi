@@ -309,6 +309,53 @@ void FindEraseCandidates(absl::Span<const converter::Candidate> results,
   }
 }
 
+// Mozlumi: a number candidate (for example "一万" with the number POS) can be
+// ranked below a candidate with exactly the same key and surface that is not
+// a number ("一万" as a common noun).  FindEraseCandidates() then erases the
+// higher candidate and the number variations are inserted at the lower
+// position, so that another surface ("一萬") becomes the top candidate.  Moves
+// such a number candidate up to the rank of the same surface and removes the
+// duplicate instead.  A user dictionary entry or a candidate that must not be
+// modified is left as it is.
+bool LiftNumberCandidatesOverSameSurface(
+    const SerializedStringArray& suffix_array, const PosMatcher& pos_matcher,
+    Segment* seg) {
+  bool modified = false;
+  size_t i = 1;
+  while (i < seg->candidates_size()) {
+    std::optional<size_t> target;
+    {
+      const converter::Candidate& number = seg->candidate(i);
+      if (number_compound_util::IsNumber(suffix_array, pos_matcher, number) &&
+          !(number.attributes & converter::Attribute::NO_MODIFICATION)) {
+        for (size_t j = 0; j < i; ++j) {
+          const converter::Candidate& other = seg->candidate(j);
+          if (other.value != number.value || other.key != number.key) {
+            continue;
+          }
+          if (!number_compound_util::IsNumber(suffix_array, pos_matcher,
+                                              other) &&
+              !(other.attributes &
+                (converter::Attribute::NO_MODIFICATION |
+                 converter::Attribute::USER_DICTIONARY))) {
+            target = j;
+          }
+          break;
+        }
+      }
+    }
+    if (!target.has_value()) {
+      ++i;
+      continue;
+    }
+    seg->move_candidate(static_cast<int>(i), static_cast<int>(*target));
+    seg->erase_candidate(static_cast<int>(*target) + 1);
+    modified = true;
+    // The candidate that followed the moved one is now at |i|.
+  }
+  return modified;
+}
+
 // This is a utility function for InsertCandidate and UpdateCandidate.
 // Do not use this function directly.
 void MergeCandidateInfoInternal(const converter::Candidate& base_cand,
@@ -862,10 +909,14 @@ bool NumberRewriter::RewriteOneSegment(const ConversionRequest& request,
        request.request_type() == ConversionRequest::CONVERSION);
   const bool should_rerank = ShouldRerankCandidates(request, *segments);
 
+  // Mozlumi: a number candidate ranked below the same surface that is not a
+  // number takes that rank first (see LiftNumberCandidatesOverSameSurface()).
+  bool modified =
+      LiftNumberCandidatesOverSameSurface(suffix_array_, pos_matcher_, seg);
+
   const std::vector<RewriteCandidateInfo> infos =
       GetRewriteCandidateInfos(suffix_array_, *seg, pos_matcher_);
 
-  bool modified = false;
   std::set<int> erase_positions;  // Use std::set for deterministic order.
   for (auto it = infos.rbegin(); it != infos.rend(); ++it) {
     const RewriteCandidateInfo& info = *it;
