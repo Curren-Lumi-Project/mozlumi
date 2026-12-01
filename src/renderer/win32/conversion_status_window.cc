@@ -160,6 +160,7 @@ std::wstring StatusText(ConversionDisplayStatus state,
       case ConversionDisplayStatus::kZenz: return L"AI";
       case ConversionDisplayStatus::kAiCandidate: return L"AI!";
       case ConversionDisplayStatus::kTypoCandidate: return L"補";
+      case ConversionDisplayStatus::kMisreadingCandidate: return L"読";
       case ConversionDisplayStatus::kReading: return L"あ";
       default: return L"";
     }
@@ -176,6 +177,13 @@ std::wstring StatusText(ConversionDisplayStatus state,
       return L"AI候補\uFF1A" + hint;
     }
     case ConversionDisplayStatus::kTypoCandidate: return L"補正あり";
+    case ConversionDisplayStatus::kMisreadingCandidate: {
+      // Mozlumi: the correct reading of Mozlumi's own misreading entry
+      // (ConversionStatusHint, same as the macOS badge).
+      const std::wstring reading = Utf8ToWideOrEmpty(ai_hint);
+      if (reading.empty()) return L"もしかしたら";
+      return L"もしかしたら\uFF1A" + reading;
+    }
     case ConversionDisplayStatus::kReading: return L"入力中";
     default: return L"";
   }
@@ -328,7 +336,8 @@ void ConversionStatusWindow::OnUpdate(
     return;
   }
   const auto& next_style = settings->conversion_status_indicator_style();
-  const std::string& next_ai_hint = command.output().ai_candidate_hint();
+  // Mozlumi: the AI words, or the correct reading of a misreading entry.
+  const std::string& next_ai_hint = ConversionStatusHint(state, command.output());
   POINT anchor{};
   int line_height = 0;
   if (!ReadAnchor(command, layout, &anchor, &line_height)) {

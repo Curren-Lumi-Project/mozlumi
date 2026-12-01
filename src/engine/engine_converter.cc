@@ -2705,6 +2705,41 @@ bool EngineConverter::GetSelectedProperNounSpans(
   return !spans->empty();
 }
 
+namespace {
+
+// Mozlumi: the correct reading of one of Mozlumi's own misreading entries
+// among the conversion candidates (the focused segment first), or empty.
+absl::string_view FindMozlumiMisreadingCorrection(const Segments& segments,
+                                                  size_t focused_index) {
+  auto find_in = [](const Segment& segment) -> absl::string_view {
+    for (size_t i = 0; i < segment.candidates_size(); ++i) {
+      const converter::Candidate& candidate = segment.candidate(i);
+      if (!candidate.mozlumi_misreading_correction.empty()) {
+        return candidate.mozlumi_misreading_correction;
+      }
+    }
+    return "";
+  };
+  const size_t size = segments.conversion_segments_size();
+  if (focused_index < size) {
+    const absl::string_view correction =
+        find_in(segments.conversion_segment(focused_index));
+    if (!correction.empty()) {
+      return correction;
+    }
+  }
+  for (size_t i = 0; i < size; ++i) {
+    const absl::string_view correction =
+        find_in(segments.conversion_segment(i));
+    if (!correction.empty()) {
+      return correction;
+    }
+  }
+  return "";
+}
+
+}  // namespace
+
 void EngineConverter::FillOutput(const composer::Composer& composer,
                                  commands::Output* output) const {
   if (!output) {
@@ -2738,6 +2773,15 @@ void EngineConverter::FillOutput(const composer::Composer& composer,
     FillConversion(output->mutable_preedit());
     if (CheckState(CONVERSION) && typing_correction_offered_) {
       output->set_typing_correction_available(true);
+    }
+    // Mozlumi: one of Mozlumi's own misreading entries is a candidate. The
+    // conversion status badge shows its correct reading.
+    if (CheckState(CONVERSION)) {
+      const absl::string_view correction =
+          FindMozlumiMisreadingCorrection(segments_, segment_index_);
+      if (!correction.empty()) {
+        output->set_mozlumi_misreading_correction(std::string(correction));
+      }
     }
   }
   // Candidate list

@@ -64,6 +64,7 @@ void Candidate::Clear() {
   suffix.clear();
   description.clear();
   display_value.clear();
+  mozlumi_misreading_correction.clear();
   usage_title.clear();
   usage_description.clear();
   cost = 0;

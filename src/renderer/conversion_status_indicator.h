@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <string>
 
 #include "base/coordinates.h"
 #include "protocol/commands.pb.h"
@@ -22,6 +23,8 @@ enum class ConversionDisplayStatus {
   kAiCandidate,
   // Mozlumi: a typing correction is available as a candidate.
   kTypoCandidate,
+  // Mozlumi: one of Mozlumi's own misreading entries is a candidate.
+  kMisreadingCandidate,
 };
 
 inline ConversionDisplayStatus ResolveConversionDisplayStatus(
@@ -41,6 +44,9 @@ inline ConversionDisplayStatus ResolveConversionDisplayStatus(
   if (output.typing_correction_available()) {
     return ConversionDisplayStatus::kTypoCandidate;
   }
+  if (!output.mozlumi_misreading_correction().empty()) {
+    return ConversionDisplayStatus::kMisreadingCandidate;
+  }
   if (output.live_conversion()) {
     return ConversionDisplayStatus::kMozc;
   }
@@ -58,7 +64,8 @@ inline bool ShouldHideConversionStatusForCandidate(
   // Mozlumi: keep the AI badges while choosing a candidate, so that the user
   // can see that the AI result is in the list (placed beside the list).
   if (output.ai_candidate_available() || output.ai_candidate_applied() ||
-      output.typing_correction_available()) {
+      output.typing_correction_available() ||
+      !output.mozlumi_misreading_correction().empty()) {
     return false;
   }
   if (output.has_candidate_window()) {
@@ -73,6 +80,16 @@ inline bool ShouldHideConversionStatusForCandidate(
   return true;
 }
 
+// Mozlumi: the text shown after the label on the badge. The correct reading
+// for a misreading entry, otherwise the differing AI words (as before).
+inline const std::string& ConversionStatusHint(ConversionDisplayStatus status,
+                                               const commands::Output& output) {
+  if (status == ConversionDisplayStatus::kMisreadingCandidate) {
+    return output.mozlumi_misreading_correction();
+  }
+  return output.ai_candidate_hint();
+}
+
 inline uint32_t ConversionStatusColor(
     ConversionDisplayStatus status,
     const config::Config::ConversionStatusIndicatorStyle& style) {
@@ -84,6 +101,8 @@ inline uint32_t ConversionStatusColor(
       return style.ai_candidate_color();
     case ConversionDisplayStatus::kTypoCandidate:
       return style.typo_candidate_color();
+    case ConversionDisplayStatus::kMisreadingCandidate:
+      return style.misreading_candidate_color();
     case ConversionDisplayStatus::kReading: return style.reading_color();
     case ConversionDisplayStatus::kHidden: return style.reading_color();
   }

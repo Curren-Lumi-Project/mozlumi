@@ -47,6 +47,7 @@ NSString* Label(ConversionDisplayStatus status,
       case ConversionDisplayStatus::kZenz: return @"AI";
       case ConversionDisplayStatus::kAiCandidate: return @"AI!";
       case ConversionDisplayStatus::kTypoCandidate: return @"補";
+      case ConversionDisplayStatus::kMisreadingCandidate: return @"読";
       case ConversionDisplayStatus::kReading: return @"あ";
       default: return @"";
     }
@@ -65,6 +66,15 @@ NSString* Label(ConversionDisplayStatus status,
           : @"AI候補あり";
     }
     case ConversionDisplayStatus::kTypoCandidate: return @"補正あり";
+    case ConversionDisplayStatus::kMisreadingCandidate: {
+      // Mozlumi: the correct reading of Mozlumi's own misreading entry
+      // (ConversionStatusHint).
+      NSString* reading = ai_hint.empty()
+          ? nil : [NSString stringWithUTF8String:ai_hint.c_str()];
+      return reading.length > 0
+          ? [NSString stringWithFormat:@"もしかしたら：%@", reading]
+          : @"もしかしたら";
+    }
     case ConversionDisplayStatus::kReading: return @"入力中";
     default: return @"";
   }
@@ -190,7 +200,8 @@ bool ConversionStatusWindow::Update(const commands::RendererCommand& command,
   const auto& style = settings->conversion_status_indicator_style();
   if (!window_) InitWindow();
   if (!window_) return false;
-  const std::string& ai_hint = command.output().ai_candidate_hint();
+  // Mozlumi: the AI words, or the correct reading of a misreading entry.
+  const std::string& ai_hint = ConversionStatusHint(state, command.output());
   if (last_status_ == state && last_vertical_ == vertical &&
       last_ai_hint_ == ai_hint &&
       last_style_.SerializeAsString() == style.SerializeAsString()) {

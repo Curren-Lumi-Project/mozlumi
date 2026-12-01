@@ -860,6 +860,9 @@ message Config {
     optional uint32 ai_candidate_color = 5000 [default = 0xf39800];
     // Mozlumi: a typing correction was added as a candidate ("補正あり").
     optional uint32 typo_candidate_color = 5001 [default = 0x8e5cc4];
+    // Mozlumi: one of Mozlumi's own misreading entries is a candidate
+    // ("もしかしたら：...", yamabuki-iro).
+    optional uint32 misreading_candidate_color = 5002 [default = 0xf8b500];
     optional uint32 shadow_size = 16 [default = 3];
     optional uint32 shadow_opacity_percent = 17 [default = 12];
     optional uint32 shadow_angle_degrees = 18 [default = 45];

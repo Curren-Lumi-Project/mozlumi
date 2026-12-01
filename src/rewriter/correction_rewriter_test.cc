@@ -386,4 +386,59 @@ TEST_F(CorrectionRewriterTest,
 
 TEST_F(CorrectionRewriterTest, RewriteWithDisplayValueForKatakanaTest) {
 }
+// Mozlumi: Mozlumi's own entries (the correction starts with
+// kMozlumiCorrectionMarker) keep Mozc's description in the candidate list, and
+// only they carry the correct reading for the conversion status badge.
+TEST_F(CorrectionRewriterTest, MozlumiMisreadingEntryTest) {
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<engine::Modules> modules,
+                       engine::ModulesPresetBuilder().Build(
+                           std::make_unique<testing::MockDataManager>()));
+  // Sorted by the error reading, as gen_reading_correction_data.py does.
+  const std::string mozlumi_correction =
+      std::string(CorrectionRewriter::kMozlumiCorrectionMarker) + "そうさい";
+  std::unique_ptr<CorrectionRewriter> rewriter =
+      CreateRewriter(*modules, {"相殺", "雰囲気"}, {"そうさつ", "ふいんき"},
+                     {mozlumi_correction, "ふんいき"});
+
+  config::Config config;
+  config::ConfigHandler::GetDefaultConfig(&config);
+  config.set_use_spelling_correction(true);
+
+  {
+    // The entry is already a candidate (the reading is in the dictionary).
+    Segments segments;
+    Segment* segment = AddSegment("そうさつ", &segments);
+    AddCandidate("そうさつ", "相殺", "そうさつ", "相殺", segment);
+    Segment* segment2 = AddSegment("ふいんき", &segments);
+    AddCandidate("ふいんき", "雰囲気", "ふいんき", "雰囲気", segment2);
+    EXPECT_TRUE(rewriter->Rewrite(ConvReq(config), &segments));
+    const converter::Candidate& mozlumi =
+        segments.conversion_segment(0).candidate(0);
+    EXPECT_EQ(mozlumi.description, "<もしかして: そうさい>");
+    EXPECT_EQ(mozlumi.mozlumi_misreading_correction, "そうさい");
+    EXPECT_TRUE(mozlumi.attributes &
+                converter::Attribute::SPELLING_CORRECTION);
+    const converter::Candidate& mozc =
+        segments.conversion_segment(1).candidate(0);
+    EXPECT_EQ(mozc.description, "<もしかして: ふんいき>");
+    EXPECT_TRUE(mozc.mozlumi_misreading_correction.empty());
+  }
+  {
+    // The entry is not a candidate: it is inserted and carries the reading.
+    Segments segments;
+    Segment* segment = AddSegment("そうさつ", &segments);
+    AddCandidate("そうさつ", "そうさつ", "そうさつ", "そうさつ", segment);
+    EXPECT_TRUE(rewriter->Rewrite(ConvReq(config), &segments));
+    ASSERT_EQ(segments.conversion_segment(0).candidates_size(), 2);
+    EXPECT_TRUE(segments.conversion_segment(0)
+                    .candidate(0)
+                    .mozlumi_misreading_correction.empty());
+    EXPECT_EQ(segments.conversion_segment(0).candidate(1).value, "相殺");
+    EXPECT_EQ(segments.conversion_segment(0)
+                  .candidate(1)
+                  .mozlumi_misreading_correction,
+              "そうさい");
+  }
+}
+
 }  // namespace mozc

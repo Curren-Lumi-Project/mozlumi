@@ -45,11 +45,22 @@ import optparse
 from build_tools import code_generator_util
 from build_tools import serialized_string_array_builder
 
+# Mozlumi: the correction of Mozlumi's own entries starts with this marker, so
+# that CorrectionRewriter can tell them from Mozc's entries
+# (CorrectionRewriter::kMozlumiCorrectionMarker).
+MOZLUMI_CORRECTION_MARKER = '\x1f'
+
 
 def ParseOptions():
   """Parse command line options."""
   parser = optparse.OptionParser()
   parser.add_option('--input', dest='input', help='Input TSV file path.')
+  parser.add_option(
+      '--mozlumi_input',
+      dest='mozlumi_input',
+      default='',
+      help="Mozlumi: input TSV file path of Mozlumi's own entries.",
+  )
   parser.add_option(
       '--output_value_array',
       dest='output_value_array',
@@ -73,6 +84,7 @@ def WriteData(
     output_value_array_path,
     output_error_array_path,
     output_correction_array_path,
+    mozlumi_input_path='',
 ):
   outputs = []
   with codecs.open(input_path, 'r', encoding='utf-8') as input_stream:
@@ -83,6 +95,24 @@ def WriteData(
     # ex. (value, error, correction) = ("雰囲気", "ふいんき", "ふんいき")
     for value, error, correction in input_stream:
       outputs.append([value, error, correction])
+
+  # Mozlumi: Mozlumi's own entries. The correction is marked so that the
+  # conversion status badge can show them ("もしかしたら：..."); the candidate
+  # list shows them like Mozc's entries.
+  if mozlumi_input_path:
+    mozc_entries = set((value, error) for (value, error, _) in outputs)
+    with codecs.open(mozlumi_input_path, 'r', encoding='utf-8') as input_stream:
+      input_stream = code_generator_util.SkipLineComment(input_stream)
+      input_stream = code_generator_util.ParseColumnStream(
+          input_stream, num_column=3
+      )
+      for value, error, correction in input_stream:
+        if (value, error) in mozc_entries:
+          raise ValueError(
+              'Mozlumi entry is already in reading_correction.tsv; remove it'
+              ' from mozlumi_reading_correction.tsv: %s %s' % (value, error)
+          )
+        outputs.append([value, error, MOZLUMI_CORRECTION_MARKER + correction])
 
   # In order to lookup the entries via |error| with binary search,
   # sort outputs here.
@@ -107,6 +137,7 @@ def main():
       options.output_value_array,
       options.output_error_array,
       options.output_correction_array,
+      options.mozlumi_input,
   )
 
 

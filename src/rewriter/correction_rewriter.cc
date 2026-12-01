@@ -40,6 +40,7 @@
 #include "absl/log/check.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "absl/strings/strip.h"
 #include "base/container/serialized_string_array.h"
 #include "base/japanese_util.h"
 #include "base/util.h"
@@ -136,6 +137,10 @@ void CorrectionRewriter::SetCandidate(
     commands::Request::DisplayValueCapability capability,
     Candidate* candidate) const {
   candidate->attributes |= Attribute::SPELLING_CORRECTION;
+  // Mozlumi: the badge shows the correct reading of Mozlumi's own entries.
+  // A copied candidate must not keep another entry's reading.
+  candidate->mozlumi_misreading_correction =
+      item.mozlumi ? std::string(item.correction) : std::string();
 
   // Assigns display_value when the client supports it.
   // Try Katakana diff first so Katakana entries in reading_correction.tsv
@@ -180,8 +185,11 @@ bool CorrectionRewriter::LookupCorrection(
   for (; range.first != range.second; ++range.first) {
     const absl::string_view v = value_array_[range.first.index()];
     if (value.empty() || value == v) {
-      results->emplace_back(v, *range.first,
-                            correction_array_[range.first.index()]);
+      absl::string_view correction = correction_array_[range.first.index()];
+      // Mozlumi: Mozlumi's own entry (see kMozlumiCorrectionMarker).
+      const bool mozlumi =
+          absl::ConsumePrefix(&correction, kMozlumiCorrectionMarker);
+      results->emplace_back(v, *range.first, correction, mozlumi);
     }
   }
   return !results->empty();
