@@ -8133,18 +8133,25 @@ void Session::ClearTypoZenz() { pending_typo_zenz_ = PendingTypoZenz(); }
 // "[ai-rank] result margin=" lines of zenz_debug.log. 1.5 since 1.3.3: with
 // the preceding text, Zenz's correct answers were 1.5-2.2 better than the
 // normal conversion (eval/zenz_case_probe.py, 2026-11-25).
-constexpr double kAiRankPromoteMargin = 1.5;
+// 0.5 since 1.3.5 Build 77: on 109 + 50 sentences with same-reading words
+// (eval/zenz_ctx_cases_20261201.tsv, zenz_homophone_cases.tsv), 0.5 put the
+// right word first in 93/109 and 42/50 (1.5: 88 and 40), with one more wrong
+// change (a word turned into kana, which IsZenzKanaOnlyAnswer() now keeps).
+// A wrong preceding sentence also lowers the margin of right answers (1.15
+// for 飼ってた犬が勝手に帰ってた after 買ってた犬が).
+constexpr double kAiRankPromoteMargin = 0.5;
 
 // Mozlumi: the margin chosen in the settings (Config.ai_auto_first_strength,
 // Build 59). STRONG puts the AI conversion first more often; WEAK keeps the
-// normal conversion more often.
+// normal conversion more often. Build 77: STRONG 1.0 -> 0.3, WEAK 3.0 -> 1.5
+// (the former NORMAL), with NORMAL 1.5 -> 0.5.
 namespace {
 double AiRankPromoteMargin(const config::Config& config) {
   switch (config.ai_auto_first_strength()) {
     case config::Config::AI_AUTO_FIRST_STRONG:
-      return 1.0;
+      return 0.3;
     case config::Config::AI_AUTO_FIRST_WEAK:
-      return 3.0;
+      return 1.5;
     default:
       return kAiRankPromoteMargin;
   }
@@ -8525,6 +8532,26 @@ bool Session::ApplyAiRank(commands::Command* command) {
   }
   to_promote.insert(to_promote.end(), same_word_answers.begin(),
                     same_word_answers.end());
+  // Mozlumi (Build 77): a segment written with kanji is not put first when the
+  // AI writes it in kana only ("夜が明けた" -> "ヨガあけた", "指す" -> "さす").
+  // The other changed segments are still promoted, and the AI answer stays a
+  // candidate.
+  size_t kana_kept = 0;
+  to_promote.erase(
+      std::remove_if(
+          to_promote.begin(), to_promote.end(),
+          [&](const engine::ExternalSegmentCandidate& item) {
+            for (const ZenzRankPart& part : pending.parts) {
+              if (part.segment_index == item.segment_index &&
+                  part.key == item.key &&
+                  IsZenzKanaOnlyAnswer(part.mozc_value, item.value)) {
+                ++kana_kept;
+                return true;
+              }
+            }
+            return false;
+          }),
+      to_promote.end());
   size_t promoted = 0;
   if (!to_promote.empty() && !rank_config.ai_candidate_first()) {
     promoted = context_->mutable_converter()->InsertExternalSegmentCandidates(
@@ -8548,6 +8575,7 @@ bool Session::ApplyAiRank(commands::Command* command) {
       " same_checks=", same_checks, " same_fixed=", same_word_answers.size(),
       same_checks > 0 ? absl::StrCat(" same_margins=", same_margins)
                       : std::string(),
+      " kana_kept=", kana_kept,
       " mozc_tail_chars=",
       has_whole ? Util::CharsLen(results[0].value) : size_t{0},
       " ai_tail_chars=",
