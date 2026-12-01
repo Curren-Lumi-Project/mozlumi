@@ -610,6 +610,85 @@ TEST_F(UserSegmentHistoryRewriterTest,
   EXPECT_EQ(after_undo.segment(0).candidate(0).value, "candidate0");
 }
 
+// Committing an unlearned first candidate without RERANKED does not teach it.
+TEST_F(UserSegmentHistoryRewriterTest,
+       MozlumiLearningUnrerankedTopDoesNotCreateHistory) {
+  auto rewriter = CreateUserSegmentHistoryRewriter();
+  rewriter->Clear();
+  const ConversionRequest request = CreateConversionRequest();
+
+  Segments segments;
+  InitSegments(&segments, 1, 1);
+  Segment* committed = segments.mutable_segment(0);
+  committed->set_segment_type(Segment::FIXED_VALUE);
+  committed->mutable_candidate(0)->value = "candidate1";
+  committed->mutable_candidate(0)->content_value = "candidate1";
+  rewriter->Finish(request, segments);
+
+  InitSegments(&segments, 1, 2);
+  rewriter->Rewrite(request, &segments);
+  EXPECT_EQ(segments.segment(0).candidate(0).value, "candidate0");
+  EXPECT_EQ(segments.segment(0).candidate(1).value, "candidate1");
+}
+
+// Committing the same first candidate with RERANKED teaches its later rank.
+TEST_F(UserSegmentHistoryRewriterTest,
+       MozlumiLearningRerankedTopCreatesHistory) {
+  auto rewriter = CreateUserSegmentHistoryRewriter();
+  rewriter->Clear();
+  const ConversionRequest request = CreateConversionRequest();
+
+  Segments segments;
+  InitSegments(&segments, 1, 1);
+  Segment* committed = segments.mutable_segment(0);
+  committed->set_segment_type(Segment::FIXED_VALUE);
+  committed->mutable_candidate(0)->value = "candidate1";
+  committed->mutable_candidate(0)->content_value = "candidate1";
+  committed->mutable_candidate(0)->attributes |= converter::Attribute::RERANKED;
+  rewriter->Finish(request, segments);
+
+  InitSegments(&segments, 1, 2);
+  rewriter->Rewrite(request, &segments);
+  EXPECT_EQ(segments.segment(0).candidate(0).value, "candidate1");
+}
+
+// Clearing the full phrase leaves its content history active in another phrase.
+TEST_F(UserSegmentHistoryRewriterTest,
+       MozlumiLearningClearHistoryEntryKeepsContentHistory) {
+  auto rewriter = CreateUserSegmentHistoryRewriter();
+  rewriter->Clear();
+  const ConversionRequest request = CreateConversionRequest();
+
+  const auto add_candidate = [](Segment& segment, absl::string_view value,
+                                absl::string_view content_value) {
+    converter::Candidate* candidate = segment.add_candidate();
+    candidate->key = segment.key();
+    candidate->value = std::string(value);
+    candidate->content_key = "かっ";
+    candidate->content_value = std::string(content_value);
+    candidate->rid = 1;  // A non-transliteration candidate.
+    return candidate;
+  };
+
+  Segments committed;
+  Segment* phrase = committed.add_segment();
+  phrase->set_key("かってんだろうけど");
+  phrase->set_segment_type(Segment::FIXED_VALUE);
+  add_candidate(*phrase, "勝ってんだろうけど", "勝っ")->attributes =
+      converter::Attribute::BEST_CANDIDATE | converter::Attribute::RERANKED;
+  rewriter->Finish(request, committed);
+  ASSERT_TRUE(rewriter->ClearHistoryEntry(committed, 0, 0));
+
+  Segments next;
+  Segment* next_phrase = next.add_segment();
+  next_phrase->set_key("かってきたんだろう");
+  add_candidate(*next_phrase, "買ってきたんだろう", "買っ")->attributes =
+      converter::Attribute::BEST_CANDIDATE;
+  add_candidate(*next_phrase, "勝ってきたんだろう", "勝っ");
+  rewriter->Rewrite(request, &next);
+  EXPECT_EQ(next.segment(0).candidate(0).value, "勝ってきたんだろう");
+}
+
 TEST_F(UserSegmentHistoryRewriterTest, BasicTest) {
   Segments segments;
   std::unique_ptr<UserSegmentHistoryRewriter> rewriter(

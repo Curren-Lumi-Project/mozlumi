@@ -1389,6 +1389,52 @@ TEST_F(EngineConverterTest, InsertExternalSegmentCandidatesAtTop) {
   EXPECT_EQ(output.preedit().segment(0).value(), "かまぼこの");
 }
 
+// A new AI value inserted at rank zero is marked for segment learning.
+TEST_F(EngineConverterTest, MozlumiLearningNewExternalTopIsReranked) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  Segments segments;
+  SetKamaboko(&segments);
+  composer_->InsertCharacterPreedit("かまぼこのいんぼう");
+  FillT13Ns(&segments, composer_.get());
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+
+  const std::vector<ExternalSegmentCandidate> candidates = {
+      {0, "かまぼこの", "蒲鉾の"}};
+  ASSERT_EQ(converter.InsertExternalSegmentCandidates(candidates, "AI", 0), 1u);
+
+  const Segment& segment = GetSegments(converter).conversion_segment(0);
+  EXPECT_EQ(segment.candidates_size(), 3);
+  EXPECT_EQ(segment.candidate(0).value, "蒲鉾の");
+  EXPECT_TRUE(segment.candidate(0).attributes & converter::Attribute::RERANKED);
+}
+
+// Moving an existing AI match to rank zero does not add the learning flag.
+TEST_F(EngineConverterTest, MozlumiLearningExistingExternalTopIsNotReranked) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  Segments segments;
+  SetKamaboko(&segments);
+  composer_->InsertCharacterPreedit("かまぼこのいんぼう");
+  FillT13Ns(&segments, composer_.get());
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  ASSERT_EQ(GetSegments(converter).conversion_segment(1).candidate(1).value,
+            "印房");
+
+  const std::vector<ExternalSegmentCandidate> candidates = {
+      {1, "いんぼう", "印房"}};
+  ASSERT_EQ(converter.InsertExternalSegmentCandidates(candidates, "AI", 0), 1u);
+
+  const Segment& segment = GetSegments(converter).conversion_segment(1);
+  EXPECT_EQ(segment.candidates_size(), 2);
+  EXPECT_EQ(segment.candidate(0).value, "印房");
+  EXPECT_FALSE(segment.candidate(0).attributes & converter::Attribute::RERANKED);
+}
+
 TEST_F(EngineConverterTest, InsertExternalSegmentCandidatesKeepsFocus) {
   auto mock_converter = std::make_shared<MockConverter>();
   EngineConverter converter(mock_converter, request_, config_);
