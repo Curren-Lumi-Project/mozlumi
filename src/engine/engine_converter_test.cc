@@ -1389,8 +1389,9 @@ TEST_F(EngineConverterTest, InsertExternalSegmentCandidatesAtTop) {
   EXPECT_EQ(output.preedit().segment(0).value(), "かまぼこの");
 }
 
-// A new AI value inserted at rank zero is marked for segment learning.
-TEST_F(EngineConverterTest, MozlumiLearningNewExternalTopIsReranked) {
+// Mozlumi (Build 76): a new AI value inserted at rank zero is not marked as
+// the user's choice, so Enter alone does not teach it.
+TEST_F(EngineConverterTest, MozlumiLearningNewExternalTopIsNotReranked) {
   auto mock_converter = std::make_shared<MockConverter>();
   EngineConverter converter(mock_converter, request_, config_);
   Segments segments;
@@ -1408,7 +1409,8 @@ TEST_F(EngineConverterTest, MozlumiLearningNewExternalTopIsReranked) {
   const Segment& segment = GetSegments(converter).conversion_segment(0);
   EXPECT_EQ(segment.candidates_size(), 3);
   EXPECT_EQ(segment.candidate(0).value, "蒲鉾の");
-  EXPECT_TRUE(segment.candidate(0).attributes & converter::Attribute::RERANKED);
+  EXPECT_FALSE(segment.candidate(0).attributes &
+               converter::Attribute::RERANKED);
 }
 
 // Moving an existing AI match to rank zero does not add the learning flag.

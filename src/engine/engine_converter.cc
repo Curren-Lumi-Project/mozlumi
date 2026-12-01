@@ -1828,12 +1828,17 @@ size_t EngineConverter::InsertExternalSegmentCandidates(
       candidate->proper_noun_spans.clear();
       // A copy of the top candidate: the AI word is not the user's learned
       // word nor a user dictionary word.
+      // Mozlumi (Build 76): nor is it the user's choice. It is not marked
+      // RERANKED, so committing it while it is the first candidate (Enter
+      // without choosing it) does not teach it to the conversion learning.
+      // When the user chooses it from the second place or below,
+      // Converter::CommitSegmentValueInternal() marks it RERANKED as usual.
       candidate->attributes &=
           ~(converter::Attribute::BEST_CANDIDATE |
             converter::Attribute::USER_SEGMENT_HISTORY_REWRITER |
             converter::Attribute::USER_HISTORY_PREDICTION |
-            converter::Attribute::USER_DICTIONARY);
-      candidate->attributes |= converter::Attribute::RERANKED;
+            converter::Attribute::USER_DICTIONARY |
+            converter::Attribute::RERANKED);
       candidate->description = std::string(description);
       candidate->a11y_description.clear();
       candidate->display_value.clear();

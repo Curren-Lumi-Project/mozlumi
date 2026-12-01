@@ -1045,15 +1045,32 @@ bool UserSegmentHistoryRewriter::ClearHistoryEntry(const Segments& segments,
 
   FeatureKey fkey(segments, *pos_matcher_, segment_index);
   bool result = false;
-  result |= DeleteEntry(fkey.LeftRight(key, value));
-  result |= DeleteEntry(fkey.LeftLeft(key, value));
-  result |= DeleteEntry(fkey.RightRight(key, value));
-  result |= DeleteEntry(fkey.Left(key, value));
-  result |= DeleteEntry(fkey.Right(key, value));
-  result |= DeleteEntry(fkey.LeftNumber(key, value));
-  result |= DeleteEntry(fkey.RightNumber(key, value));
-  result |= DeleteEntry(fkey.Single(key, value));
-  result |= DeleteEntry(fkey.Current(key, value));
+  const auto delete_entries = [&](absl::string_view entry_key,
+                                  absl::string_view entry_value) {
+    result |= DeleteEntry(fkey.LeftRight(entry_key, entry_value));
+    result |= DeleteEntry(fkey.LeftLeft(entry_key, entry_value));
+    result |= DeleteEntry(fkey.RightRight(entry_key, entry_value));
+    result |= DeleteEntry(fkey.Left(entry_key, entry_value));
+    result |= DeleteEntry(fkey.Right(entry_key, entry_value));
+    result |= DeleteEntry(fkey.LeftNumber(entry_key, entry_value));
+    result |= DeleteEntry(fkey.RightNumber(entry_key, entry_value));
+    result |= DeleteEntry(fkey.Single(entry_key, entry_value));
+    result |= DeleteEntry(fkey.Current(entry_key, entry_value));
+  };
+  delete_entries(key, value);
+
+  // Mozlumi (Build 76): RememberFirstCandidate() also remembers the content
+  // word alone (かっ -> 勝っ for 勝ってんだろうけど), and that alone raises the
+  // same word in other phrases (勝ってきたんだろう) and even in the deleted
+  // phrase itself. Delete it too, so that a word learned by mistake can be
+  // removed with Ctrl+Delete. The content word learned with other neighbors
+  // stays; it is used only next to the same neighbors.
+  absl::string_view content_key = candidate.content_key;
+  absl::string_view content_value = candidate.content_value;
+  if (!content_key.empty() && !content_value.empty() &&
+      (content_key != key || content_value != value)) {
+    delete_entries(content_key, content_value);
+  }
   return result;
 }
 
