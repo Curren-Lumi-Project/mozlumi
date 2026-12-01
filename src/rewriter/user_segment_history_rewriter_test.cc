@@ -652,6 +652,65 @@ TEST_F(UserSegmentHistoryRewriterTest,
   EXPECT_EQ(segments.segment(0).candidate(0).value, "candidate1");
 }
 
+// Mozlumi (Build 76, 78): the learning of 勝ってんだろうけど, used in another
+// phrase after it is chosen twice (Build 78), and deleted with the phrase.
+namespace {
+
+converter::Candidate* AddKatteCandidate(Segment& segment,
+                                        absl::string_view value,
+                                        absl::string_view content_value) {
+  converter::Candidate* candidate = segment.add_candidate();
+  candidate->key = segment.key();
+  candidate->value = std::string(value);
+  candidate->content_key = "かっ";
+  candidate->content_value = std::string(content_value);
+  candidate->rid = 1;  // A non-transliteration candidate.
+  return candidate;
+}
+
+// 勝ってんだろうけど committed; `chosen` means RERANKED (chosen by the user).
+Segments KatteCommitted(bool chosen) {
+  Segments committed;
+  Segment* phrase = committed.add_segment();
+  phrase->set_key("かってんだろうけど");
+  phrase->set_segment_type(Segment::FIXED_VALUE);
+  converter::Candidate* candidate =
+      AddKatteCandidate(*phrase, "勝ってんだろうけど", "勝っ");
+  candidate->attributes = converter::Attribute::BEST_CANDIDATE;
+  if (chosen) {
+    candidate->attributes |= converter::Attribute::RERANKED;
+  }
+  return committed;
+}
+
+// The first candidate after rewriting かってきたんだろう (買って first).
+std::string KatteKitaTop(UserSegmentHistoryRewriter& rewriter,
+                         const ConversionRequest& request) {
+  Segments next;
+  Segment* next_phrase = next.add_segment();
+  next_phrase->set_key("かってきたんだろう");
+  AddKatteCandidate(*next_phrase, "買ってきたんだろう", "買っ")->attributes =
+      converter::Attribute::BEST_CANDIDATE;
+  AddKatteCandidate(*next_phrase, "勝ってきたんだろう", "勝っ");
+  rewriter.Rewrite(request, &next);
+  return next.segment(0).candidate(0).value;
+}
+
+// The first candidate after rewriting かってんだろうけど (買って first).
+std::string KattenTop(UserSegmentHistoryRewriter& rewriter,
+                      const ConversionRequest& request) {
+  Segments same;
+  Segment* same_phrase = same.add_segment();
+  same_phrase->set_key("かってんだろうけど");
+  AddKatteCandidate(*same_phrase, "買ってんだろうけど", "買っ")->attributes =
+      converter::Attribute::BEST_CANDIDATE;
+  AddKatteCandidate(*same_phrase, "勝ってんだろうけど", "勝っ");
+  rewriter.Rewrite(request, &same);
+  return same.segment(0).candidate(0).value;
+}
+
+}  // namespace
+
 // Mozlumi (Build 76): clearing the full phrase also clears its content word,
 // both in another phrase and in the same phrase.
 TEST_F(UserSegmentHistoryRewriterTest,
@@ -660,81 +719,47 @@ TEST_F(UserSegmentHistoryRewriterTest,
   rewriter->Clear();
   const ConversionRequest request = CreateConversionRequest();
 
-  const auto add_candidate = [](Segment& segment, absl::string_view value,
-                                absl::string_view content_value) {
-    converter::Candidate* candidate = segment.add_candidate();
-    candidate->key = segment.key();
-    candidate->value = std::string(value);
-    candidate->content_key = "かっ";
-    candidate->content_value = std::string(content_value);
-    candidate->rid = 1;  // A non-transliteration candidate.
-    return candidate;
-  };
-
-  Segments committed;
-  Segment* phrase = committed.add_segment();
-  phrase->set_key("かってんだろうけど");
-  phrase->set_segment_type(Segment::FIXED_VALUE);
-  add_candidate(*phrase, "勝ってんだろうけど", "勝っ")->attributes =
-      converter::Attribute::BEST_CANDIDATE | converter::Attribute::RERANKED;
+  // Chosen twice, so that the content word alone is used (Build 78).
+  const Segments committed = KatteCommitted(/*chosen=*/true);
   rewriter->Finish(request, committed);
+  rewriter->Finish(request, committed);
+  ASSERT_EQ(KatteKitaTop(*rewriter, request), "勝ってきたんだろう");
+
   ASSERT_TRUE(rewriter->ClearHistoryEntry(committed, 0, 0));
-
-  Segments next;
-  Segment* next_phrase = next.add_segment();
-  next_phrase->set_key("かってきたんだろう");
-  add_candidate(*next_phrase, "買ってきたんだろう", "買っ")->attributes =
-      converter::Attribute::BEST_CANDIDATE;
-  add_candidate(*next_phrase, "勝ってきたんだろう", "勝っ");
-  rewriter->Rewrite(request, &next);
-  EXPECT_EQ(next.segment(0).candidate(0).value, "買ってきたんだろう");
-
-  Segments same;
-  Segment* same_phrase = same.add_segment();
-  same_phrase->set_key("かってんだろうけど");
-  add_candidate(*same_phrase, "買ってんだろうけど", "買っ")->attributes =
-      converter::Attribute::BEST_CANDIDATE;
-  add_candidate(*same_phrase, "勝ってんだろうけど", "勝っ");
-  rewriter->Rewrite(request, &same);
-  EXPECT_EQ(same.segment(0).candidate(0).value, "買ってんだろうけど");
+  EXPECT_EQ(KatteKitaTop(*rewriter, request), "買ってきたんだろう");
+  EXPECT_EQ(KattenTop(*rewriter, request), "買ってんだろうけど");
 }
 
-// Mozlumi (Build 76): before the fix, the content word alone kept raising the
-// deleted word. Without Ctrl+Delete it still does (the learning itself is
-// unchanged).
+// Mozlumi (Build 78): one choice raises the same phrase only. The content word
+// alone raises another phrase after the second choice.
 TEST_F(UserSegmentHistoryRewriterTest,
-       MozlumiLearningContentHistoryRaisesAnotherPhrase) {
+       MozlumiLearningContentHistoryNeedsTwoChoices) {
   auto rewriter = CreateUserSegmentHistoryRewriter();
   rewriter->Clear();
   const ConversionRequest request = CreateConversionRequest();
 
-  const auto add_candidate = [](Segment& segment, absl::string_view value,
-                                absl::string_view content_value) {
-    converter::Candidate* candidate = segment.add_candidate();
-    candidate->key = segment.key();
-    candidate->value = std::string(value);
-    candidate->content_key = "かっ";
-    candidate->content_value = std::string(content_value);
-    candidate->rid = 1;  // A non-transliteration candidate.
-    return candidate;
-  };
-
-  Segments committed;
-  Segment* phrase = committed.add_segment();
-  phrase->set_key("かってんだろうけど");
-  phrase->set_segment_type(Segment::FIXED_VALUE);
-  add_candidate(*phrase, "勝ってんだろうけど", "勝っ")->attributes =
-      converter::Attribute::BEST_CANDIDATE | converter::Attribute::RERANKED;
+  const Segments committed = KatteCommitted(/*chosen=*/true);
   rewriter->Finish(request, committed);
+  EXPECT_EQ(KattenTop(*rewriter, request), "勝ってんだろうけど");
+  EXPECT_EQ(KatteKitaTop(*rewriter, request), "買ってきたんだろう");
 
-  Segments next;
-  Segment* next_phrase = next.add_segment();
-  next_phrase->set_key("かってきたんだろう");
-  add_candidate(*next_phrase, "買ってきたんだろう", "買っ")->attributes =
-      converter::Attribute::BEST_CANDIDATE;
-  add_candidate(*next_phrase, "勝ってきたんだろう", "勝っ");
-  rewriter->Rewrite(request, &next);
-  EXPECT_EQ(next.segment(0).candidate(0).value, "勝ってきたんだろう");
+  rewriter->Finish(request, committed);
+  EXPECT_EQ(KatteKitaTop(*rewriter, request), "勝ってきたんだろう");
+}
+
+// Mozlumi (Build 78): committing the learned first candidate again with Enter
+// (without RERANKED) is not a second choice.
+TEST_F(UserSegmentHistoryRewriterTest,
+       MozlumiLearningEnterIsNotASecondChoice) {
+  auto rewriter = CreateUserSegmentHistoryRewriter();
+  rewriter->Clear();
+  const ConversionRequest request = CreateConversionRequest();
+
+  rewriter->Finish(request, KatteCommitted(/*chosen=*/true));
+  rewriter->Finish(request, KatteCommitted(/*chosen=*/false));
+  rewriter->Finish(request, KatteCommitted(/*chosen=*/false));
+  EXPECT_EQ(KattenTop(*rewriter, request), "勝ってんだろうけど");
+  EXPECT_EQ(KatteKitaTop(*rewriter, request), "買ってきたんだろう");
 }
 
 TEST_F(UserSegmentHistoryRewriterTest, BasicTest) {
@@ -1104,15 +1129,18 @@ TEST_F(UserSegmentHistoryRewriterTest, ContentValueLearning) {
   rewriter->Clear();
   {
     const ConversionRequest convreq = CreateConversionRequest();
-    InitSegments(&segments, 1);
-    AppendCandidateSuffixWithLid(segments.mutable_segment(0), 0, ":all", 0);
-    AppendCandidateSuffixWithLid(segments.mutable_segment(0), 2, ":all", 0);
-    segments.mutable_segment(0)->move_candidate(2, 0);
-    segments.mutable_segment(0)->mutable_candidate(0)->attributes |=
-        converter::Attribute::RERANKED;
-    segments.mutable_segment(0)->set_segment_type(Segment::FIXED_VALUE);
+    const auto choose_all = [&]() {
+      InitSegments(&segments, 1);
+      AppendCandidateSuffixWithLid(segments.mutable_segment(0), 0, ":all", 0);
+      AppendCandidateSuffixWithLid(segments.mutable_segment(0), 2, ":all", 0);
+      segments.mutable_segment(0)->move_candidate(2, 0);
+      segments.mutable_segment(0)->mutable_candidate(0)->attributes |=
+          converter::Attribute::RERANKED;
+      segments.mutable_segment(0)->set_segment_type(Segment::FIXED_VALUE);
 
-    rewriter->Finish(convreq, segments);
+      rewriter->Finish(convreq, segments);
+    };
+    choose_all();
 
     InitSegments(&segments, 1);
     AppendCandidateSuffixWithLid(segments.mutable_segment(0), 0, ":all", 0);
@@ -1122,6 +1150,20 @@ TEST_F(UserSegmentHistoryRewriterTest, ContentValueLearning) {
 
     // exact match
     EXPECT_EQ(segments.segment(0).candidate(0).value, "candidate2:all");
+
+    // Mozlumi (Build 78): the content value alone is used only after it is
+    // chosen twice.
+    InitSegments(&segments, 1);
+    rewriter->Rewrite(convreq, &segments);
+    EXPECT_EQ(segments.segment(0).candidate(0).value, "candidate0");
+
+    InitSegments(&segments, 1);
+    AppendCandidateSuffixWithLid(segments.mutable_segment(0), 0, ":other", 0);
+    AppendCandidateSuffixWithLid(segments.mutable_segment(0), 2, ":other", 0);
+    rewriter->Rewrite(convreq, &segments);
+    EXPECT_EQ(segments.segment(0).candidate(0).value, "candidate0:other");
+
+    choose_all();
 
     InitSegments(&segments, 1);
     rewriter->Rewrite(convreq, &segments);
@@ -2292,6 +2334,9 @@ TEST_F(UserSegmentHistoryRewriterTest, SupportInnerSegmentsOnLearning) {
                 Segment::FIXED_VALUE);
     }
 
+    rewriter->Finish(default_mobile_convreq, segments);
+    // Mozlumi (Build 78): the content word alone (なかの -> 中野) is used in
+    // another segment after it is chosen twice.
     rewriter->Finish(default_mobile_convreq, segments);
   }
 
