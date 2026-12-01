@@ -35,6 +35,10 @@ inline ConversionDisplayStatus ResolveConversionDisplayStatus(
   if (output.zenz_live_correction_pending()) {
     return ConversionDisplayStatus::kZenzPending;
   }
+  // Mozlumi (Build 80): a misreading entry is shown before the AI badges.
+  if (!output.mozlumi_misreading_correction().empty()) {
+    return ConversionDisplayStatus::kMisreadingCandidate;
+  }
   if (output.zenz_live_correction_applied() || output.ai_candidate_applied()) {
     return ConversionDisplayStatus::kZenz;
   }
@@ -43,9 +47,6 @@ inline ConversionDisplayStatus ResolveConversionDisplayStatus(
   }
   if (output.typing_correction_available()) {
     return ConversionDisplayStatus::kTypoCandidate;
-  }
-  if (!output.mozlumi_misreading_correction().empty()) {
-    return ConversionDisplayStatus::kMisreadingCandidate;
   }
   if (output.live_conversion()) {
     return ConversionDisplayStatus::kMozc;

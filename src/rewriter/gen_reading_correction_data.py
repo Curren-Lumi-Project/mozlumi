@@ -101,6 +101,7 @@ def WriteData(
   # list shows them like Mozc's entries.
   if mozlumi_input_path:
     mozc_entries = set((value, error) for (value, error, _) in outputs)
+    mozlumi_entries = set()
     with codecs.open(mozlumi_input_path, 'r', encoding='utf-8') as input_stream:
       input_stream = code_generator_util.SkipLineComment(input_stream)
       input_stream = code_generator_util.ParseColumnStream(
@@ -112,6 +113,12 @@ def WriteData(
               'Mozlumi entry is already in reading_correction.tsv; remove it'
               ' from mozlumi_reading_correction.tsv: %s %s' % (value, error)
           )
+        if (value, error) in mozlumi_entries:
+          raise ValueError(
+              'Mozlumi entry is written twice in'
+              ' mozlumi_reading_correction.tsv: %s %s' % (value, error)
+          )
+        mozlumi_entries.add((value, error))
         outputs.append([value, error, MOZLUMI_CORRECTION_MARKER + correction])
 
   # In order to lookup the entries via |error| with binary search,

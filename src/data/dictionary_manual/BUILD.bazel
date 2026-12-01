@@ -32,6 +32,8 @@ package(default_visibility = ["//:__subpackages__"])
 exports_files([
     "domain.txt",
     "general_override.txt",
+    # Mozlumi: misreadings that are split into two segments otherwise.
+    "mozlumi_misreading_words.txt",
 ])
 
 filegroup(

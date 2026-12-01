@@ -174,18 +174,29 @@ TEST(ConversionStatusIndicatorTest, MisreadingCandidateStatus) {
   EXPECT_EQ(
       ConversionStatusHint(ConversionDisplayStatus::kMisreadingCandidate, out),
       "そうさい");
-  // The AI and typing correction badges take precedence.
+  // Mozlumi (Build 80): shown before the AI and typing correction badges.
   out.set_typing_correction_available(true);
-  EXPECT_EQ(ResolveConversionDisplayStatus(out),
-            ConversionDisplayStatus::kTypoCandidate);
-  out.set_typing_correction_available(false);
   out.set_ai_candidate_available(true);
-  out.set_ai_candidate_hint("相殺");
+  out.set_ai_candidate_hint("捜査つ");
+  EXPECT_EQ(ResolveConversionDisplayStatus(out),
+            ConversionDisplayStatus::kMisreadingCandidate);
+  out.set_ai_candidate_applied(true);
+  EXPECT_EQ(ResolveConversionDisplayStatus(out),
+            ConversionDisplayStatus::kMisreadingCandidate);
+  EXPECT_EQ(
+      ConversionStatusHint(ConversionDisplayStatus::kMisreadingCandidate, out),
+      "そうさい");
+  // Without it, the AI badge is shown as before.
+  out.clear_mozlumi_misreading_correction();
+  EXPECT_EQ(ResolveConversionDisplayStatus(out), ConversionDisplayStatus::kZenz);
+  out.set_ai_candidate_applied(false);
   EXPECT_EQ(ResolveConversionDisplayStatus(out),
             ConversionDisplayStatus::kAiCandidate);
   EXPECT_EQ(ConversionStatusHint(ConversionDisplayStatus::kAiCandidate, out),
-            "相殺");
+            "捜査つ");
   out.set_ai_candidate_available(false);
+  out.set_typing_correction_available(false);
+  out.set_mozlumi_misreading_correction("そうさい");
   // Kept while the candidate list is open.
   auto* candidates = out.mutable_candidate_window();
   candidates->set_category(commands::CONVERSION);
@@ -196,7 +207,7 @@ TEST(ConversionStatusIndicatorTest, MisreadingCandidateStatus) {
   config::Config config;
   EXPECT_EQ(ConversionStatusColor(ConversionDisplayStatus::kMisreadingCandidate,
                                   config.conversion_status_indicator_style()),
-            0xf8b500u);
+            0x3a7bd5u);
 }
 TEST(ConversionStatusIndicatorTest, AutoAboveCompositionWithoutRuby) {
   config::Config::ConversionStatusIndicatorStyle style;

@@ -1500,6 +1500,42 @@ TEST_F(EngineConverterTest, CountUserChosenTopSegments) {
   EXPECT_EQ(converter.CountUserChosenTopSegments(both), 0u);
 }
 
+// Mozlumi (Build 80): a もしかして (reading correction) candidate on top is kept
+// from the AI like the user's own word, and an AI candidate copied from it does
+// not take over its mark, "→ " or the misreading badge.
+TEST_F(EngineConverterTest, CountUserChosenTopSegmentsKeepsMoshikashite) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  {
+    Segments segments;
+    SetKamaboko(&segments);
+    converter::Candidate* top =
+        segments.mutable_segment(0)->mutable_candidate(0);
+    top->attributes |= converter::Attribute::SPELLING_CORRECTION;
+    top->prefix = "→ ";
+    top->mozlumi_misreading_correction = "かまぼこの";
+    composer_->InsertCharacterPreedit("かまぼこのいんぼう");
+    FillT13Ns(&segments, composer_.get());
+    EXPECT_CALL(*mock_converter, StartConversion(_, _))
+        .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  }
+  ASSERT_TRUE(converter.Convert(*composer_));
+
+  const std::vector<ExternalSegmentCandidate> ai = {
+      {0, "かまぼこの", "蒲鉾の"}};
+  EXPECT_EQ(converter.CountUserChosenTopSegments(ai), 1u);
+
+  ASSERT_EQ(converter.InsertExternalSegmentCandidates(ai, "AI", 0), 1u);
+  const converter::Candidate& inserted =
+      GetSegments(converter).conversion_segment(0).candidate(0);
+  EXPECT_EQ(inserted.value, "蒲鉾の");
+  EXPECT_TRUE(inserted.prefix.empty());
+  EXPECT_FALSE(inserted.attributes &
+               converter::Attribute::SPELLING_CORRECTION);
+  EXPECT_TRUE(inserted.mozlumi_misreading_correction.empty());
+  EXPECT_EQ(converter.CountUserChosenTopSegments(ai), 0u);
+}
+
 TEST_F(EngineConverterTest, MultiSegmentsConversion) {
   const std::string kKamabokono = "かまぼこの";
   const std::string kInbou = "いんぼう";

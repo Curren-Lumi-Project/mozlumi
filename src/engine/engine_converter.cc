@@ -1457,6 +1457,11 @@ bool EngineConverter::AddDanglingRomajiFix(const composer::Composer& composer,
     candidate->description = "補正";
     candidate->a11y_description.clear();
     candidate->display_value.clear();
+    // Mozlumi (Build 80): a copied candidate is not a もしかして
+    // (reading correction) candidate: no "→ ", no mark, no badge.
+    candidate->prefix.clear();
+    candidate->attributes &= ~converter::Attribute::SPELLING_CORRECTION;
+    candidate->mozlumi_misreading_correction.clear();
     // The fix becomes the visible one; the typed text stays second.
     top_segment->insert_candidate(0, std::move(candidate));
     if (learn_typos) {
@@ -1632,6 +1637,11 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
     candidate->description = "補正";
     candidate->a11y_description.clear();
     candidate->display_value.clear();
+    // Mozlumi (Build 80): a copied candidate is not a もしかして
+    // (reading correction) candidate: no "→ ", no mark, no badge.
+    candidate->prefix.clear();
+    candidate->attributes &= ~converter::Attribute::SPELLING_CORRECTION;
+    candidate->mozlumi_misreading_correction.clear();
     top_segment->insert_candidate(
         std::min<int>(position, static_cast<int>(top_segment->candidates_size())),
         std::move(candidate));
@@ -1749,6 +1759,11 @@ int EngineConverter::ReplaceSentenceTypoFixes(
     candidate->description = choice.description;
     candidate->a11y_description.clear();
     candidate->display_value.clear();
+    // Mozlumi (Build 80): a copied candidate is not a もしかして
+    // (reading correction) candidate: no "→ ", no mark, no badge.
+    candidate->prefix.clear();
+    candidate->attributes &= ~converter::Attribute::SPELLING_CORRECTION;
+    candidate->mozlumi_misreading_correction.clear();
     top_segment->insert_candidate(
         std::min<int>(position,
                       static_cast<int>(top_segment->candidates_size())),
@@ -1842,6 +1857,11 @@ size_t EngineConverter::InsertExternalSegmentCandidates(
       candidate->description = std::string(description);
       candidate->a11y_description.clear();
       candidate->display_value.clear();
+      // Mozlumi (Build 80): a copied candidate is not a もしかして
+      // (reading correction) candidate: no "→ ", no mark, no badge.
+      candidate->prefix.clear();
+      candidate->attributes &= ~converter::Attribute::SPELLING_CORRECTION;
+      candidate->mozlumi_misreading_correction.clear();
       segment->insert_candidate(target, std::move(candidate));
       inserted_at = target;
     }
@@ -1885,9 +1905,13 @@ size_t EngineConverter::CountUserChosenTopSegments(
   if (!CheckState(CONVERSION)) {
     return 0;
   }
+  // Mozlumi (Build 80): a もしかして (reading correction) candidate on top is
+  // kept too. The AI does not know misreadings (そうさつ → 相殺) and would put
+  // a wrong word (捜査つ) first.
   constexpr uint32_t kUserChosen =
       converter::Attribute::USER_SEGMENT_HISTORY_REWRITER |
-      converter::Attribute::USER_DICTIONARY;
+      converter::Attribute::USER_DICTIONARY |
+      converter::Attribute::SPELLING_CORRECTION;
   size_t count = 0;
   for (const ExternalSegmentCandidate& item : candidates) {
     if (item.segment_index >= segments_.conversion_segments_size()) {
