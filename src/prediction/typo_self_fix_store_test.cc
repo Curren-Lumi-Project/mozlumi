@@ -3,6 +3,7 @@
 
 #include "prediction/typo_self_fix_store.h"
 
+#include <optional>
 #include <string>
 
 #include "base/file/temp_dir.h"
@@ -56,6 +57,52 @@ TEST(TypoSelfFixStoreTest, LearnFindAndSave) {
   EXPECT_TRUE(store.FindFixes("kyouhaame", 2).empty());
 }
 
+// Mozlumi (Build 84): the fix chosen for a whole input (the Enter fix of
+// stray romaji) comes back only for the same whole input.
+TEST(TypoSelfFixStoreTest, LearnWholeFindAndSave) {
+  TempDirectory temp_dir = testing::MakeTempDirectoryOrDie();
+  const std::string path =
+      FileUtil::JoinPath(temp_dir.path(), "typo_self_fixes.tsv");
+  {
+    TypoSelfFixStore store(path);
+    EXPECT_FALSE(store.FindWholeFix("daked").has_value());
+    EXPECT_TRUE(store.LearnWhole("daked", "dakedo"));
+    EXPECT_TRUE(store.LearnWhole("daked", "dakedo"));
+    EXPECT_TRUE(store.LearnWhole("deham", "deha,"));
+    EXPECT_TRUE(store.Learn("issunnnodekigotodatta", "issyunnnodekigotodatta"));
+    // The same, empty, a tab or a space, not ASCII, or too long.
+    EXPECT_FALSE(store.LearnWhole("daked", "daked"));
+    EXPECT_FALSE(store.LearnWhole("", "a"));
+    EXPECT_FALSE(store.LearnWhole("da\tked", "dakedo"));
+    EXPECT_FALSE(store.LearnWhole("dake d", "dakedo"));
+    EXPECT_FALSE(store.LearnWhole("だked", "だkedo"));
+    EXPECT_FALSE(store.LearnWhole(
+        std::string(TypoSelfFixStore::kMaxWholeChars + 1, 'a'), "b"));
+  }
+  // Loaded from the file, with the patterns.
+  TypoSelfFixStore store(path);
+  std::optional<TypoSelfFixStore::Fix> fix = store.FindWholeFix("daked");
+  ASSERT_TRUE(fix.has_value());
+  EXPECT_EQ(fix->romaji, "dakedo");
+  EXPECT_EQ(fix->count, 2);
+  fix = store.FindWholeFix("deham");
+  ASSERT_TRUE(fix.has_value());
+  EXPECT_EQ(fix->romaji, "deha,");
+  EXPECT_EQ(store.FindFixes("sorehaissunnnokotodesita", 2).size(), 1);
+  // Only the whole input; not a pattern for other inputs.
+  EXPECT_FALSE(store.FindWholeFix("dakedesu").has_value());
+  EXPECT_FALSE(store.FindWholeFix("dake").has_value());
+  EXPECT_TRUE(store.FindFixes("daked", 2).empty());
+  EXPECT_TRUE(store.FindFixes("dakedesu", 2).empty());
+
+  // Another choice replaces it.
+  EXPECT_TRUE(store.LearnWhole("daked", "dakeda"));
+  fix = store.FindWholeFix("daked");
+  ASSERT_TRUE(fix.has_value());
+  EXPECT_EQ(fix->romaji, "dakeda");
+  EXPECT_EQ(fix->count, 1);
+}
+
 // Mozlumi (Build 69): clearing the learning forgets the fixes, also in the
 // file.
 TEST(TypoSelfFixStoreTest, ClearForgetsEverything) {
@@ -66,12 +113,16 @@ TEST(TypoSelfFixStoreTest, ClearForgetsEverything) {
     TypoSelfFixStore store(path);
     ASSERT_TRUE(
         store.Learn("issunnnodekigotodatta", "issyunnnodekigotodatta"));
+    ASSERT_TRUE(store.LearnWhole("daked", "dakedo"));
     ASSERT_FALSE(store.FindFixes("sorehaissunnnokotodesita", 2).empty());
+    ASSERT_TRUE(store.FindWholeFix("daked").has_value());
     store.Clear();
     EXPECT_TRUE(store.FindFixes("sorehaissunnnokotodesita", 2).empty());
+    EXPECT_FALSE(store.FindWholeFix("daked").has_value());
   }
   TypoSelfFixStore loaded(path);
   EXPECT_TRUE(loaded.FindFixes("sorehaissunnnokotodesita", 2).empty());
+  EXPECT_FALSE(loaded.FindWholeFix("daked").has_value());
 }
 
 // Mozlumi: the profile path may contain non-ASCII characters (e.g. a user name

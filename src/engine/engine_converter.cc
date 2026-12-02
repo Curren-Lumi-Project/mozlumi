@@ -271,6 +271,7 @@ bool EngineConverter::Convert(const composer::Composer& composer,
   sentence_typo_pool_.clear();
   sentence_typo_pool_key_.clear();
   sentence_typo_pool_can_learn_ = false;
+  stray_fix_romaji_.clear();
 
   DCHECK(request_);
   DCHECK(config_);
@@ -1498,6 +1499,7 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
   if (!HasStrayRomaji(preedit)) {
     return false;
   }
+  stray_fix_romaji_.clear();
   const std::string raw = composer.GetRawString();
   std::vector<StrayRomajiEdit> edits =
       GenerateStrayRomajiEdits(raw, StrayRomajiLetters(preedit));
@@ -1507,24 +1509,58 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
   // Mozlumi (Build 83): the user's typing habits (the same store as the other
   // typo fixes) make the fixes they chose before cheaper, so that, e.g., a
   // missed final "o" ("dakedo" typed "daked") comes first once chosen.
+  // Build 84: they weigh 3 times more here than in the other typo fixes (600
+  // of the score per time chosen); with the Build 83 weight (at most 800) a
+  // fix chosen before never passed a fix whose sentence cost was more than
+  // 800 lower.
+  constexpr float kHabitWeight = 3.0f;
   prediction::TypoHabitStore* habits = prediction::TypoHabitStore::Get();
+  const bool use_learned_typos = CanUseLearnedTypos(*config_, *request_);
   const bool learn_typos =
       CanLearnTypos(*config_, *request_, context, composer);
-  if (CanUseLearnedTypos(*config_, *request_)) {
+  if (use_learned_typos) {
     for (StrayRomajiEdit& edit : edits) {
-      edit.cost = std::max(0.0f, edit.cost + habits->CostAdjustment(edit.edit));
+      edit.cost = std::max(
+          0.0f, edit.cost + kHabitWeight * habits->CostAdjustment(edit.edit));
     }
   }
   std::stable_sort(edits.begin(), edits.end(),
                    [](const StrayRomajiEdit& a, const StrayRomajiEdit& b) {
                      return a.cost < b.cost;
                    });
+  // Mozlumi (Build 84): the fix the user chose before for this whole input
+  // (TypoSelfFixStore::LearnWhole(), see MaybeLearnTypingCorrection()) is
+  // converted first and offered first.
+  std::string learned_romaji;
+  if (use_learned_typos) {
+    const std::optional<prediction::TypoSelfFixStore::Fix> learned =
+        prediction::TypoSelfFixStore::Get()->FindWholeFix(raw);
+    if (learned.has_value()) {
+      learned_romaji = learned->romaji;
+      StrayRomajiEdit first;
+      const auto it = std::find_if(
+          edits.begin(), edits.end(), [&](const StrayRomajiEdit& e) {
+            return e.romaji == learned_romaji;
+          });
+      if (it != edits.end()) {
+        first = std::move(*it);
+        edits.erase(it);
+      } else {
+        // Not a fix of this build (no typing habit to learn).
+        first.romaji = learned_romaji;
+        first.cost = 0.0f;
+        first.edit.clear();
+      }
+      edits.insert(edits.begin(), std::move(first));
+    }
+  }
 
   struct Scored {
     double score = 0.0;
     std::string romaji;
     std::string key;
     std::string edit;
+    bool learned = false;
   };
   std::vector<Scored> scored;
   std::vector<std::string> seen_keys;
@@ -1551,7 +1587,8 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
     scored.push_back(
         {static_cast<double>(converted->sentence_cost) +
              kCostPerTypo * edit.cost,
-         edit.romaji, converted->key, edit.edit});
+         edit.romaji, converted->key, edit.edit,
+         !learned_romaji.empty() && edit.romaji == learned_romaji});
   }
   if (scored.empty()) {
     return false;
@@ -1560,6 +1597,9 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
                    [](const Scored& a, const Scored& b) {
                      return a.score < b.score;
                    });
+  // The learned fix first.
+  std::stable_partition(scored.begin(), scored.end(),
+                        [](const Scored& s) { return s.learned; });
 
   Segment* top_segment = segments_.mutable_conversion_segment(0);
   if (top_segment->candidates_size() == 0) {
@@ -1569,7 +1609,7 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
   // The candidates are the composition as kana (Enter commits kana), over all
   // the segments. They are not learned by the conversion history: the user
   // did not choose a conversion. Committing a fix still teaches the typing
-  // habit (MaybeLearnTypingCorrection).
+  // habit and the fix for this whole input (MaybeLearnTypingCorrection).
   auto make_candidate = [&](const std::string& key, const std::string& value,
                             bool fix) {
     auto candidate =
@@ -1612,7 +1652,8 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
     }
     values.push_back(value);
     top_segment->insert_candidate(position, make_candidate(s.key, value, true));
-    if (learn_typos) {
+    stray_fix_romaji_.emplace_back(s.key, s.romaji);
+    if (learn_typos && !s.edit.empty()) {
       // Learned when the user commits this fix (MaybeLearnTypingCorrection).
       habits->Remember(raw, s.key, s.edit);
     }
@@ -1836,6 +1877,16 @@ void EngineConverter::MaybeLearnTypingCorrection(
   }
   prediction::TypoHabitStore::Get()->LearnCommitted(composer.GetRawString(),
                                                     candidate.key);
+  // Mozlumi (Build 84): an Enter fix of stray romaji (AddStrayRomajiFixes())
+  // is also remembered for the whole input, to be offered first the next
+  // time the same input is typed.
+  for (const auto& [key, romaji] : stray_fix_romaji_) {
+    if (key == candidate.key) {
+      prediction::TypoSelfFixStore::Get()->LearnWhole(composer.GetRawString(),
+                                                      romaji);
+      break;
+    }
+  }
 }
 
 std::vector<SentenceTypoFixForZenz>
@@ -3019,6 +3070,7 @@ void EngineConverter::ResetState() {
   sentence_typo_pool_.clear();
   sentence_typo_pool_key_.clear();
   sentence_typo_pool_can_learn_ = false;
+  stray_fix_romaji_.clear();
   state_ = COMPOSITION;
   segment_index_ = 0;
   previous_suggestions_.clear();

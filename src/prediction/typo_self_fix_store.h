@@ -21,6 +21,11 @@ namespace prediction {
 // part with a few keys around it is remembered ("issunn" -> "issyunn"). The
 // next time the input contains it, the fix is offered as a candidate even if
 // the conversion of the input itself looks natural.
+//
+// Mozlumi (Build 84): it also remembers the fix the user chose for a whole
+// input, e.g. the Enter fix of stray romaji "dakedo" for "daked" (stored as
+// the whole typed input and the whole fix). Only the same whole input gets it
+// back (FindWholeFix()); it is not a pattern for other inputs.
 class TypoSelfFixStore {
  public:
   static constexpr size_t kContextChars = 3;
@@ -28,6 +33,8 @@ class TypoSelfFixStore {
   static constexpr size_t kMaxEditChars = 2;
   static constexpr size_t kMaxPatterns = 200;
   static constexpr int kMaxCount = 20;
+  static constexpr size_t kMaxWholeFixes = 200;
+  static constexpr size_t kMaxWholeChars = 80;
 
   struct Fix {
     std::string romaji;  // The whole input with the fix applied.
@@ -56,6 +63,16 @@ class TypoSelfFixStore {
   // Fixes for the romaji input `raw`, most frequent first.
   std::vector<Fix> FindFixes(std::string_view raw, size_t max_fixes) const;
 
+  // Mozlumi (Build 84): learns that the user chose `committed` for the whole
+  // input `typed` (both printable ASCII without spaces, at most
+  // kMaxWholeChars bytes). Another choice for the same input replaces the
+  // previous one. Returns true if learned.
+  bool LearnWhole(std::string_view typed, std::string_view committed);
+
+  // Mozlumi (Build 84): the fix the user chose for exactly the whole input
+  // `raw`, if any.
+  std::optional<Fix> FindWholeFix(std::string_view raw) const;
+
   // Mozlumi (Build 69): forgets everything learned, also in the file. Called
   // when the user clears the learning ("学習履歴のクリア").
   void Clear();
@@ -68,6 +85,8 @@ class TypoSelfFixStore {
   mutable std::mutex mutex_;
   // wrong pattern -> (right pattern, count)
   std::map<std::string, std::pair<std::string, int>, std::less<>> fixes_;
+  // Mozlumi (Build 84): whole typed input -> (whole fix, count)
+  std::map<std::string, std::pair<std::string, int>, std::less<>> whole_fixes_;
 };
 
 }  // namespace prediction

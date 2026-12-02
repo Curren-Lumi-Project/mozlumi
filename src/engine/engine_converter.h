@@ -38,6 +38,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/strings/string_view.h"
@@ -533,6 +534,10 @@ class EngineConverter : public EngineConverterInterface {
   // Mozlumi: whether the typos of that conversion may be learned (see
   // CanLearnTypos() in engine_converter.cc).
   bool sentence_typo_pool_can_learn_ = false;
+  // Mozlumi (Build 84): the Enter fixes of stray romaji offered by
+  // AddStrayRomajiFixes(), as (reading of the candidate, romaji of the fix),
+  // so that the fix the user commits is remembered for the whole input.
+  std::vector<std::pair<std::string, std::string>> stray_fix_romaji_;
 
   // Indicates whether config_ will be updated by the command candidate.
   converter::Candidate::Command updated_command_;
