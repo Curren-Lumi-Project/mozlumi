@@ -558,6 +558,16 @@ class EngineConverterInterface {
       absl::string_view raw) {
     return -1;
   }
+
+  // Mozlumi (1.3.6 Build 82): called after Convert() when Enter is pressed on
+  // a composition with a stray romaji letter ("だkら"). Puts up to 3 fixes of
+  // the letters ("だから", as kana like the composition) first and the text as
+  // typed after them, in the top segment. Returns false when there is no fix
+  // (the caller then cancels the conversion and commits as usual).
+  virtual bool AddStrayRomajiFixes(const composer::Composer& composer,
+                                   const commands::Context& context) {
+    return false;
+  }
 };
 
 }  // namespace engine

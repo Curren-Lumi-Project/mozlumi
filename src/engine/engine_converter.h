@@ -189,6 +189,8 @@ class EngineConverter : public EngineConverterInterface {
   // is much more natural. Returns true if a fix was added.
   bool AddSentenceTypoFixes(const composer::Composer& composer,
                             const commands::Context& context);
+  bool AddStrayRomajiFixes(const composer::Composer& composer,
+                           const commands::Context& context) override;
 
   size_t InsertExternalSegmentCandidates(
       absl::Span<const ExternalSegmentCandidate> candidates,

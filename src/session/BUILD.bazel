@@ -366,6 +366,7 @@ mozc_cc_library(
         "//converter:converter_interface",
         "//engine:engine_converter_interface",
         "//engine:engine_interface",
+        "//engine:stray_romaji_fix",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "//transliteration",

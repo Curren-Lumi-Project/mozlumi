@@ -62,6 +62,7 @@
 #include "engine/engine_converter_interface.h"
 #include "engine/engine_output.h"
 #include "engine/sentence_typo_corrector.h"
+#include "engine/stray_romaji_fix.h"
 #include "protocol/candidate_window.pb.h"
 #include "prediction/roman_typo_candidates.h"
 #include "prediction/typo_habit_store.h"
@@ -1472,6 +1473,142 @@ bool EngineConverter::AddDanglingRomajiFix(const composer::Composer& composer,
   if (added == 0) {
     return false;
   }
+  if (!selected_candidate_indices_.empty()) {
+    selected_candidate_indices_[0] = 0;
+  }
+  if (segment_index_ == 0) {
+    UpdateCandidateList();
+    candidate_list_.MoveToId(0);
+  }
+  return true;
+}
+
+bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
+                                          const commands::Context& context) {
+  // Each fix that becomes kana only is converted once (to rank it by how
+  // natural its sentence is); this bounds the time on Enter.
+  constexpr size_t kMaxConversions = 10;
+  constexpr size_t kMaxFixes = 3;
+  // Same weight as the sentence typo correction (about one key).
+  constexpr double kCostPerTypo = 2000.0;
+  if (!CheckState(CONVERSION) || segments_.conversion_segments_size() == 0) {
+    return false;
+  }
+  const std::string preedit = composer.GetStringForPreedit();
+  if (!HasStrayRomaji(preedit)) {
+    return false;
+  }
+  const std::string raw = composer.GetRawString();
+  const std::vector<StrayRomajiEdit> edits =
+      GenerateStrayRomajiEdits(raw, StrayRomajiLetters(preedit));
+  if (edits.empty()) {
+    return false;
+  }
+
+  struct Scored {
+    double score = 0.0;
+    std::string romaji;
+    std::string key;
+  };
+  std::vector<Scored> scored;
+  std::vector<std::string> seen_keys;
+  SentenceTypoOptions options;
+  size_t conversions = 0;
+  for (const StrayRomajiEdit& edit : edits) {
+    if (conversions >= kMaxConversions) {
+      break;
+    }
+    // Returns nullopt without converting when Latin letters are left.
+    const std::optional<SentenceTypoCandidate> converted =
+        ConvertSentenceTypoFix(*converter_, composer, edit.romaji, *request_,
+                               *config_, context,
+                               conversion_preferences_.use_history, options);
+    if (!converted.has_value()) {
+      continue;
+    }
+    ++conversions;
+    if (std::find(seen_keys.begin(), seen_keys.end(), converted->key) !=
+        seen_keys.end()) {
+      continue;
+    }
+    seen_keys.push_back(converted->key);
+    scored.push_back(
+        {static_cast<double>(converted->sentence_cost) +
+             kCostPerTypo * edit.cost,
+         edit.romaji, converted->key});
+  }
+  if (scored.empty()) {
+    return false;
+  }
+  std::stable_sort(scored.begin(), scored.end(),
+                   [](const Scored& a, const Scored& b) {
+                     return a.score < b.score;
+                   });
+
+  Segment* top_segment = segments_.mutable_conversion_segment(0);
+  if (top_segment->candidates_size() == 0) {
+    return false;
+  }
+  const uint32_t span = segments_.conversion_segments_size();
+  // The candidates are the composition as kana (Enter commits kana), over all
+  // the segments. They are not learned by the conversion history: the user
+  // did not choose a conversion. Committing a fix still teaches the typing
+  // habit (MaybeLearnTypingCorrection).
+  auto make_candidate = [&](const std::string& key, const std::string& value,
+                            bool fix) {
+    auto candidate =
+        std::make_unique<converter::Candidate>(top_segment->candidate(0));
+    candidate->key = key;
+    candidate->content_key = key;
+    candidate->value = value;
+    candidate->content_value = value;
+    candidate->converted_segment_count = span;
+    candidate->inner_segment_boundary = converter::InnerSegmentBoundary();
+    candidate->proper_noun_spans.clear();
+    candidate->attributes &= ~(converter::Attribute::BEST_CANDIDATE |
+                               converter::Attribute::SPELLING_CORRECTION |
+                               converter::Attribute::TYPING_CORRECTION);
+    candidate->attributes |= converter::Attribute::NO_LEARNING;
+    if (fix) {
+      candidate->attributes |= converter::Attribute::TYPING_CORRECTION;
+    }
+    candidate->description = fix ? "補正" : "入力のまま";
+    candidate->a11y_description.clear();
+    candidate->display_value.clear();
+    candidate->prefix.clear();
+    candidate->mozlumi_misreading_correction.clear();
+    return candidate;
+  };
+  std::vector<std::string> values;
+  int position = 0;
+  for (const Scored& s : scored) {
+    if (static_cast<size_t>(position) >= kMaxFixes) {
+      break;
+    }
+    composer::Composer fixed = composer;
+    fixed.EditErase();
+    fixed.SetInputMode(composer.GetInputMode());
+    fixed.InsertCharacter(s.romaji);
+    const std::string value = fixed.GetStringForSubmission();
+    if (value.empty() ||
+        std::find(values.begin(), values.end(), value) != values.end()) {
+      continue;
+    }
+    values.push_back(value);
+    top_segment->insert_candidate(position, make_candidate(s.key, value, true));
+    ++position;
+  }
+  if (position == 0) {
+    return false;
+  }
+  const std::string typed = composer.GetStringForSubmission();
+  if (!typed.empty() &&
+      std::find(values.begin(), values.end(), typed) == values.end()) {
+    top_segment->insert_candidate(
+        position,
+        make_candidate(composer.GetQueryForConversion(), typed, false));
+  }
+  typing_correction_offered_ = true;
   if (!selected_candidate_indices_.empty()) {
     selected_candidate_indices_[0] = 0;
   }

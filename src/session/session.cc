@@ -57,6 +57,7 @@
 #include "composer/table.h"
 #include "engine/engine_converter_interface.h"
 #include "engine/engine_interface.h"
+#include "engine/stray_romaji_fix.h"
 #include "prediction/typo_self_fix_store.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
@@ -2174,6 +2175,58 @@ TypoCaptureState ToTypoCaptureState(ImeContext::State state) {
   }
 }
 
+// The key as text for the record: the character typed, or a symbol.
+std::string TypoCaptureKeyText(const commands::KeyEvent& key) {
+  if (IsPureModifierKeyEvent(key)) {
+    return "";
+  }
+  if (key.has_special_key()) {
+    switch (key.special_key()) {
+      case commands::KeyEvent::BACKSPACE:
+        return "⌫";
+      case commands::KeyEvent::SPACE:
+        return "␣";
+      case commands::KeyEvent::ENTER:
+        return "⏎";
+      case commands::KeyEvent::ESCAPE:
+        return "⎋";
+      default:
+        return "·";
+    }
+  }
+  if (key.has_key_code() && key.key_code() >= 0x20 && key.key_code() < 0x7f) {
+    return std::string(1, static_cast<char>(key.key_code()));
+  }
+  return "·";
+}
+
+// The stray romaji fixes shown by Enter (Build 82), from the candidate window.
+void TypoCaptureEnterFixes(const commands::Output& output,
+                           TypoCaptureStep* step) {
+  if (!output.has_candidate_window()) {
+    return;
+  }
+  std::string text;
+  for (const auto& candidate : output.candidate_window().candidate()) {
+    const std::string& description = candidate.annotation().description();
+    const bool fix = absl::StartsWith(description, "補正");
+    const bool typed = absl::StartsWith(description, "入力のまま");
+    if (!fix && !typed) {
+      continue;
+    }
+    if (!text.empty()) {
+      text.append(" | ");
+    }
+    absl::StrAppend(&text, candidate.value(), "(", description, ")");
+    if (fix) {
+      step->enter_fix_values.push_back(candidate.value());
+    } else {
+      step->enter_fix_typed = candidate.value();
+    }
+  }
+  step->fixes = text;
+}
+
 TypoCaptureKey ToTypoCaptureKey(const commands::KeyEvent& key) {
   if (IsPureModifierKeyEvent(key)) {
     return TypoCaptureKey::kModifierOnly;
@@ -2271,9 +2324,12 @@ void UpdateTypoCapture(const ImeContext& context,
   const commands::Output& output = command.output();
   step.consumed = output.consumed();
   if (from_send_key) {
-    step.key = command.input().has_key()
-                   ? ToTypoCaptureKey(command.input().key())
-                   : TypoCaptureKey::kOther;
+    if (command.input().has_key()) {
+      step.key = ToTypoCaptureKey(command.input().key());
+      step.key_text = TypoCaptureKeyText(command.input().key());
+    } else {
+      step.key = TypoCaptureKey::kOther;
+    }
   } else if (command.input().has_command()) {
     const commands::SessionCommand::CommandType type =
         command.input().command().type();
@@ -2291,13 +2347,25 @@ void UpdateTypoCapture(const ImeContext& context,
         (step.before != TypoCaptureState::kConversion || step.ai_update)) {
       step.fixes = TypoCaptureFixes(context);
     }
+    // Enter that showed stray romaji fixes (Enter from a composition to a
+    // conversion happens only there).
+    if (from_send_key && step.key_text == "⏎" &&
+        step.before == TypoCaptureState::kComposition &&
+        step.after == TypoCaptureState::kConversion) {
+      step.enter_fix_offer = true;
+      TypoCaptureEnterFixes(output, &step);
+    }
     if (output.has_result()) {
       step.result = output.result().value();
     }
   }
-  const std::string line = (*capture)->Step(step, absl::LocalTimeZone());
-  if (!line.empty()) {
-    AppendTypoCaptureLine(TypoCaptureDirectory(), line);
+  const std::vector<std::string> lines =
+      (*capture)->Step(step, absl::LocalTimeZone());
+  if (!lines.empty()) {
+    const std::string dir = TypoCaptureDirectory();
+    for (const std::string& line : lines) {
+      AppendTypoCaptureLine(dir, line);
+    }
   }
 }
 
@@ -10911,8 +10979,69 @@ bool Session::Commit(commands::Command* command) {
     return true;
   }
 
+  if (MaybeOfferStrayRomajiFixOnEnter(command)) {
+    return true;
+  }
+
   return CommitInternal(command,
                         context_->GetRequest().zero_query_suggestion());
+}
+
+// Mozlumi (1.3.6 Build 82): Enter on a composition with a stray romaji letter
+// ("だkら", "ではm", "だとそうだけd") shows fixes instead of committing: the
+// next Enter commits the first fix (as kana, like the composition). Escape
+// goes back to the composition, and Enter then commits it as typed.
+bool Session::MaybeOfferStrayRomajiFixOnEnter(commands::Command* command) {
+  if (context_->state() != ImeContext::COMPOSITION ||
+      !command->input().has_key()) {
+    return false;
+  }
+  const commands::KeyEvent& key = command->input().key();
+  if (key.has_key_code() || !key.has_special_key() ||
+      key.special_key() != commands::KeyEvent::ENTER ||
+      key.modifier_keys_size() > 0) {
+    return false;
+  }
+  if (!context_->GetConfig().use_typing_correction() ||
+      context_->GetRequest().mixed_conversion() || live_conversion_active_ ||
+      live_conversion_pending_ ||
+      context_->composer().GetInputMode() != transliteration::HIRAGANA ||
+      context_->composer().GetInputFieldType() ==
+          commands::Context::PASSWORD) {
+    return false;
+  }
+  const std::string raw = context_->composer().GetRawString();
+  if (raw.empty()) {
+    return false;
+  }
+  if (raw == stray_fix_offered_raw_) {
+    // Offered for this input and cancelled: commit as typed, without learning
+    // the composition as the user's choice over the conversion.
+    stray_fix_offered_raw_.clear();
+    ClearPendingRerankedPreeditCommitAfterConvertCancel();
+    return false;
+  }
+  if (!engine::HasStrayRomaji(context_->composer().GetStringForPreedit())) {
+    return false;
+  }
+  const ConversionPreferences preferences =
+      context_->converter().conversion_preferences();
+  if (!context_->mutable_converter()->Convert(
+          context_->composer(), context_->client_context(), preferences)) {
+    return false;
+  }
+  if (!context_->mutable_converter()->AddStrayRomajiFixes(
+          context_->composer(), context_->client_context())) {
+    context_->mutable_converter()->Cancel();
+    return false;
+  }
+  command->mutable_output()->set_consumed(true);
+  ClearPendingRerankedPreeditCommitAfterConvertCancel();
+  SetSessionState(ImeContext::CONVERSION, context_.get());
+  context_->mutable_converter()->SetCandidateListVisible(true);
+  stray_fix_offered_raw_ = raw;
+  Output(command);
+  return true;
 }
 
 bool Session::CommitNotTriggeringZeroQuerySuggest(commands::Command* command) {

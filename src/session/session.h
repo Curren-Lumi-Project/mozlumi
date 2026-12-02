@@ -598,6 +598,9 @@ class Session {
   // Mozlumi (1.3.6 Build 81): used only in test builds made with
   // --define=mozlumi_typo_capture=1. Always empty in release builds.
   std::shared_ptr<TypoCaptureSession> typo_capture_;
+  // Mozlumi (1.3.6 Build 82): the typed romaji for which Enter last showed
+  // stray romaji fixes. Enter on the same input again commits it as typed.
+  std::string stray_fix_offered_raw_;
   // Mozlumi: shown on the conversion status badge for the current conversion.
   enum class AiCandidateBadge { kNone, kAvailable, kApplied };
   AiCandidateBadge ai_candidate_badge_ = AiCandidateBadge::kNone;
@@ -783,6 +786,8 @@ class Session {
   void CommitRawTextDirectly(commands::Command* command);
   void CommitStringDirectly(absl::string_view key, absl::string_view preedit,
                             commands::Command* command);
+  // Mozlumi (1.3.6 Build 82): see session.cc.
+  bool MaybeOfferStrayRomajiFixOnEnter(commands::Command* command);
   bool CommitInternal(commands::Command* command,
                       bool trigger_zero_query_suggest);
 
