@@ -207,13 +207,24 @@ std::vector<StrayRomajiEdit> GenerateStrayRomajiEdits(
   const std::string s(raw);
 
   // A missed vowel, after the letter first ("dakra" -> "dakara").
+  // Mozlumi (Build 85): the label has the letter ("i:ka" after it, "i:ak"
+  // before it). With "i:a" only, the habit of a missed "a" after "k"
+  // ("dakra") also made "dakeda" cheaper for "daked" (Build 84).
   for (const size_t i : positions) {
     for (const size_t at : {i + 1, i}) {
       for (const char v : kVowels) {
         std::string romaji = s;
         romaji.insert(at, 1, v);
+        std::string label = "i:";
+        if (at > i) {
+          label += s[i];
+          label += v;
+        } else {
+          label += v;
+          label += s[i];
+        }
         add(std::move(romaji), StrayRomajiEdit::kInsertVowel, 1.0f,
-            std::string("i:") + v);
+            std::move(label));
       }
     }
   }

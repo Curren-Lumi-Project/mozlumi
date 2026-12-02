@@ -112,11 +112,18 @@ const StrayRomajiEdit* Find(const std::vector<StrayRomajiEdit>& edits,
 }
 
 TEST(StrayRomajiFixTest, EditLabelsForTheTypingHabits) {
-  // The same format as prediction::RomanTypoCandidate::edit.
+  // The same format as prediction::RomanTypoCandidate::edit, except that a
+  // missed vowel has the letter too (Build 85).
   const std::vector<StrayRomajiEdit> edits =
       GenerateStrayRomajiEdits("datosoudaked", "d");
   ASSERT_NE(Find(edits, "datosoudakedo"), nullptr);
-  EXPECT_EQ(Find(edits, "datosoudakedo")->edit, "i:o");
+  EXPECT_EQ(Find(edits, "datosoudakedo")->edit, "i:do");
+  ASSERT_NE(Find(edits, "datosoudakede"), nullptr);
+  EXPECT_EQ(Find(edits, "datosoudakede")->edit, "i:de");
+  ASSERT_NE(Find(edits, "datosoudakeda"), nullptr);
+  EXPECT_EQ(Find(edits, "datosoudakeda")->edit, "i:da");
+  ASSERT_NE(Find(edits, "datosoudakeod"), nullptr);
+  EXPECT_EQ(Find(edits, "datosoudakeod")->edit, "i:od");
   ASSERT_NE(Find(edits, "datosoudake"), nullptr);
   EXPECT_EQ(Find(edits, "datosoudake")->edit, "d:d");
   ASSERT_NE(Find(edits, "datosoudakes"), nullptr);
@@ -127,8 +134,20 @@ TEST(StrayRomajiFixTest, EditLabelsForTheTypingHabits) {
       GenerateStrayRomajiEdits("deham", "m");
   ASSERT_NE(Find(comma, "deha,"), nullptr);
   EXPECT_EQ(Find(comma, "deha,")->edit, "s:,m");
+  // The habit of "a" after "k" is not the one of "a" after "d".
+  const std::vector<StrayRomajiEdit> dakra =
+      GenerateStrayRomajiEdits("dakra", "k");
+  ASSERT_NE(Find(dakra, "dakara"), nullptr);
+  EXPECT_EQ(Find(dakra, "dakara")->edit, "i:ka");
+  ASSERT_NE(Find(dakra, "daakra"), nullptr);
+  EXPECT_EQ(Find(dakra, "daakra")->edit, "i:ak");
   for (const StrayRomajiEdit& e : edits) {
     EXPECT_FALSE(e.edit.empty()) << e.romaji;
+    if (e.type == StrayRomajiEdit::kInsertVowel) {
+      // Valid for TypoHabitStore: "i:" and two letters.
+      EXPECT_EQ(e.edit.size(), 4) << e.romaji;
+      EXPECT_EQ(e.edit.substr(0, 2), "i:") << e.romaji;
+    }
   }
 }
 

@@ -40,9 +40,13 @@ struct StrayRomajiEdit {
   Type type = kInsertVowel;
   // Smaller is more plausible. Added to the sentence cost after scaling.
   float cost = 1.0f;
-  // The typo in the format of prediction::RomanTypoCandidate::edit, for the
-  // typing habits (prediction::TypoHabitStore): "i:<missed key>",
-  // "d:<extra key>", "s:<intended><typed>", "t:<typed two keys>".
+  // The typo, for the typing habits (prediction::TypoHabitStore), in the
+  // format of prediction::RomanTypoCandidate::edit: "d:<extra key>",
+  // "s:<intended><typed>", "t:<typed two keys>". Build 85: a missed vowel has
+  // the stray letter too, "i:<letter><vowel>" after it ("i:ka" for "dakra" ->
+  // "dakara") and "i:<vowel><letter>" before it, so that the habit of one
+  // letter does not move the fixes of the others, and it is counted apart
+  // from the "i:<vowel>" of the other typo fixes.
   std::string edit;
 };
 

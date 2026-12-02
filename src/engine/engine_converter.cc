@@ -1489,7 +1489,9 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
   // Each fix that becomes kana only is converted once (to rank it by how
   // natural its sentence is); this bounds the time on Enter.
   constexpr size_t kMaxConversions = 10;
-  constexpr size_t kMaxFixes = 3;
+  // Mozlumi (Build 85): 5 (3 before), so that the fix the user wants is less
+  // often left out ("dakedo" for "daked" was not among the 3 in Build 84).
+  constexpr size_t kMaxFixes = 5;
   // Same weight as the sentence typo correction (about one key).
   constexpr double kCostPerTypo = 2000.0;
   if (!CheckState(CONVERSION) || segments_.conversion_segments_size() == 0) {
@@ -1512,7 +1514,8 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
   // Build 84: they weigh 3 times more here than in the other typo fixes (600
   // of the score per time chosen); with the Build 83 weight (at most 800) a
   // fix chosen before never passed a fix whose sentence cost was more than
-  // 800 lower.
+  // 800 lower. Build 85: a missed vowel is counted with its letter ("i:do"),
+  // apart from the other typo fixes (see GenerateStrayRomajiEdits()).
   constexpr float kHabitWeight = 3.0f;
   prediction::TypoHabitStore* habits = prediction::TypoHabitStore::Get();
   const bool use_learned_typos = CanUseLearnedTypos(*config_, *request_);
