@@ -101,6 +101,37 @@ TEST(StrayRomajiFixTest, CommaTypedAsM) {
   }
 }
 
+const StrayRomajiEdit* Find(const std::vector<StrayRomajiEdit>& edits,
+                            const std::string& romaji) {
+  for (const StrayRomajiEdit& e : edits) {
+    if (e.romaji == romaji) {
+      return &e;
+    }
+  }
+  return nullptr;
+}
+
+TEST(StrayRomajiFixTest, EditLabelsForTheTypingHabits) {
+  // The same format as prediction::RomanTypoCandidate::edit.
+  const std::vector<StrayRomajiEdit> edits =
+      GenerateStrayRomajiEdits("datosoudaked", "d");
+  ASSERT_NE(Find(edits, "datosoudakedo"), nullptr);
+  EXPECT_EQ(Find(edits, "datosoudakedo")->edit, "i:o");
+  ASSERT_NE(Find(edits, "datosoudake"), nullptr);
+  EXPECT_EQ(Find(edits, "datosoudake")->edit, "d:d");
+  ASSERT_NE(Find(edits, "datosoudakes"), nullptr);
+  EXPECT_EQ(Find(edits, "datosoudakes")->edit, "s:sd");
+  ASSERT_NE(Find(edits, "datosoudakde"), nullptr);
+  EXPECT_EQ(Find(edits, "datosoudakde")->edit, "t:ed");
+  const std::vector<StrayRomajiEdit> comma =
+      GenerateStrayRomajiEdits("deham", "m");
+  ASSERT_NE(Find(comma, "deha,"), nullptr);
+  EXPECT_EQ(Find(comma, "deha,")->edit, "s:,m");
+  for (const StrayRomajiEdit& e : edits) {
+    EXPECT_FALSE(e.edit.empty()) << e.romaji;
+  }
+}
+
 TEST(StrayRomajiFixTest, NothingForBadInput) {
   EXPECT_TRUE(GenerateStrayRomajiEdits("", "k").empty());
   EXPECT_TRUE(GenerateStrayRomajiEdits("dakra", "").empty());

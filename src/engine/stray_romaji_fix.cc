@@ -192,7 +192,8 @@ std::vector<StrayRomajiEdit> GenerateStrayRomajiEdits(
   }
 
   std::unordered_set<std::string> seen = {std::string(raw)};
-  auto add = [&](std::string romaji, StrayRomajiEdit::Type type, float cost) {
+  auto add = [&](std::string romaji, StrayRomajiEdit::Type type, float cost,
+                 std::string label) {
     if (!seen.insert(romaji).second) {
       return;
     }
@@ -200,6 +201,7 @@ std::vector<StrayRomajiEdit> GenerateStrayRomajiEdits(
     edit.romaji = std::move(romaji);
     edit.type = type;
     edit.cost = cost;
+    edit.edit = std::move(label);
     edits.push_back(std::move(edit));
   };
   const std::string s(raw);
@@ -210,7 +212,8 @@ std::vector<StrayRomajiEdit> GenerateStrayRomajiEdits(
       for (const char v : kVowels) {
         std::string romaji = s;
         romaji.insert(at, 1, v);
-        add(std::move(romaji), StrayRomajiEdit::kInsertVowel, 1.0f);
+        add(std::move(romaji), StrayRomajiEdit::kInsertVowel, 1.0f,
+            std::string("i:") + v);
       }
     }
   }
@@ -218,14 +221,16 @@ std::vector<StrayRomajiEdit> GenerateStrayRomajiEdits(
   for (const size_t i : positions) {
     std::string romaji = s;
     romaji.erase(i, 1);
-    add(std::move(romaji), StrayRomajiEdit::kDelete, 1.5f);
+    add(std::move(romaji), StrayRomajiEdit::kDelete, 1.5f,
+        std::string("d:") + s[i]);
   }
   // A comma or period next to the letter.
   for (const size_t i : positions) {
     for (const char p : PunctuationNeighbors(s[i])) {
       std::string romaji = s;
       romaji[i] = p;
-      add(std::move(romaji), StrayRomajiEdit::kPunctuation, 1.0f);
+      add(std::move(romaji), StrayRomajiEdit::kPunctuation, 1.0f,
+          std::string("s:") + p + s[i]);
     }
   }
   // A neighbor key.
@@ -233,7 +238,8 @@ std::vector<StrayRomajiEdit> GenerateStrayRomajiEdits(
     for (const char n : QwertyNeighbors(s[i])) {
       std::string romaji = s;
       romaji[i] = n;
-      add(std::move(romaji), StrayRomajiEdit::kSubstitute, 1.5f);
+      add(std::move(romaji), StrayRomajiEdit::kSubstitute, 1.5f,
+          std::string("s:") + n + s[i]);
     }
   }
   // Two keys swapped.
@@ -241,12 +247,14 @@ std::vector<StrayRomajiEdit> GenerateStrayRomajiEdits(
     if (i > 0 && s[i - 1] != s[i]) {
       std::string romaji = s;
       std::swap(romaji[i - 1], romaji[i]);
-      add(std::move(romaji), StrayRomajiEdit::kTranspose, 1.5f);
+      add(std::move(romaji), StrayRomajiEdit::kTranspose, 1.5f,
+          std::string("t:") + s[i - 1] + s[i]);
     }
     if (i + 1 < s.size() && s[i] != s[i + 1]) {
       std::string romaji = s;
       std::swap(romaji[i], romaji[i + 1]);
-      add(std::move(romaji), StrayRomajiEdit::kTranspose, 1.5f);
+      add(std::move(romaji), StrayRomajiEdit::kTranspose, 1.5f,
+          std::string("t:") + s[i] + s[i + 1]);
     }
   }
   return edits;

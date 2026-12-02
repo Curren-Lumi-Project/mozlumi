@@ -2600,6 +2600,14 @@ bool Session::SendCommand(commands::Command* command) {
   UpdateRecentCommitContext(*command, context_->state(),
                             /*from_send_key=*/false);
   UpdateSelfFixLearning(*command, self_fix_state_before, self_fix_raw_before);
+  // Mozlumi (Build 83): forget the input for which Enter showed stray romaji
+  // fixes once it is committed or cancelled, so that the same typo typed
+  // again gets the fixes again.
+  if (command->output().has_result() ||
+      (context_->state() != ImeContext::COMPOSITION &&
+       context_->state() != ImeContext::CONVERSION)) {
+    stray_fix_offered_raw_.clear();
+  }
 #ifdef MOZLUMI_TYPO_CAPTURE_ENABLED
   UpdateTypoCapture(*context_, *command, self_fix_state_before,
                     self_fix_raw_before, typo_capture_reading_before,
@@ -2786,6 +2794,14 @@ bool Session::SendKey(commands::Command* command) {
                             /*from_send_key=*/true);
   UpdateSelfFixLearning(*command, recent_commit_state_before,
                         self_fix_raw_before);
+  // Mozlumi (Build 83): forget the input for which Enter showed stray romaji
+  // fixes once it is committed or cancelled, so that the same typo typed
+  // again gets the fixes again.
+  if (command->output().has_result() ||
+      (context_->state() != ImeContext::COMPOSITION &&
+       context_->state() != ImeContext::CONVERSION)) {
+    stray_fix_offered_raw_.clear();
+  }
 #ifdef MOZLUMI_TYPO_CAPTURE_ENABLED
   UpdateTypoCapture(*context_, *command, recent_commit_state_before,
                     self_fix_raw_before, typo_capture_reading_before,

@@ -1499,16 +1499,32 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
     return false;
   }
   const std::string raw = composer.GetRawString();
-  const std::vector<StrayRomajiEdit> edits =
+  std::vector<StrayRomajiEdit> edits =
       GenerateStrayRomajiEdits(raw, StrayRomajiLetters(preedit));
   if (edits.empty()) {
     return false;
   }
+  // Mozlumi (Build 83): the user's typing habits (the same store as the other
+  // typo fixes) make the fixes they chose before cheaper, so that, e.g., a
+  // missed final "o" ("dakedo" typed "daked") comes first once chosen.
+  prediction::TypoHabitStore* habits = prediction::TypoHabitStore::Get();
+  const bool learn_typos =
+      CanLearnTypos(*config_, *request_, context, composer);
+  if (CanUseLearnedTypos(*config_, *request_)) {
+    for (StrayRomajiEdit& edit : edits) {
+      edit.cost = std::max(0.0f, edit.cost + habits->CostAdjustment(edit.edit));
+    }
+  }
+  std::stable_sort(edits.begin(), edits.end(),
+                   [](const StrayRomajiEdit& a, const StrayRomajiEdit& b) {
+                     return a.cost < b.cost;
+                   });
 
   struct Scored {
     double score = 0.0;
     std::string romaji;
     std::string key;
+    std::string edit;
   };
   std::vector<Scored> scored;
   std::vector<std::string> seen_keys;
@@ -1535,7 +1551,7 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
     scored.push_back(
         {static_cast<double>(converted->sentence_cost) +
              kCostPerTypo * edit.cost,
-         edit.romaji, converted->key});
+         edit.romaji, converted->key, edit.edit});
   }
   if (scored.empty()) {
     return false;
@@ -1596,6 +1612,10 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
     }
     values.push_back(value);
     top_segment->insert_candidate(position, make_candidate(s.key, value, true));
+    if (learn_typos) {
+      // Learned when the user commits this fix (MaybeLearnTypingCorrection).
+      habits->Remember(raw, s.key, s.edit);
+    }
     ++position;
   }
   if (position == 0) {

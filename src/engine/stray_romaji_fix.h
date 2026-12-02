@@ -40,6 +40,10 @@ struct StrayRomajiEdit {
   Type type = kInsertVowel;
   // Smaller is more plausible. Added to the sentence cost after scaling.
   float cost = 1.0f;
+  // The typo in the format of prediction::RomanTypoCandidate::edit, for the
+  // typing habits (prediction::TypoHabitStore): "i:<missed key>",
+  // "d:<extra key>", "s:<intended><typed>", "t:<typed two keys>".
+  std::string edit;
 };
 
 // Returns one-key fixes of `raw` (the typed romaji) at the positions of the
