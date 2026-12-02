@@ -86,6 +86,11 @@ struct ZenzProjectedLearningSegment {
   std::vector<std::string> baseline_keys;
 };
 
+// Mozlumi (1.3.6 Build 81): records "commit, Backspace, type again" in test
+// builds only (session/typo_capture_log.h). Declared here so that Session is
+// the same with and without --define=mozlumi_typo_capture=1.
+class TypoCaptureSession;
+
 class Session {
  public:
   explicit Session(const EngineInterface& engine);
@@ -590,6 +595,9 @@ class Session {
   // Mozlumi: romaji inputs converted before the next commit, to learn a typo
   // that the user fixes by typing again (prediction::TypoSelfFixStore).
   std::vector<std::pair<std::string, absl::Time>> self_fix_converted_raws_;
+  // Mozlumi (1.3.6 Build 81): used only in test builds made with
+  // --define=mozlumi_typo_capture=1. Always empty in release builds.
+  std::shared_ptr<TypoCaptureSession> typo_capture_;
   // Mozlumi: shown on the conversion status badge for the current conversion.
   enum class AiCandidateBadge { kNone, kAvailable, kApplied };
   AiCandidateBadge ai_candidate_badge_ = AiCandidateBadge::kNone;

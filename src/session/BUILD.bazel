@@ -280,6 +280,46 @@ mozc_cc_library(
     ],
 )
 
+# Mozlumi (1.3.6 Build 81): records "commit, Backspace, type again" to study
+# typing mistakes. The session uses it only with
+# --define=mozlumi_typo_capture=1 (test builds on macOS). Release builds do
+# not define it, so the recorder is neither compiled into session.cc nor linked.
+config_setting(
+    name = "mozlumi_typo_capture",
+    define_values = {
+        "mozlumi_typo_capture": "1",
+    },
+)
+
+mozc_cc_library(
+    name = "typo_capture_log",
+    srcs = ["typo_capture_log.cc"],
+    hdrs = ["typo_capture_log.h"],
+    deps = [
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/strings:str_format",
+        "@com_google_absl//absl/time",
+    ],
+)
+
+mozc_cc_test(
+    name = "typo_capture_log_test",
+    size = "small",
+    srcs = ["typo_capture_log_test.cc"],
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":typo_capture_log",
+        "//base/file:temp_dir",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/time",
+    ],
+)
+
 mozc_cc_library(
     name = "session",
     srcs = [
@@ -342,7 +382,14 @@ mozc_cc_library(
             "//base:process",
             "//base:system_util",
         ],
-    ),
+    ) + select({
+        ":mozlumi_typo_capture": [":typo_capture_log"],
+        "//conditions:default": [],
+    }),
+    local_defines = select({
+        ":mozlumi_typo_capture": ["MOZLUMI_TYPO_CAPTURE=1"],
+        "//conditions:default": [],
+    }),
 )
 
 mozc_cc_test(

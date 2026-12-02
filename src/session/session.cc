@@ -88,6 +88,16 @@
 #include "base/system_util.h"
 #endif  // defined(__APPLE__) && !TARGET_OS_IPHONE
 
+// Mozlumi (1.3.6 Build 81): "commit, Backspace, type again" is recorded only
+// in test builds made with --define=mozlumi_typo_capture=1 (macOS). Release
+// builds do not define MOZLUMI_TYPO_CAPTURE and do not link the recorder.
+#if defined(MOZLUMI_TYPO_CAPTURE) && defined(__APPLE__) && !TARGET_OS_IPHONE
+#define MOZLUMI_TYPO_CAPTURE_ENABLED 1
+#include <cstdlib>
+
+#include "session/typo_capture_log.h"
+#endif
+
 #if defined(_WIN32)
 #include <windows.h>
 #endif
@@ -2148,9 +2158,159 @@ void Session::EnsureIMEIsOn() {
   }
 }
 
+#ifdef MOZLUMI_TYPO_CAPTURE_ENABLED
+namespace {
+
+TypoCaptureState ToTypoCaptureState(ImeContext::State state) {
+  switch (state) {
+    case ImeContext::PRECOMPOSITION:
+      return TypoCaptureState::kPrecomposition;
+    case ImeContext::COMPOSITION:
+      return TypoCaptureState::kComposition;
+    case ImeContext::CONVERSION:
+      return TypoCaptureState::kConversion;
+    default:
+      return TypoCaptureState::kOther;
+  }
+}
+
+TypoCaptureKey ToTypoCaptureKey(const commands::KeyEvent& key) {
+  if (IsPureModifierKeyEvent(key)) {
+    return TypoCaptureKey::kModifierOnly;
+  }
+  if (key.has_key_code() || !key.has_special_key() ||
+      key.special_key() != commands::KeyEvent::BACKSPACE) {
+    return TypoCaptureKey::kOther;
+  }
+  for (const int modifier : key.modifier_keys()) {
+    if (modifier != commands::KeyEvent::SHIFT &&
+        modifier != commands::KeyEvent::LEFT_SHIFT &&
+        modifier != commands::KeyEvent::RIGHT_SHIFT &&
+        modifier != commands::KeyEvent::CAPS) {
+      return TypoCaptureKey::kOther;
+    }
+  }
+  return TypoCaptureKey::kBackspace;
+}
+
+// Session commands after which a Backspace is not for the text committed
+// just before (focus change, revert, mode change, undo, reconversion, ...).
+bool IsTypoCaptureContextChange(commands::SessionCommand::CommandType type) {
+  switch (type) {
+    case commands::SessionCommand::REVERT:
+    case commands::SessionCommand::SWITCH_COMPOSITION_MODE:
+    case commands::SessionCommand::CONVERT_REVERSE:
+    case commands::SessionCommand::UNDO:
+    case commands::SessionCommand::RESET_CONTEXT:
+    case commands::SessionCommand::SWITCH_INPUT_FIELD_TYPE:
+    case commands::SessionCommand::UNDO_OR_REWIND:
+    case commands::SessionCommand::COMMIT_RAW_TEXT:
+    case commands::SessionCommand::TURN_ON_IME:
+    case commands::SessionCommand::TURN_OFF_IME:
+    case commands::SessionCommand::FORGET_RECENT_COMMIT_CONTEXT:
+    case commands::SessionCommand::SET_ZENZ_CONTEXT_APP:
+      return true;
+    default:
+      return false;
+  }
+}
+
+std::string TypoCapturePreedit(const commands::Output& output) {
+  std::string text;
+  if (output.has_preedit()) {
+    for (const auto& segment : output.preedit().segment()) {
+      text.append(segment.value());
+    }
+  }
+  return text;
+}
+
+// The sentence typo fixes of the conversion ("*" marks Mozc's offers).
+std::string TypoCaptureFixes(const ImeContext& context) {
+  std::string typed_key;
+  const std::vector<engine::SentenceTypoFixForZenz> fixes =
+      context.converter().GetSentenceTypoFixesForZenz(&typed_key);
+  std::string text;
+  for (const engine::SentenceTypoFixForZenz& fix : fixes) {
+    if (!text.empty()) {
+      text.append(" | ");
+    }
+    if (fix.offered) {
+      text.push_back('*');
+    }
+    absl::StrAppend(&text, fix.value, "(", fix.key, ")");
+  }
+  return text;
+}
+
+// ~/Library/Logs/Mozlumi. MOZLUMI_TYPO_CAPTURE_DIR changes it, for checking
+// the test build with session_handler_main without touching the user's logs.
+std::string TypoCaptureDirectory() {
+  const char* dir = std::getenv("MOZLUMI_TYPO_CAPTURE_DIR");
+  if (dir != nullptr && dir[0] != '\0') {
+    return dir;
+  }
+  return SystemUtil::GetLoggingDirectory();
+}
+
+void UpdateTypoCapture(const ImeContext& context,
+                       const commands::Command& command,
+                       ImeContext::State state_before,
+                       const std::string& raw_before,
+                       const std::string& reading_before, bool from_send_key,
+                       std::shared_ptr<TypoCaptureSession>* capture) {
+  if (*capture == nullptr) {
+    *capture = std::make_shared<TypoCaptureSession>();
+  }
+  TypoCaptureStep step;
+  step.now = Clock::GetAbslTime();
+  // Not in incognito mode, in private input or in password fields.
+  step.allowed = CanKeepRecentCommitContext(context);
+  step.before = ToTypoCaptureState(state_before);
+  step.after = ToTypoCaptureState(context.state());
+  const commands::Output& output = command.output();
+  step.consumed = output.consumed();
+  if (from_send_key) {
+    step.key = command.input().has_key()
+                   ? ToTypoCaptureKey(command.input().key())
+                   : TypoCaptureKey::kOther;
+  } else if (command.input().has_command()) {
+    const commands::SessionCommand::CommandType type =
+        command.input().command().type();
+    step.context_changed = IsTypoCaptureContextChange(type);
+    step.ai_update =
+        type == commands::SessionCommand::APPLY_AI_CANDIDATES ||
+        type == commands::SessionCommand::APPLY_ZENZ_LIVE_CORRECTION ||
+        type == commands::SessionCommand::APPLY_LIVE_CONVERSION;
+  }
+  if (step.allowed) {
+    step.raw_before = raw_before;
+    step.reading_before = reading_before;
+    step.preedit = TypoCapturePreedit(output);
+    if (step.after == TypoCaptureState::kConversion &&
+        (step.before != TypoCaptureState::kConversion || step.ai_update)) {
+      step.fixes = TypoCaptureFixes(context);
+    }
+    if (output.has_result()) {
+      step.result = output.result().value();
+    }
+  }
+  const std::string line = (*capture)->Step(step, absl::LocalTimeZone());
+  if (!line.empty()) {
+    AppendTypoCaptureLine(TypoCaptureDirectory(), line);
+  }
+}
+
+}  // namespace
+#endif  // MOZLUMI_TYPO_CAPTURE_ENABLED
+
 bool Session::SendCommand(commands::Command* command) {
   const ImeContext::State self_fix_state_before = context_->state();
   const std::string self_fix_raw_before = context_->composer().GetRawString();
+#ifdef MOZLUMI_TYPO_CAPTURE_ENABLED
+  const std::string typo_capture_reading_before =
+      context_->composer().GetQueryForConversion();
+#endif  // MOZLUMI_TYPO_CAPTURE_ENABLED
   UpdateTime();
   UpdatePreferences(command);
   if (!command->input().has_command()) {
@@ -2214,6 +2374,11 @@ bool Session::SendCommand(commands::Command* command) {
         LOG(ERROR) << "Unknown mode: " << session_command.composition_mode();
         break;
     }
+#ifdef MOZLUMI_TYPO_CAPTURE_ENABLED
+    UpdateTypoCapture(*context_, *command, self_fix_state_before,
+                      self_fix_raw_before, typo_capture_reading_before,
+                      /*from_send_key=*/false, &typo_capture_);
+#endif  // MOZLUMI_TYPO_CAPTURE_ENABLED
     MaybeSetUndoStatus(command);
     return result;
   }
@@ -2367,6 +2532,11 @@ bool Session::SendCommand(commands::Command* command) {
   UpdateRecentCommitContext(*command, context_->state(),
                             /*from_send_key=*/false);
   UpdateSelfFixLearning(*command, self_fix_state_before, self_fix_raw_before);
+#ifdef MOZLUMI_TYPO_CAPTURE_ENABLED
+  UpdateTypoCapture(*context_, *command, self_fix_state_before,
+                    self_fix_raw_before, typo_capture_reading_before,
+                    /*from_send_key=*/false, &typo_capture_);
+#endif  // MOZLUMI_TYPO_CAPTURE_ENABLED
   MaybeSetUndoStatus(command);
   return result;
 }
@@ -2494,6 +2664,10 @@ bool Session::TestSendKey(commands::Command* command) {
 bool Session::SendKey(commands::Command* command) {
   const ImeContext::State recent_commit_state_before = context_->state();
   const std::string self_fix_raw_before = context_->composer().GetRawString();
+#ifdef MOZLUMI_TYPO_CAPTURE_ENABLED
+  const std::string typo_capture_reading_before =
+      context_->composer().GetQueryForConversion();
+#endif  // MOZLUMI_TYPO_CAPTURE_ENABLED
   // A new physical key always invalidates a suspended macro, including a
   // reconversion continuation that has not reached the TSF callback yet.
   ++command_sequence_generation_;
@@ -2544,6 +2718,11 @@ bool Session::SendKey(commands::Command* command) {
                             /*from_send_key=*/true);
   UpdateSelfFixLearning(*command, recent_commit_state_before,
                         self_fix_raw_before);
+#ifdef MOZLUMI_TYPO_CAPTURE_ENABLED
+  UpdateTypoCapture(*context_, *command, recent_commit_state_before,
+                    self_fix_raw_before, typo_capture_reading_before,
+                    /*from_send_key=*/true, &typo_capture_);
+#endif  // MOZLUMI_TYPO_CAPTURE_ENABLED
   MaybeSetUndoStatus(command);
   return result;
 }
