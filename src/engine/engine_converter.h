@@ -180,6 +180,10 @@ class EngineConverter : public EngineConverterInterface {
   // committed.
   void MaybeLearnTypingCorrection(const composer::Composer& composer,
                                   const commands::Context& context);
+  // Mozlumi (Build 87): tells TypoSelfFixStore whether the learned fixes
+  // offered for this conversion were committed (see Feedback()).
+  void MaybeLearnSelfFixFeedback(const composer::Composer& composer,
+                                 const commands::Context& context);
   // Mozlumi: when the composition ends with romaji that could not become kana
   // (e.g. "よくやry" for "yokuyary"), puts the conversion of the most
   // plausible fix ("よくやる") first. Returns true if a fix was added.
@@ -538,6 +542,12 @@ class EngineConverter : public EngineConverterInterface {
   // AddStrayRomajiFixes(), as (reading of the candidate, romaji of the fix),
   // so that the fix the user commits is remembered for the whole input.
   std::vector<std::pair<std::string, std::string>> stray_fix_romaji_;
+  // Mozlumi (Build 87): the fixes learned from retyping
+  // (prediction::TypoSelfFixStore) offered by AddSentenceTypoFixes(), as
+  // (value of the candidate, wrong pattern), and the raw input they were
+  // offered for, for MaybeLearnSelfFixFeedback().
+  std::vector<std::pair<std::string, std::string>> self_fix_offers_;
+  std::string self_fix_offer_raw_;
 
   // Indicates whether config_ will be updated by the command candidate.
   converter::Candidate::Command updated_command_;

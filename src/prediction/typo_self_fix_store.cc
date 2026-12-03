@@ -76,8 +76,14 @@ TypoSelfFixStore::ExtractPattern(std::string_view typed,
   if (std::max(typed_edit, committed_edit) > kMaxEditChars) {
     return std::nullopt;
   }
-  const size_t begin = prefix > kContextChars ? prefix - kContextChars : 0;
-  const size_t after = std::min(suffix, kContextChars);
+  // Mozlumi (Build 87): kContextChars keys on each side, and more on one side
+  // when the other side is short (at the end of the input, up to
+  // 2 * kContextChars keys before the edit).
+  const size_t before = std::min(
+      prefix, 2 * kContextChars - std::min(suffix, kContextChars));
+  const size_t after = std::min(
+      suffix, 2 * kContextChars - std::min(prefix, kContextChars));
+  const size_t begin = prefix - before;
   std::string wrong(
       typed.substr(begin, typed.size() - suffix + after - begin));
   std::string right(
@@ -163,7 +169,7 @@ std::vector<TypoSelfFixStore::Fix> TypoSelfFixStore::FindFixes(
                     [&](const Fix& f) { return f.romaji == fixed; })) {
       continue;
     }
-    result.push_back({std::move(fixed), value.second});
+    result.push_back({std::move(fixed), value.second, wrong});
   }
   std::stable_sort(result.begin(), result.end(),
                    [](const Fix& a, const Fix& b) { return a.count > b.count; });
@@ -171,6 +177,23 @@ std::vector<TypoSelfFixStore::Fix> TypoSelfFixStore::FindFixes(
     result.resize(max_fixes);
   }
   return result;
+}
+
+void TypoSelfFixStore::Feedback(std::string_view pattern, bool chosen) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto it = fixes_.find(pattern);
+  if (it == fixes_.end()) {
+    return;
+  }
+  if (chosen) {
+    it->second.second = std::min(kMaxCount, it->second.second + 1);
+  } else {
+    it->second.second /= 2;
+    if (it->second.second <= 0) {
+      fixes_.erase(it);
+    }
+  }
+  SaveLocked();
 }
 
 void TypoSelfFixStore::Clear() {
@@ -207,9 +230,13 @@ void TypoSelfFixStore::LoadLocked() {
     if (wrong == right) {
       continue;
     }
+    // Mozlumi (Build 87): patterns shorter than kMinPatternChars, learned
+    // before Build 87, are dropped (and not saved again).
     if (whole ? (!IsWholeInput(wrong) || !IsWholeInput(right) ||
                  whole_fixes_.size() >= kMaxWholeFixes)
               : (!IsRomaji(wrong) || !IsRomaji(right) ||
+                 wrong.size() < kMinPatternChars ||
+                 right.size() < kMinPatternChars ||
                  fixes_.size() >= kMaxPatterns)) {
       continue;
     }

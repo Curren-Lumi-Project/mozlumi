@@ -22,6 +22,12 @@ namespace prediction {
 // next time the input contains it, the fix is offered as a candidate even if
 // the conversion of the input itself looks natural.
 //
+// Mozlumi (Build 87): a pattern has at least kMinPatternChars (6) keys; an
+// edit at the end of the input takes more keys before it. A short pattern
+// such as an ending ("kedo" -> "kede") matched too many inputs where the
+// typed text was right. A fix that is offered and not chosen loses half its
+// count (Feedback()), so that a wrong one goes away by itself.
+//
 // Mozlumi (Build 84): it also remembers the fix the user chose for a whole
 // input, e.g. the Enter fix of stray romaji "dakedo" for "daked" (stored as
 // the whole typed input and the whole fix). Only the same whole input gets it
@@ -29,7 +35,7 @@ namespace prediction {
 class TypoSelfFixStore {
  public:
   static constexpr size_t kContextChars = 3;
-  static constexpr size_t kMinPatternChars = 4;
+  static constexpr size_t kMinPatternChars = 6;
   static constexpr size_t kMaxEditChars = 2;
   static constexpr size_t kMaxPatterns = 200;
   static constexpr int kMaxCount = 20;
@@ -39,6 +45,9 @@ class TypoSelfFixStore {
   struct Fix {
     std::string romaji;  // The whole input with the fix applied.
     int count = 0;       // How many times the user made this fix.
+    // Mozlumi (Build 87): the wrong pattern found in the input (FindFixes()),
+    // for Feedback(). Empty for FindWholeFix().
+    std::string pattern;
   };
 
   // `path` is the file to load from and save to. An empty path keeps the
@@ -62,6 +71,12 @@ class TypoSelfFixStore {
 
   // Fixes for the romaji input `raw`, most frequent first.
   std::vector<Fix> FindFixes(std::string_view raw, size_t max_fixes) const;
+
+  // Mozlumi (Build 87): the fix of the wrong `pattern` (Fix::pattern) was
+  // offered, and the user committed it (`chosen`: the count goes up by one)
+  // or something else (the count is halved, and the pattern is forgotten at
+  // 0).
+  void Feedback(std::string_view pattern, bool chosen);
 
   // Mozlumi (Build 84): learns that the user chose `committed` for the whole
   // input `typed` (both printable ASCII without spaces, at most

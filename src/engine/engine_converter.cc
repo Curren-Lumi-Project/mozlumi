@@ -272,6 +272,8 @@ bool EngineConverter::Convert(const composer::Composer& composer,
   sentence_typo_pool_key_.clear();
   sentence_typo_pool_can_learn_ = false;
   stray_fix_romaji_.clear();
+  self_fix_offers_.clear();
+  self_fix_offer_raw_.clear();
 
   DCHECK(request_);
   DCHECK(config_);
@@ -938,6 +940,7 @@ void EngineConverter::Commit(const composer::Composer& composer,
     return;
   }
   MaybeLearnTypingCorrection(composer, context);
+  MaybeLearnSelfFixFeedback(composer, context);
 
   for (size_t i = 0; i < segments_.conversion_segments_size();
        i += GetSegmentSpan(i)) {
@@ -1713,6 +1716,8 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
   const std::string typed_value = SentenceValue(segments_);
   std::vector<SentenceTypoCandidate> learned;
   std::vector<prediction::TypoSelfFixStore::Fix> self_fixes;
+  self_fix_offers_.clear();
+  self_fix_offer_raw_ = composer.GetRawString();
   if (use_learned_typos) {
     self_fixes = prediction::TypoSelfFixStore::Get()->FindFixes(
         composer.GetRawString(), kMaxLearnedFixes);
@@ -1731,6 +1736,7 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
     }
     c->edit = "learned";
     c->typo_cost = 0.5f;
+    self_fix_offers_.emplace_back(c->value, f.pattern);
     learned.push_back(std::move(*c));
   }
 
@@ -1889,6 +1895,37 @@ void EngineConverter::MaybeLearnTypingCorrection(
                                                       romaji);
       break;
     }
+  }
+}
+
+void EngineConverter::MaybeLearnSelfFixFeedback(
+    const composer::Composer& composer, const commands::Context& context) {
+  if (self_fix_offers_.empty()) {
+    return;
+  }
+  const std::vector<std::pair<std::string, std::string>> offers =
+      std::move(self_fix_offers_);
+  self_fix_offers_.clear();
+  // Not after a partial commit or an edit (another raw input), and not where
+  // nothing is learned (see MaybeLearnTypingCorrection()).
+  if (!config_->use_typing_correction() ||
+      !CanLearnTypos(*config_, *request_, context, composer) ||
+      composer.GetRawString() != self_fix_offer_raw_) {
+    return;
+  }
+  const std::string& committed = result_.value();
+  std::vector<std::string> done;
+  for (const auto& [value, pattern] : offers) {
+    if (pattern.empty() ||
+        std::find(done.begin(), done.end(), pattern) != done.end()) {
+      continue;
+    }
+    done.push_back(pattern);
+    const bool chosen = std::any_of(
+        offers.begin(), offers.end(), [&](const auto& offer) {
+          return offer.second == pattern && offer.first == committed;
+        });
+    prediction::TypoSelfFixStore::Get()->Feedback(pattern, chosen);
   }
 }
 
@@ -3074,6 +3111,8 @@ void EngineConverter::ResetState() {
   sentence_typo_pool_key_.clear();
   sentence_typo_pool_can_learn_ = false;
   stray_fix_romaji_.clear();
+  self_fix_offers_.clear();
+  self_fix_offer_raw_.clear();
   state_ = COMPOSITION;
   segment_index_ = 0;
   previous_suggestions_.clear();

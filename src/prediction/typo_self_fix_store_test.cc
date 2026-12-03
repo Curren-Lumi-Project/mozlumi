@@ -3,6 +3,7 @@
 
 #include "prediction/typo_self_fix_store.h"
 
+#include <fstream>
 #include <optional>
 #include <string>
 
@@ -35,6 +36,78 @@ TEST(TypoSelfFixStoreTest, ExtractPattern) {
   EXPECT_FALSE(TypoSelfFixStore::ExtractPattern("issunn", "ISSYUNN"));
   // Too short to be specific.
   EXPECT_FALSE(TypoSelfFixStore::ExtractPattern("ka", "ga"));
+  // Mozlumi (Build 87): an ending alone is too short ...
+  EXPECT_FALSE(TypoSelfFixStore::ExtractPattern("kedo", "kede"));
+  EXPECT_FALSE(TypoSelfFixStore::ExtractPattern("akedo", "akede"));
+  // ... and an edit at the end takes six keys before it.
+  p = TypoSelfFixStore::ExtractPattern("naottakedo", "naottakede");
+  ASSERT_TRUE(p.has_value());
+  EXPECT_EQ(p->first, "ttakedo");
+  EXPECT_EQ(p->second, "ttakede");
+  p = TypoSelfFixStore::ExtractPattern("susumerukara", "susumerukana");
+  ASSERT_TRUE(p.has_value());
+  EXPECT_EQ(p->first, "erukara");
+  EXPECT_EQ(p->second, "erukana");
+  // Near the start, more keys after it.
+  p = TypoSelfFixStore::ExtractPattern("skiyakidesu", "sukiyakidesu");
+  ASSERT_TRUE(p.has_value());
+  EXPECT_EQ(p->first, "skiyak");
+  EXPECT_EQ(p->second, "sukiyak");
+}
+
+// Mozlumi (Build 87): a fix not chosen loses half its count and goes away at
+// 0; a chosen one gains one. Also in the file.
+TEST(TypoSelfFixStoreTest, Feedback) {
+  TempDirectory temp_dir = testing::MakeTempDirectoryOrDie();
+  const std::string path =
+      FileUtil::JoinPath(temp_dir.path(), "typo_self_fixes.tsv");
+  {
+    TypoSelfFixStore store(path);
+    ASSERT_TRUE(
+        store.Learn("issunnnodekigotodatta", "issyunnnodekigotodatta"));
+    auto fixes = store.FindFixes("sorehaissunnnokotodesita", 2);
+    ASSERT_EQ(fixes.size(), 1);
+    EXPECT_EQ(fixes[0].pattern, "issunn");
+    EXPECT_EQ(fixes[0].count, 1);
+    store.Feedback("issunn", true);
+    store.Feedback("issunn", true);
+    store.Feedback("issunn", true);
+    EXPECT_EQ(store.FindFixes("sorehaissunnnokotodesita", 2)[0].count, 4);
+    store.Feedback("issunn", false);
+    EXPECT_EQ(store.FindFixes("sorehaissunnnokotodesita", 2)[0].count, 2);
+    store.Feedback("issunn", false);
+    EXPECT_EQ(store.FindFixes("sorehaissunnnokotodesita", 2)[0].count, 1);
+    // Unknown patterns are ignored.
+    store.Feedback("kyoumo", false);
+  }
+  {
+    TypoSelfFixStore store(path);
+    ASSERT_EQ(store.FindFixes("sorehaissunnnokotodesita", 2).size(), 1);
+    store.Feedback("issunn", false);
+    EXPECT_TRUE(store.FindFixes("sorehaissunnnokotodesita", 2).empty());
+  }
+  TypoSelfFixStore store(path);
+  EXPECT_TRUE(store.FindFixes("sorehaissunnnokotodesita", 2).empty());
+}
+
+// Mozlumi (Build 87): short patterns learned before Build 87 are dropped when
+// the file is loaded.
+TEST(TypoSelfFixStoreTest, DropsShortPatternsFromFile) {
+  TempDirectory temp_dir = testing::MakeTempDirectoryOrDie();
+  const std::string path =
+      FileUtil::JoinPath(temp_dir.path(), "typo_self_fixes.tsv");
+  {
+    std::ofstream out(path);
+    out << "kedo\tkede\t5\n"
+        << "ukara\tukana\t3\n"
+        << "issunn\tissyunn\t2\n"
+        << "=daked\tdakedo\t1\n";
+  }
+  TypoSelfFixStore store(path);
+  EXPECT_TRUE(store.FindFixes("naottakedo", 2).empty());
+  EXPECT_TRUE(store.FindFixes("susumerukara", 2).empty());
+  EXPECT_EQ(store.FindFixes("sorehaissunnnokotodesita", 2).size(), 1);
+  EXPECT_TRUE(store.FindWholeFix("daked").has_value());
 }
 
 TEST(TypoSelfFixStoreTest, LearnFindAndSave) {
