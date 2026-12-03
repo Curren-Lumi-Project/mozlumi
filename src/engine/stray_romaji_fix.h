@@ -21,8 +21,10 @@ namespace engine {
 
 // True when `preedit` (the composition shown) has a lower-case Latin letter
 // (half or full width) together with kana, and no upper-case letter (upper
-// case means the user types Latin on purpose: "あPI", "API"). Not for a
-// trailing run of "w" (laughing, "くさｗｗ") or for "おk" (OK).
+// case means the user types Latin on purpose: "あPI", "API"). Not when the
+// letters are only a trailing run of "w" (laughing, "くさｗｗ") and "おk" (OK)
+// at the end or before a character that is neither kana nor a letter
+// ("おk、", Build 86).
 bool HasStrayRomaji(absl::string_view preedit);
 
 // The lower-case Latin letters of `preedit` (half width), in order.

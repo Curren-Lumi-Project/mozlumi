@@ -131,14 +131,12 @@ bool HasStrayRomaji(absl::string_view preedit) {
   const std::vector<char32_t> cps = DecodeUtf8(preedit);
   bool has_kana = false;
   size_t letters = 0;
-  bool only_w = true;
   for (const char32_t cp : cps) {
     if (IsUpperLatin(cp)) {
       return false;
     }
-    if (const char c = LowerLatin(cp); c != 0) {
+    if (LowerLatin(cp) != 0) {
       ++letters;
-      only_w = only_w && c == 'w';
     } else if (IsKana(cp)) {
       has_kana = true;
     }
@@ -146,22 +144,27 @@ bool HasStrayRomaji(absl::string_view preedit) {
   if (letters == 0 || !has_kana) {
     return false;
   }
-  // Laughing: "くさｗ", "ｗｗｗ" at the end.
-  if (only_w) {
-    size_t trailing = 0;
-    for (auto it = cps.rbegin(); it != cps.rend() && LowerLatin(*it) == 'w';
-         ++it) {
-      ++trailing;
+  // Letters typed on purpose. Laughing: a run of "w" at the end ("くさｗ").
+  size_t trailing_w = 0;
+  for (auto it = cps.rbegin(); it != cps.rend() && LowerLatin(*it) == 'w';
+       ++it) {
+    ++trailing_w;
+  }
+  const size_t before_w = cps.size() - trailing_w;
+  size_t on_purpose = trailing_w;
+  // Mozlumi (Build 86): "おk" (OK) at the end or before a character that is
+  // neither kana nor a letter ("おk、あと", "これでおk", "おk！"), not only the
+  // whole "おk". Before kana it may be a typo ("おkった" for "okutta").
+  for (size_t i = 1; i < before_w; ++i) {
+    if (cps[i - 1] != U'お' || LowerLatin(cps[i]) != 'k') {
+      continue;
     }
-    if (trailing == letters) {
-      return false;
+    if (i + 1 == before_w ||
+        (!IsKana(cps[i + 1]) && LowerLatin(cps[i + 1]) == 0)) {
+      ++on_purpose;
     }
   }
-  // "おk" (OK).
-  if (cps.size() == 2 && cps[0] == U'お' && LowerLatin(cps[1]) == 'k') {
-    return false;
-  }
-  return true;
+  return on_purpose < letters;
 }
 
 std::vector<StrayRomajiEdit> GenerateStrayRomajiEdits(

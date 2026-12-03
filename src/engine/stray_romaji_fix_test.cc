@@ -44,6 +44,16 @@ TEST(StrayRomajiFixTest, HasStrayRomaji) {
   EXPECT_FALSE(HasStrayRomaji("くさｗ"));    // laughing
   EXPECT_FALSE(HasStrayRomaji("くさwww"));
   EXPECT_FALSE(HasStrayRomaji("おk"));
+  // Mozlumi (Build 86): "おk" in a longer composition.
+  EXPECT_FALSE(HasStrayRomaji("おk、あと"));
+  EXPECT_FALSE(HasStrayRomaji("おｋ、あと"));
+  EXPECT_FALSE(HasStrayRomaji("これでおk"));
+  EXPECT_FALSE(HasStrayRomaji("おk！"));
+  EXPECT_FALSE(HasStrayRomaji("おkｗｗ"));
+  EXPECT_TRUE(HasStrayRomaji("おkった"));    // "okutta" typed "oktta"
+  EXPECT_TRUE(HasStrayRomaji("おkです"));    // kana after it
+  EXPECT_TRUE(HasStrayRomaji("おk、だkら"));  // another stray letter
+  EXPECT_TRUE(HasStrayRomaji("だkらｗ"));
   EXPECT_FALSE(HasStrayRomaji("おｋ"));
   // "w" in the middle is a typo.
   EXPECT_TRUE(HasStrayRomaji("くさwあ"));
