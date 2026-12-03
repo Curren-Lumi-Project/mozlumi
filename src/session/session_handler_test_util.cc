@@ -40,6 +40,7 @@
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "session/session_handler.h"
+#include "session/zenz_client_factory.h"
 
 ABSL_DECLARE_FLAG(int32_t, max_session_size);
 ABSL_DECLARE_FLAG(int32_t, create_session_min_interval);
@@ -112,9 +113,16 @@ void SessionHandlerTestBase::SetUp() {
 
   config_backup_ = ConfigHandler::GetCopiedConfig();
   ClearState();
+  // Mozlumi (1.3.6 Build 91): no Zenz scorer in the session handler tests,
+  // as in SessionTest. Otherwise, on macOS, the AI conversion (on by default)
+  // talks to the scorer of the installed Mozlumi (the socket in /tmp is per
+  // user) or launches it, so its candidates can change the results depending
+  // on whether it is running.
+  SetZenzClientDisabledForTest(true);
 }
 
 void SessionHandlerTestBase::TearDown() {
+  SetZenzClientDisabledForTest(false);
   ClearState();
   ConfigHandler::SetConfig(config_backup_);
 

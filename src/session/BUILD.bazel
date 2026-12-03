@@ -683,6 +683,7 @@ mozc_cc_library(
     ],
     hdrs = ["session_handler_test_util.h"],
     deps = [
+        ":session",
         ":session_handler",
         "//base:config_file_stream",
         "//base:file_util",
