@@ -806,6 +806,38 @@ message Config {
   // text. The logs can be exported, encrypted for the developer, from the
   // input menu. macOS only. Off by default.
   optional bool mozlumi_debug_log = 5008 [default = false];
+  // Mozlumi (1.3.6 Build 89): the parts of the typing correction. Each is used
+  // only while use_typing_correction is on, and only for romaji input.
+  // Typo-corrected words in the suggestions and predictions while typing.
+  optional bool use_typo_correction_suggestion = 5009 [default = true];
+  // Typo fixes added to the candidates of a conversion (Space): fixes of the
+  // whole sentence (also the fixes learned from retyping), of romaji left at
+  // the end, and of short words. The conversion itself does not change.
+  optional bool use_typo_correction_conversion = 5010 [default = true];
+  // Enter with romaji left in the composition ("だけd"): the candidates that
+  // fix it are shown instead of committing.
+  optional bool use_typo_correction_enter = 5011 [default = true];
+  // Learn the typing habits and the fixes typed again, and use what was
+  // learned. Off: nothing is learned or used (what was learned is kept). The
+  // learning level and incognito mode still apply.
+  optional bool use_typo_correction_learning = 5012 [default = true];
+  // How readily the typo fixes of a conversion (Space) and of Enter are
+  // offered. NORMAL: the values of Build 87. WEAK: fewer fixes for correctly
+  // typed text, more typos left uncorrected. STRONG: the opposite.
+  enum TypoCorrectionStrength {
+    TYPO_CORRECTION_NORMAL = 0;
+    TYPO_CORRECTION_STRONG = 1;
+    TYPO_CORRECTION_WEAK = 2;
+  }
+  optional TypoCorrectionStrength typo_correction_strength = 5013
+      [default = TYPO_CORRECTION_NORMAL];
+  // Mozlumi (1.3.6 Build 89): right after a conversion, the candidate
+  // selection shortcuts (digits) are typed instead of selecting a candidate,
+  // until the candidate is moved with Space or the arrow keys (as in Mozc,
+  // which shows the candidate list only from the second Space). Mozlumi shows
+  // the list from the first Space (show_candidate_window_on_initial_conversion),
+  // so digits typed right after a conversion used to select a candidate.
+  optional bool candidate_shortcut_only_after_move = 5014 [default = true];
 
   enum WindowsImeIconStyle {
     WINDOWS_IME_ICON_DEFAULT = 0;

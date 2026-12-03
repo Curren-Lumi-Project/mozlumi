@@ -226,6 +226,16 @@
               </property>
              </widget>
             </item>
+            <item row="8" column="1">
+             <widget class="QCheckBox" name="candidateShortcutOnlyAfterMoveCheckBox">
+              <property name="toolTip">
+               <string>変換してすぐ（候補を動かす前）に打った数字は、候補の選択に使わず、数字として入力します（変換した文字で確定してから入力）。Space や矢印キーで候補を動かしたあとは、数字で候補を選べます。Enter で出る補正の候補は、すぐに数字で選べます。</string>
+              </property>
+              <property name="text">
+               <string>候補を動かしたあとだけ、数字で候補を選ぶ</string>
+              </property>
+             </widget>
+            </item>
             <item row="7" column="1">
              <widget class="QCheckBox" name="ignoreNumpadCandidateShortcutCheckBox">
               <property name="toolTip">
@@ -2835,7 +2845,7 @@
             <item row="5" column="0" colspan="3">
              <widget class="QCheckBox" name="typingCorrectionCheckBox">
               <property name="toolTip">
-               <string>ローマ字入力で1打鍵の打ち間違い（隣のキー、入れ替わり、二度押し、打ち漏れ）を推測し、補正した候補をサジェスト・予測候補に加えます。Space キーでの変換結果は変わりません。</string>
+               <string>ローマ字入力で、打ち間違い（隣のキー、入れ替わり、二度押し、打ち漏れなど）を推測して、直した候補を出します。どこに出すかと補正の強さは、下の項目で選べます。かな入力では使いません。</string>
               </property>
               <property name="text">
                <string>ローマ字の打ち間違いを補正する（誤入力補正）</string>
@@ -3875,6 +3885,7 @@
   <tabstop>selectionShortcutModeComboBox</tabstop>
   <tabstop>numpadCharacterFormComboBox</tabstop>
   <tabstop>ignoreNumpadCandidateShortcutCheckBox</tabstop>
+  <tabstop>candidateShortcutOnlyAfterMoveCheckBox</tabstop>
   <tabstop>keymapSettingComboBox</tabstop>
   <tabstop>editKeymapButton</tabstop>
   <tabstop>editRomanTableButton</tabstop>

@@ -733,7 +733,11 @@ std::vector<TypeCorrectedQuery> UserHistoryPredictor::GetTypingCorrectedQueries(
   const int size = request.request()
                        .decoder_experiment_params()
                        .typing_correction_apply_user_history_size();
-  if (size == 0 || !request.config().use_typing_correction()) return {};
+  // Mozlumi (Build 89): use_typo_correction_suggestion.
+  if (size == 0 || !request.config().use_typing_correction() ||
+      !request.config().use_typo_correction_suggestion()) {
+    return {};
+  }
 
   const std::optional<std::vector<TypeCorrectedQuery>> corrected =
       modules_.GetSupplementalModel().CorrectComposition(request);

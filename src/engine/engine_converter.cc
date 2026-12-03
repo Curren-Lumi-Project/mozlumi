@@ -325,6 +325,7 @@ bool EngineConverter::Convert(const composer::Composer& composer,
   // propagate the candidate words to TalkBack. Otherwise, the candidate list
   // is not visible on the first conversion.
   candidate_list_visible_ = request_->is_a11y_talkback_enabled();
+  candidate_moved_ = false;
   UpdateCandidateList();
   InitializeSelectedCandidateIndices();
   return true;
@@ -1216,7 +1217,10 @@ void EngineConverter::AddTypingCorrectionCandidates(
   // characters (e.g. a missed or an extra mora). Longer predicted words are
   // not what the user typed.
   constexpr size_t kMaxLengthDiff = 2;
+  // Mozlumi (Build 89): the fixes of a conversion can be turned off apart
+  // from the other typo fixes (use_typo_correction_conversion).
   if (!CheckState(CONVERSION) || !config_->use_typing_correction() ||
+      !config_->use_typo_correction_conversion() ||
       request_->mixed_conversion() ||
       segments_.conversion_segments_size() == 0) {
     return;
@@ -1245,6 +1249,9 @@ void EngineConverter::AddTypingCorrectionCandidates(
   // Only the corrected words are used; skip the costly sentence conversion.
   config::Config prediction_config = *config_;
   prediction_config.set_use_realtime_conversion(false);
+  // The corrected words of a conversion follow the setting of conversions,
+  // also when the corrected suggestions are turned off.
+  prediction_config.set_use_typo_correction_suggestion(true);
   const ConversionRequest prediction_request =
       ConversionRequestBuilder()
           .SetComposer(composer)
@@ -1328,8 +1335,49 @@ size_t TrailingAsciiLetters(absl::string_view preedit) {
 // incognito mode or when learning is off (NO_HISTORY).
 bool CanUseLearnedTypos(const config::Config& config,
                         const commands::Request& request) {
-  return !config.incognito_mode() && !request.is_incognito_mode() &&
+  // Build 89: they can also be turned off by themselves
+  // (use_typo_correction_learning).
+  return config.use_typo_correction_learning() && !config.incognito_mode() &&
+         !request.is_incognito_mode() &&
          config.history_learning_level() != config::Config::NO_HISTORY;
+}
+
+// Mozlumi (Build 89): how readily the typo fixes of a conversion and of Enter
+// are offered (typo_correction_strength). NORMAL is the Build 87 setting.
+// The sentence fixes were set with eval/analyze_sent2.py on the Aozora phrases
+// (sent_out2_a.tsv; one typo / two typos fixed, correctly typed phrases that
+// get a fix): WEAK 51.5% / 16.4% / 2.0%, NORMAL 56.5% / 17.6% / 4.9%,
+// STRONG 60.5% / 19.9% / 8.8%.
+struct TypoCorrectionLimits {
+  SentenceTypoDecision decision;
+  size_t max_sentence_offers;
+  size_t max_learned_fixes;
+  size_t max_enter_fixes;
+};
+
+TypoCorrectionLimits GetTypoCorrectionLimits(const config::Config& config) {
+  TypoCorrectionLimits limits;
+  limits.decision.cost_per_typo = 3000.0f;
+  limits.decision.margin = 3000;
+  limits.decision.two_edit_penalty = 2000;
+  limits.max_sentence_offers = 3;
+  limits.max_learned_fixes = 2;
+  limits.max_enter_fixes = 5;
+  switch (config.typo_correction_strength()) {
+    case config::Config::TYPO_CORRECTION_WEAK:
+      limits.decision.margin = 5000;
+      limits.decision.two_edit_penalty = 3000;
+      limits.max_learned_fixes = 1;
+      limits.max_enter_fixes = 3;
+      break;
+    case config::Config::TYPO_CORRECTION_STRONG:
+      limits.decision.margin = 2000;
+      limits.max_sentence_offers = 5;
+      break;
+    default:
+      break;
+  }
+  return limits;
 }
 
 // Only the default learning level learns, and never from private input or
@@ -1494,10 +1542,15 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
   constexpr size_t kMaxConversions = 10;
   // Mozlumi (Build 85): 5 (3 before), so that the fix the user wants is less
   // often left out ("dakedo" for "daked" was not among the 3 in Build 84).
-  constexpr size_t kMaxFixes = 5;
+  // Build 89: 3 with the weak typo correction (GetTypoCorrectionLimits()).
+  const size_t max_fixes = GetTypoCorrectionLimits(*config_).max_enter_fixes;
   // Same weight as the sentence typo correction (about one key).
   constexpr double kCostPerTypo = 2000.0;
-  if (!CheckState(CONVERSION) || segments_.conversion_segments_size() == 0) {
+  // Build 89: the session checks the settings too; checked here as well so
+  // that no fix is offered with them off.
+  if (!config_->use_typing_correction() ||
+      !config_->use_typo_correction_enter() || !CheckState(CONVERSION) ||
+      segments_.conversion_segments_size() == 0) {
     return false;
   }
   const std::string preedit = composer.GetStringForPreedit();
@@ -1644,7 +1697,7 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
   std::vector<std::string> values;
   int position = 0;
   for (const Scored& s : scored) {
-    if (static_cast<size_t>(position) >= kMaxFixes) {
+    if (static_cast<size_t>(position) >= max_fixes) {
       break;
     }
     composer::Composer fixed = composer;
@@ -1683,6 +1736,9 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
     UpdateCandidateList();
     candidate_list_.MoveToId(0);
   }
+  // Mozlumi (Build 89): the fixes are shown to be chosen, so the selection
+  // shortcuts work at once (candidate_shortcut_only_after_move).
+  candidate_moved_ = true;
   return true;
 }
 
@@ -1692,15 +1748,14 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
   // the right fix is offered for 56% of the conversions broken by one typo
   // and 18% of those broken by two, and about 5% of correctly typed phrases
   // get an extra candidate (the conversion itself never changes).
-  constexpr size_t kMaxOffers = 3;
+  // Build 89: the strength of the typo correction (GetTypoCorrectionLimits()).
+  const TypoCorrectionLimits limits = GetTypoCorrectionLimits(*config_);
+  const size_t max_offers = limits.max_sentence_offers;
   SentenceTypoOptions options;
   options.max_conversions = 48;
   options.second_round_seeds = 2;
   options.second_round_conversions = 16;
-  SentenceTypoDecision decision;
-  decision.cost_per_typo = 3000.0f;
-  decision.margin = 3000;
-  decision.two_edit_penalty = 2000;
+  const SentenceTypoDecision decision = limits.decision;
 
   Segment* top_segment = segments_.mutable_conversion_segment(0);
   if (top_segment->candidates_size() == 0) {
@@ -1709,7 +1764,7 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
   // Mozlumi: fixes the user taught by typing the input again
   // (TypoSelfFixStore, learned by the session). They are offered first, even
   // when the typed text converts naturally (一寸 for "issunn" meant as 一瞬).
-  constexpr size_t kMaxLearnedFixes = 2;
+  const size_t max_learned_fixes = limits.max_learned_fixes;
   const bool use_learned_typos = CanUseLearnedTypos(*config_, *request_);
   const bool learn_typos =
       CanLearnTypos(*config_, *request_, context, composer);
@@ -1720,7 +1775,7 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
   self_fix_offer_raw_ = composer.GetRawString();
   if (use_learned_typos) {
     self_fixes = prediction::TypoSelfFixStore::Get()->FindFixes(
-        composer.GetRawString(), kMaxLearnedFixes);
+        composer.GetRawString(), max_learned_fixes);
   }
   for (const prediction::TypoSelfFixStore::Fix& f : self_fixes) {
     std::optional<SentenceTypoCandidate> c = ConvertSentenceTypoFix(
@@ -1746,7 +1801,7 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
       conversion_preferences_.use_history, options,
       use_learned_typos ? habits : nullptr);
   const std::vector<size_t> offers =
-      RankSentenceTypoOffers(analysis, decision, kMaxOffers);
+      RankSentenceTypoOffers(analysis, decision, max_offers);
 
   // Mozlumi: keep the best fixes (Mozc's offers among them) so that the
   // session can score them with Zenz and the context after the conversion
@@ -2611,6 +2666,7 @@ bool EngineConverter::DeleteOrSuppressCandidate(std::optional<int> id) {
 void EngineConverter::SegmentFocusInternal(size_t index) {
   DCHECK(CheckState(PREDICTION | CONVERSION));
   candidate_list_visible_ = false;
+  candidate_moved_ = false;
   if (CheckState(PREDICTION)) {
     return;  // Do nothing.
   }
@@ -2667,6 +2723,7 @@ void EngineConverter::ResizeSegmentWidth(const composer::Composer& composer,
                                          int delta) {
   DCHECK(CheckState(PREDICTION | CONVERSION));
   candidate_list_visible_ = false;
+  candidate_moved_ = false;
   if (CheckState(PREDICTION)) {
     return;  // Do nothing.
   }
@@ -2770,6 +2827,7 @@ void EngineConverter::CandidateNext(const composer::Composer& composer) {
   MaybeExpandPrediction(composer);
   candidate_list_.MoveNext();
   candidate_list_visible_ = true;
+  candidate_moved_ = true;
   UpdateSelectedCandidateIndex();
   SegmentFocus();
 }
@@ -2780,6 +2838,7 @@ void EngineConverter::CandidateNextPage() {
 
   candidate_list_.MoveNextPage();
   candidate_list_visible_ = true;
+  candidate_moved_ = true;
   UpdateSelectedCandidateIndex();
   SegmentFocus();
 }
@@ -2790,6 +2849,7 @@ void EngineConverter::CandidatePrev() {
 
   candidate_list_.MovePrev();
   candidate_list_visible_ = true;
+  candidate_moved_ = true;
   UpdateSelectedCandidateIndex();
   SegmentFocus();
 }
@@ -2800,6 +2860,7 @@ void EngineConverter::CandidatePrevPage() {
 
   candidate_list_.MovePrevPage();
   candidate_list_visible_ = true;
+  candidate_moved_ = true;
   UpdateSelectedCandidateIndex();
   SegmentFocus();
 }
@@ -2840,6 +2901,15 @@ bool EngineConverter::CandidateMoveToShortcut(const char shortcut) {
 
   if (!candidate_list_visible_) {
     MOZC_VLOG(1) << "Candidate list is not displayed.";
+    return false;
+  }
+
+  // Mozlumi (Build 89): right after a conversion, the shortcut is typed as is
+  // (the session commits the conversion first) until the candidate is moved
+  // with Space or the arrow keys (candidate_shortcut_only_after_move).
+  if (CheckState(CONVERSION) && config_->candidate_shortcut_only_after_move() &&
+      !candidate_moved_) {
+    MOZC_VLOG(1) << "The candidate has not been moved since the conversion.";
     return false;
   }
 
@@ -3117,6 +3187,7 @@ void EngineConverter::ResetState() {
   segment_index_ = 0;
   previous_suggestions_.clear();
   candidate_list_visible_ = false;
+  candidate_moved_ = false;
   candidate_list_.Clear();
   selected_candidate_indices_.clear();
   incognito_segments_.Clear();

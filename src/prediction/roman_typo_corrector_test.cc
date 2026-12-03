@@ -298,6 +298,47 @@ TEST_F(RomanTypoCorrectorTest, HabitsAreLearnedOnlyByDefault) {
   }
 }
 
+// Mozlumi (Build 89): the corrected suggestions can be turned off by
+// themselves (use_typo_correction_suggestion).
+TEST_F(RomanTypoCorrectorTest, DisabledBySuggestionSetting) {
+  config_.set_use_typo_correction_suggestion(false);
+  EXPECT_CALL(dictionary_, HasKey(_)).Times(0);
+  RomanTypoCorrector corrector(dictionary_);
+  EXPECT_TRUE(corrector.Correct(MakeRequest("sunkai")).empty());
+}
+
+// Mozlumi (Build 89): with the typo learning off
+// (use_typo_correction_learning), the habits are neither used nor learned.
+TEST_F(RomanTypoCorrectorTest, HabitsAreNotUsedOrLearnedWhenLearningIsOff) {
+  ON_CALL(dictionary_, HasKey(absl::string_view("しんかい")))
+      .WillByDefault(Return(true));
+  ON_CALL(dictionary_, HasKey(absl::string_view("すんまい")))
+      .WillByDefault(Return(true));
+  {
+    TypoHabitStore store("");
+    RomanTypoCorrector corrector(dictionary_, &store);
+    ASSERT_GE(corrector.Correct(MakeRequest("sunkai")).size(), 2);
+    for (int i = 0; i < 3; ++i) {
+      ASSERT_TRUE(store.LearnCommitted("sunkai", "すんまい"));
+    }
+    std::vector<composer::TypeCorrectedQuery> queries =
+        corrector.Correct(MakeRequest("sunkai"));
+    ASSERT_FALSE(queries.empty());
+    EXPECT_EQ(queries[0].correction, "すんまい");
+
+    config_.set_use_typo_correction_learning(false);
+    queries = corrector.Correct(MakeRequest("sunkai"));
+    ASSERT_FALSE(queries.empty());
+    EXPECT_EQ(queries[0].correction, "しんかい");
+  }
+  {
+    TypoHabitStore store("");
+    RomanTypoCorrector corrector(dictionary_, &store);
+    corrector.Correct(MakeRequest("sunkai"));
+    EXPECT_FALSE(store.LearnCommitted("sunkai", "すんまい"));
+  }
+}
+
 }  // namespace
 }  // namespace prediction
 }  // namespace mozc

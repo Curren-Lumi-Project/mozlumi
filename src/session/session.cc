@@ -8853,7 +8853,10 @@ void Session::UpdateSelfFixLearning(const commands::Command& command,
   // Same as the Zenz learning: not in incognito mode, private input or
   // password fields. Like Mozc's user history, only the default learning
   // level learns.
+  // Build 89: not when the typo learning is turned off
+  // (use_typo_correction_learning).
   if (!context_->GetConfig().use_typing_correction() ||
+      !context_->GetConfig().use_typo_correction_learning() ||
       context_->GetConfig().history_learning_level() !=
           config::Config::DEFAULT_HISTORY ||
       !CanPersistZenzLearningFromInput(*context_)) {
@@ -9052,7 +9055,10 @@ void Session::AttachTypoZenzPollCallback(commands::Command* command) const {
 void Session::MaybeScheduleTypoZenz(commands::Command* command) {
   ClearTypoZenz();
   const config::Config& config = context_->GetConfig();
+  // Build 89: the fixes of a conversion can be turned off
+  // (use_typo_correction_conversion).
   if (!config.use_ai_conversion() || !config.use_typing_correction() ||
+      !config.use_typo_correction_conversion() ||
       context_->state() != ImeContext::CONVERSION ||
       context_->composer().GetInputFieldType() ==
           commands::Context::PASSWORD ||
@@ -11018,7 +11024,9 @@ bool Session::MaybeOfferStrayRomajiFixOnEnter(commands::Command* command) {
       key.modifier_keys_size() > 0) {
     return false;
   }
+  // Build 89: the Enter fixes can be turned off (use_typo_correction_enter).
   if (!context_->GetConfig().use_typing_correction() ||
+      !context_->GetConfig().use_typo_correction_enter() ||
       context_->GetRequest().mixed_conversion() || live_conversion_active_ ||
       live_conversion_pending_ ||
       context_->composer().GetInputMode() != transliteration::HIRAGANA ||

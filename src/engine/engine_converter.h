@@ -558,6 +558,11 @@ class EngineConverter : public EngineConverterInterface {
   int32_t client_revision_;
 
   bool candidate_list_visible_;
+  // Mozlumi (Build 89): whether the candidate was moved (CandidateNext() and
+  // the like) since the conversion started or the segment changed. Without
+  // it, the candidate selection shortcuts are not used right after a
+  // conversion (candidate_shortcut_only_after_move).
+  bool candidate_moved_ = false;
 
   // Mutable values of |config_|.  These values may be changed temporarily per
   // session.

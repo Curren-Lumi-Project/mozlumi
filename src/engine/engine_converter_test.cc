@@ -5793,5 +5793,194 @@ TEST_F(EngineConverterTest, PredictWithContext) {
   EXPECT_TRUE(converter.Predict(*composer_, context));
 }
 
+// Mozlumi (Build 89): the fixes of a conversion can be turned off apart from
+// the other typo fixes (use_typo_correction_conversion).
+TEST_F(EngineConverterTest, NoTypoFixesOnConversionWhenTurnedOff) {
+  config_->set_use_typo_correction_conversion(false);
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  composer_->InsertCharacter("sakanaeotaberu");
+  const std::string key = composer_->GetQueryForConversion();
+  Segments segments;
+  {
+    Segment* segment = segments.add_segment();
+    segment->set_key(key);
+    converter::Candidate* candidate = segment->add_candidate();
+    candidate->key = key;
+    candidate->content_key = key;
+    candidate->value = key;
+    candidate->content_value = key;
+    candidate->cost = 20000;
+  }
+  // Only the conversion itself: no fix is converted or predicted.
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  EXPECT_CALL(*mock_converter, StartPrediction(_, _)).Times(0);
+  ASSERT_TRUE(converter.Convert(*composer_));
+  converter.AddTypingCorrectionCandidates(*composer_,
+                                          commands::Context::default_instance());
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  EXPECT_EQ(output.preedit().segment(0).value(), key);
+  EXPECT_FALSE(output.typing_correction_available());
+}
+
+// Mozlumi (Build 89): the corrected words of a conversion follow the setting
+// of conversions, also when the corrected suggestions are turned off.
+TEST_F(EngineConverterTest, WordFixesOfConversionIgnoreSuggestionSetting) {
+  config_->set_use_typo_correction_suggestion(false);
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  composer_->InsertCharacter("sunkai");
+  const std::string key = composer_->GetQueryForConversion();
+  Segments segments;
+  {
+    Segment* segment = segments.add_segment();
+    segment->set_key(key);
+    converter::Candidate* candidate = segment->add_candidate();
+    candidate->key = key;
+    candidate->content_key = key;
+    candidate->value = "寸会";
+    candidate->content_value = candidate->value;
+  }
+  Segments predicted;
+  {
+    Segment* segment = predicted.add_segment();
+    segment->set_key(key);
+    converter::Candidate* c = segment->add_candidate();
+    c->key = "しんかい";
+    c->content_key = c->key;
+    c->value = "深海";
+    c->content_value = c->value;
+    c->attributes |= converter::Attribute::TYPING_CORRECTION;
+  }
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillRepeatedly(DoAll(SetArgPointee<1>(segments), Return(true)));
+  EXPECT_CALL(*mock_converter, StartPrediction(_, _))
+      .WillOnce(Invoke([&predicted](const ConversionRequest& request,
+                                    Segments* result) {
+        EXPECT_TRUE(request.config().use_typo_correction_suggestion());
+        *result = predicted;
+        return true;
+      }));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  converter.AddTypingCorrectionCandidates(*composer_,
+                                          commands::Context::default_instance());
+  converter.CandidateNext(*composer_);
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  EXPECT_EQ(output.preedit().segment(0).value(), "深海");
+}
+
+// Mozlumi (Build 89): the strength of the typo correction changes how much
+// more natural a fix of the sentence has to be (typo_correction_strength;
+// margin 5000 / 3000 / 2000 for weak / normal / strong).
+TEST_F(EngineConverterTest, TypoCorrectionStrengthChangesSentenceFixes) {
+  struct TestCase {
+    config::Config::TypoCorrectionStrength strength;
+    bool offered;
+  };
+  constexpr TestCase kTestCases[] = {
+      {config::Config::TYPO_CORRECTION_WEAK, false},
+      {config::Config::TYPO_CORRECTION_NORMAL, true},
+      {config::Config::TYPO_CORRECTION_STRONG, true},
+  };
+  for (const TestCase& test_case : kTestCases) {
+    SCOPED_TRACE(test_case.strength);
+    // No learned habits or fixes: only the strength matters.
+    config_->set_use_typo_correction_learning(false);
+    config_->set_typo_correction_strength(test_case.strength);
+    auto mock_converter = std::make_shared<MockConverter>();
+    EngineConverter converter(mock_converter, request_, config_);
+    composer::Composer composer(table_, *request_, *config_);
+    // "さかなをたべる" with "w" typed as the neighbor "e" (one key, 3000).
+    composer.InsertCharacter("sakanaeotaberu");
+    // The typed text costs 16000 (2000 per character, just bad enough to be
+    // checked). The fix costs 9000 + 3000 = 12000, 4000 less.
+    EXPECT_CALL(*mock_converter, StartConversion(_, _))
+        .WillRepeatedly(
+            Invoke([](const ConversionRequest& request, Segments* segments) {
+              const std::string key =
+                  request.composer().GetQueryForConversion();
+              segments->Clear();
+              Segment* segment = segments->add_segment();
+              segment->set_key(key);
+              converter::Candidate* candidate = segment->add_candidate();
+              candidate->key = key;
+              candidate->content_key = key;
+              candidate->value = key == "さかなをたべる" ? "魚を食べる" : key;
+              candidate->content_value = candidate->value;
+              candidate->cost = key == "さかなをたべる"     ? 9000
+                                : key == "さかなえおたべる" ? 16000
+                                                            : 20000;
+              return true;
+            }));
+    ASSERT_TRUE(converter.Convert(composer));
+    converter.AddTypingCorrectionCandidates(
+        composer, commands::Context::default_instance());
+    commands::Output output;
+    converter.FillOutput(composer, &output);
+    EXPECT_EQ(output.typing_correction_available(), test_case.offered);
+  }
+}
+
+// Mozlumi (Build 89): the Enter fixes can be turned off
+// (use_typo_correction_enter).
+TEST_F(EngineConverterTest, NoEnterFixesWhenTurnedOff) {
+  config_->set_use_typo_correction_enter(false);
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  composer_->InsertCharacter("dakra");
+  const std::string key = composer_->GetQueryForConversion();
+  Segments segments;
+  {
+    Segment* segment = segments.add_segment();
+    segment->set_key(key);
+    converter::Candidate* candidate = segment->add_candidate();
+    candidate->key = key;
+    candidate->content_key = key;
+    candidate->value = key;
+    candidate->content_value = key;
+  }
+  // Only the conversion itself: no fix is converted.
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  EXPECT_FALSE(converter.AddStrayRomajiFixes(
+      *composer_, commands::Context::default_instance()));
+}
+
+// Mozlumi (Build 89): right after a conversion, the selection shortcuts are
+// not used until the candidate is moved (candidate_shortcut_only_after_move).
+// Mozlumi shows the candidate list on the first conversion.
+TEST_F(EngineConverterTest, CandidateShortcutOnlyAfterMove) {
+  for (const bool only_after_move : {true, false}) {
+    SCOPED_TRACE(only_after_move);
+    config_->set_candidate_shortcut_only_after_move(only_after_move);
+    auto mock_converter = std::make_shared<MockConverter>();
+    EngineConverter converter(mock_converter, request_, config_);
+    converter.set_selection_shortcut(config::Config::SHORTCUT_123456789);
+    composer::Composer composer(table_, *request_, *config_);
+    composer.InsertCharacterPreedit("あいうえお");
+    Segments segments;
+    SetAiueo(&segments);
+    FillT13Ns(&segments, &composer);
+    EXPECT_CALL(*mock_converter, StartConversion(_, _))
+        .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+    ASSERT_TRUE(converter.Convert(composer));
+    converter.SetCandidateListVisible(true);
+    EXPECT_EQ(converter.CandidateMoveToShortcut('2'), !only_after_move);
+    if (only_after_move) {
+      // Moved, and back to the first candidate: the shortcut selects.
+      converter.CandidateNext(composer);
+      converter.CandidatePrev();
+      EXPECT_TRUE(converter.CandidateMoveToShortcut('2'));
+    }
+    commands::Output output;
+    converter.FillOutput(composer, &output);
+    EXPECT_EQ(output.preedit().segment(0).value(), "アイウエオ");
+  }
+}
+
 }  // namespace engine
 }  // namespace mozc
