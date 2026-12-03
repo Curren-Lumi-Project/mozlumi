@@ -53,6 +53,7 @@
 #include "rewriter/language_aware_rewriter.h"
 #include "rewriter/number_rewriter.h"
 #include "rewriter/remove_redundant_candidate_rewriter.h"
+#include "rewriter/sentence_end_ka_rewriter.h"
 #include "rewriter/single_kanji_rewriter.h"
 #include "rewriter/small_letter_rewriter.h"
 #include "rewriter/symbol_rewriter.h"
@@ -161,6 +162,9 @@ Rewriter::Rewriter(const engine::Modules& modules) {
   AddRewriter(make_unique_from_tuples<SymbolRewriter>(
       data_manager.GetSymbolRewriterData()));
   AddRewriter(std::make_unique<UnicodeRewriter>());
+  // Mozlumi (1.3.6 Build 90): "か" first for a lone 化 at the end. Before the
+  // user history, so that 化 chosen by the user comes first again.
+  AddRewriter(std::make_unique<SentenceEndKaRewriter>());
   if (absl::GetFlag(FLAGS_use_history_rewriter)) {
     AddRewriter(
         std::make_unique<UserSegmentHistoryRewriter>(pos_matcher, pos_group));

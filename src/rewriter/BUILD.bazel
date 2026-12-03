@@ -808,6 +808,31 @@ mozc_cc_test(
 )
 
 mozc_cc_library(
+    name = "sentence_end_ka_rewriter",
+    srcs = ["sentence_end_ka_rewriter.cc"],
+    hdrs = ["sentence_end_ka_rewriter.h"],
+    deps = [
+        ":rewriter_interface",
+        "//converter:segments",
+        "//request:conversion_request",
+        "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+mozc_cc_test(
+    name = "sentence_end_ka_rewriter_test",
+    size = "small",
+    srcs = ["sentence_end_ka_rewriter_test.cc"],
+    deps = [
+        ":sentence_end_ka_rewriter",
+        "//converter:segments",
+        "//request:conversion_request",
+        "//testing:gunit_main",
+        "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+mozc_cc_library(
     name = "calculator_rewriter",
     srcs = ["calculator_rewriter.cc"],
     hdrs = ["calculator_rewriter.h"],
@@ -1582,6 +1607,7 @@ mozc_cc_library(
         ":merger_rewriter",
         ":number_rewriter",
         ":remove_redundant_candidate_rewriter",
+        ":sentence_end_ka_rewriter",
         ":single_kanji_rewriter",
         ":small_letter_rewriter",
         ":symbol_rewriter",
