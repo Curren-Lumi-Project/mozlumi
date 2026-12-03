@@ -139,6 +139,7 @@
 @property(readwrite, assign) NSRange replacementRange;
 @property(readwrite, retain) id imkClientForTest;
 @property(readwrite, assign) bool useLiveConversionForTest;
+@property(readwrite, assign) bool useConversionStatusIndicatorForTest;
 @property(readwrite, assign) bool useZenzContextAcquisitionForTest;
 @property(readwrite, assign) int secureEventInputStateForTest;
 

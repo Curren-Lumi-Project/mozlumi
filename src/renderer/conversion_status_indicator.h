@@ -123,13 +123,49 @@ inline int ConversionStatusVerticalFullLabelFontReduction(
              : 0;
 }
 
+// Mozlumi (Build 86): the composition to keep the indicator off, in
+// horizontal writing. The preedit rectangle of the candidate window is only
+// the character at its anchor (applications answer one character at a time),
+// so the indicator placed beside it covered the rest of the composition.
+// `first` and `last` are the rectangles of the first and the last characters.
+// On one line, `text` covers them and `anchor`. When the composition goes on
+// to other lines, `text` is the first line from the first character to the
+// right of `work`, and `lines` covers all its lines across `work`, so that the
+// indicator goes only above or below it.
+struct ConversionStatusComposition {
+  Rect text;
+  bool multiline = false;
+  Rect lines;
+};
+
+inline ConversionStatusComposition GetConversionStatusComposition(
+    const Rect& anchor, const Rect& first, const Rect& last, const Rect& work) {
+  ConversionStatusComposition result;
+  const int top = std::min({anchor.Top(), first.Top(), last.Top()});
+  const int bottom = std::max({anchor.Bottom(), first.Bottom(), last.Bottom()});
+  if (first.Top() < last.Bottom() && last.Top() < first.Bottom()) {
+    const int left = std::min({anchor.Left(), first.Left(), last.Left()});
+    const int right = std::max({anchor.Right(), first.Right(), last.Right()});
+    result.text = Rect(left, top, right - left, bottom - top);
+    return result;
+  }
+  result.multiline = true;
+  result.text = Rect(first.Left(), first.Top(),
+                     std::max(0, work.Right() - first.Left()), first.Height());
+  result.lines = Rect(work.Left(), top, work.Width(), bottom - top);
+  return result;
+}
+
 // All rectangles use the Mozc top-left screen coordinate system. The placement
 // never covers the composition, ruby or candidate obstacle. The caller may
 // omit the ruby/obstacle rectangles. Return false rather than covering text.
+// Mozlumi (Build 86): `lines` (optional) is the area of a composition on more
+// lines (ConversionStatusComposition::lines); "below" is below it.
 inline bool PlaceConversionStatusIndicator(
     const Rect& preedit, const Rect* ruby, const Rect* obstacle,
     const Rect& work, const Size& size, bool vertical,
-    const config::Config::ConversionStatusIndicatorStyle& style, Rect* result) {
+    const config::Config::ConversionStatusIndicatorStyle& style, Rect* result,
+    const Rect* lines = nullptr) {
   if (result == nullptr || work.Width() <= 0 || work.Height() <= 0 ||
       size.width <= 0 || size.height <= 0 ||
       size.width > work.Width() || size.height > work.Height()) {
@@ -147,6 +183,7 @@ inline bool PlaceConversionStatusIndicator(
     if (rect.Left() < work.Left() || rect.Right() > work.Right() ||
         rect.Top() < work.Top() || rect.Bottom() > work.Bottom() ||
         intersects(rect, preedit) ||
+        (lines != nullptr && intersects(rect, *lines)) ||
         (ruby != nullptr && intersects(rect, *ruby)) ||
         (obstacle != nullptr && intersects(rect, *obstacle))) {
       return false;
@@ -154,8 +191,9 @@ inline bool PlaceConversionStatusIndicator(
     *result = rect;
     return true;
   };
+  const int below_y = (lines != nullptr ? lines->Bottom() : preedit.Bottom()) + gap;
   const auto above_preedit = [&]() { return check(preedit.Left(), preedit.Top() - size.height - gap); };
-  const auto below_preedit = [&]() { return check(preedit.Left(), preedit.Bottom() + gap); };
+  const auto below_preedit = [&]() { return check(preedit.Left(), below_y); };
   // Center the indicator *only when it follows the ruby reading axis*:
   // horizontally beside the ruby in horizontal writing, or below the ruby
   // in vertical writing.  Other placements retain their leading-edge
@@ -215,7 +253,7 @@ inline bool PlaceConversionStatusIndicator(
       return on_requested_row(preedit.Left(),
                               preedit.Top() - size.height - gap);
     case config::Config::CONVERSION_STATUS_PREEDIT_BELOW:
-      return on_requested_row(preedit.Left(), preedit.Bottom() + gap);
+      return on_requested_row(preedit.Left(), below_y);
     case config::Config::CONVERSION_STATUS_AUTO:
       if (ruby != nullptr && (ruby_side() || ruby_above())) return true;
       if (vertical && preedit_side()) return true;

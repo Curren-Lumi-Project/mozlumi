@@ -287,6 +287,65 @@ TEST(ConversionStatusIndicatorTest, RubyPlacementWorksWithoutRubyWindow) {
       Rect(0, 0, 600, 400), Size(58, 24), false, style, &result));
   EXPECT_EQ(result.Left(), 125);
 }
+// Mozlumi (Build 86): beside the whole composition, not beside the anchor
+// character only.
+TEST(ConversionStatusIndicatorTest, BesideTheWholeCompositionOnOneLine) {
+  config::Config::ConversionStatusIndicatorStyle style;
+  style.set_placement(config::Config::CONVERSION_STATUS_RUBY_SIDE);
+  const Rect work(0, 0, 600, 400);
+  const Rect anchor(100, 100, 20, 22);
+  const ConversionStatusComposition composition = GetConversionStatusComposition(
+      anchor, Rect(100, 100, 20, 22), Rect(160, 100, 22, 22), work);
+  EXPECT_FALSE(composition.multiline);
+  EXPECT_EQ(composition.text.Left(), 100);
+  EXPECT_EQ(composition.text.Right(), 182);
+  EXPECT_EQ(composition.text.Top(), 100);
+  EXPECT_EQ(composition.text.Bottom(), 122);
+  Rect result;
+  ASSERT_TRUE(PlaceConversionStatusIndicator(composition.text, nullptr, nullptr,
+      work, Size(58, 24), false, style, &result));
+  EXPECT_EQ(result.Left(), 187);
+  // An anchor in the middle (a suggestion) is inside it.
+  const ConversionStatusComposition middle = GetConversionStatusComposition(
+      Rect(130, 100, 20, 22), Rect(100, 100, 20, 22), Rect(160, 100, 22, 22),
+      work);
+  EXPECT_EQ(middle.text.Left(), 100);
+  EXPECT_EQ(middle.text.Right(), 182);
+}
+TEST(ConversionStatusIndicatorTest, CompositionOnTwoLines) {
+  config::Config::ConversionStatusIndicatorStyle style;
+  const Rect work(0, 0, 600, 400);
+  const ConversionStatusComposition composition = GetConversionStatusComposition(
+      Rect(400, 100, 20, 22), Rect(400, 100, 20, 22), Rect(20, 130, 22, 22),
+      work);
+  ASSERT_TRUE(composition.multiline);
+  EXPECT_EQ(composition.text.Left(), 400);
+  EXPECT_EQ(composition.text.Right(), 600);
+  EXPECT_EQ(composition.lines.Left(), 0);
+  EXPECT_EQ(composition.lines.Right(), 600);
+  EXPECT_EQ(composition.lines.Top(), 100);
+  EXPECT_EQ(composition.lines.Bottom(), 152);
+  Rect result;
+  // Not beside it.
+  style.set_placement(config::Config::CONVERSION_STATUS_RUBY_SIDE);
+  EXPECT_FALSE(PlaceConversionStatusIndicator(composition.text, nullptr,
+      nullptr, work, Size(58, 24), false, style, &result,
+      &composition.lines));
+  // Above the first line.
+  style.set_placement(config::Config::CONVERSION_STATUS_AUTO);
+  ASSERT_TRUE(PlaceConversionStatusIndicator(composition.text, nullptr,
+      nullptr, work, Size(58, 24), false, style, &result,
+      &composition.lines));
+  EXPECT_EQ(result.Left(), 400);
+  EXPECT_EQ(result.Bottom(), 95);
+  // Below the last line.
+  style.set_placement(config::Config::CONVERSION_STATUS_PREEDIT_BELOW);
+  ASSERT_TRUE(PlaceConversionStatusIndicator(composition.text, nullptr,
+      nullptr, work, Size(58, 24), false, style, &result,
+      &composition.lines));
+  EXPECT_EQ(result.Left(), 400);
+  EXPECT_EQ(result.Top(), 157);
+}
 TEST(ConversionStatusIndicatorTest, VerticalRubySideMeansBelowRuby) {
   config::Config::ConversionStatusIndicatorStyle style;
   style.set_placement(config::Config::CONVERSION_STATUS_RUBY_SIDE);

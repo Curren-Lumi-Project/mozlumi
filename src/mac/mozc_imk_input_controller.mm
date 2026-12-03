@@ -531,6 +531,7 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
 @synthesize replacementRange = replacementRange_;
 @synthesize imkClientForTest = imkClientForTest_;
 @synthesize useLiveConversionForTest = useLiveConversion_;
+@synthesize useConversionStatusIndicatorForTest = useConversionStatusIndicator_;
 @synthesize useZenzContextAcquisitionForTest = useZenzContextAcquisition_;
 @synthesize secureEventInputStateForTest = secureEventInputStateForTest_;
 - (mozc::client::ClientInterface *)mozcClient {
@@ -1248,6 +1249,9 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
   NSRect preeditRect = NSZeroRect;
   const Output &output = command->output();
   const int32_t position = GetRendererAnchorPosition(output);
+  // Mozlumi (Build 86): asked again below; not kept from an earlier answer.
+  command->clear_mozlumi_composition_first();
+  command->clear_mozlumi_composition_last();
 
   // Some applications throw an exception from
   // attributesForCharacterIndex:lineHeightRectangle:.
@@ -1305,6 +1309,43 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
         SetRendererRectangle(
             rubyPreeditRect, rubyBaseline,
             command->mutable_ruby_preedit_rectangle());
+      }
+    }
+
+    // Mozlumi (Build 86): the first and the last characters of the
+    // composition, so that the conversion status indicator is not placed on
+    // the composition (preeditRect is one character). Asked only while the
+    // indicator is used, in horizontal writing.
+    const uint32_t chars = GetPreeditCharCount(output);
+    if (useConversionStatusIndicator_ && !verticalWriting_ && chars > 0) {
+      NSRect firstLine = NSZeroRect;
+      NSRect lastLine = NSZeroRect;
+      NSDictionary *firstData =
+          [[self client] attributesForCharacterIndex:0
+                                lineHeightRectangle:&firstLine];
+      NSDictionary *lastData =
+          [[self client] attributesForCharacterIndex:chars - 1
+                                lineHeightRectangle:&lastLine];
+      if (firstData[@"IMKBaseline"] != nil &&
+          lastData[@"IMKBaseline"] != nil && firstLine.size.height > 0 &&
+          lastLine.size.height > 0) {
+        SetRendererRectangle(firstLine,
+                             [firstData[@"IMKBaseline"] pointValue],
+                             command->mutable_mozlumi_composition_first());
+        // Some applications answer a width of 0. The line height is about
+        // the width of a full-width character or more.
+        NSRect lastCharacter = lastLine;
+        lastCharacter.size.width =
+            std::max(lastLine.size.width, lastLine.size.height);
+        SetRendererRectangle(lastCharacter,
+                             [lastData[@"IMKBaseline"] pointValue],
+                             command->mutable_mozlumi_composition_last());
+        // Mozlumi (diagnostic): what the application answered.
+        [self writeCandidatePositionLog:absl::StrCat(
+            "imk composition reason=", reason, " chars=", chars, " first=",
+            FormatRendererRectangle(command->mozlumi_composition_first()),
+            " last=",
+            FormatRendererRectangle(command->mozlumi_composition_last()))];
       }
     }
 
@@ -1399,6 +1440,18 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
     [self writeCandidatePositionLog:absl::StrCat(
         "imk recheck moved=0 shown=",
         FormatRendererRectangle(rendererCommand_.preedit_rectangle()))];
+    // Mozlumi (Build 86): the application may answer for the last character
+    // of the composition only after laying it out. Then move only the
+    // conversion status indicator.
+    if (rechecked.has_mozlumi_composition_last() &&
+        rechecked.mozlumi_composition_last().SerializeAsString() !=
+            rendererCommand_.mozlumi_composition_last().SerializeAsString()) {
+      *rendererCommand_.mutable_mozlumi_composition_first() =
+          rechecked.mozlumi_composition_first();
+      *rendererCommand_.mutable_mozlumi_composition_last() =
+          rechecked.mozlumi_composition_last();
+      mozcRenderer_->ExecCommand(rendererCommand_);
+    }
     return;
   }
 
@@ -1414,6 +1467,16 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
         rechecked.ruby_preedit_rectangle();
   } else {
     rendererCommand_.clear_ruby_preedit_rectangle();
+  }
+  // Mozlumi (Build 86): with the composition (see queryRendererRectangles).
+  rendererCommand_.clear_mozlumi_composition_first();
+  rendererCommand_.clear_mozlumi_composition_last();
+  if (rechecked.has_mozlumi_composition_first() &&
+      rechecked.has_mozlumi_composition_last()) {
+    *rendererCommand_.mutable_mozlumi_composition_first() =
+        rechecked.mozlumi_composition_first();
+    *rendererCommand_.mutable_mozlumi_composition_last() =
+        rechecked.mozlumi_composition_last();
   }
   mozcRenderer_->ExecCommand(rendererCommand_);
 }
