@@ -8854,9 +8854,10 @@ void Session::UpdateSelfFixLearning(const commands::Command& command,
   // password fields. Like Mozc's user history, only the default learning
   // level learns.
   // Build 89: not when the typo learning is turned off
-  // (use_typo_correction_learning).
+  // (use_typo_correction_learning). Build 92: romaji input only.
   if (!context_->GetConfig().use_typing_correction() ||
       !context_->GetConfig().use_typo_correction_learning() ||
+      context_->GetConfig().preedit_method() != config::Config::ROMAN ||
       context_->GetConfig().history_learning_level() !=
           config::Config::DEFAULT_HISTORY ||
       !CanPersistZenzLearningFromInput(*context_)) {
@@ -11025,8 +11026,11 @@ bool Session::MaybeOfferStrayRomajiFixOnEnter(commands::Command* command) {
     return false;
   }
   // Build 89: the Enter fixes can be turned off (use_typo_correction_enter).
+  // Build 92: romaji input only (the raw string of kana input is the keys of
+  // the kana layout).
   if (!context_->GetConfig().use_typing_correction() ||
       !context_->GetConfig().use_typo_correction_enter() ||
+      context_->GetConfig().preedit_method() != config::Config::ROMAN ||
       context_->GetRequest().mixed_conversion() || live_conversion_active_ ||
       live_conversion_pending_ ||
       context_->composer().GetInputMode() != transliteration::HIRAGANA ||

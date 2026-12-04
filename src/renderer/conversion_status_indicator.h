@@ -132,6 +132,10 @@ inline int ConversionStatusVerticalFullLabelFontReduction(
 // to other lines, `text` is the first line from the first character to the
 // right of `work`, and `lines` covers all its lines across `work`, so that the
 // indicator goes only above or below it.
+// Build 92: when `first` and `last` do not fit `anchor` (the anchor is not
+// on their lines, the last character is above the first one, or either is
+// out of `work` vertically or horizontally to the left), they are not used
+// and `text` is `anchor` alone, as before Build 86.
 struct ConversionStatusComposition {
   Rect text;
   bool multiline = false;
@@ -141,6 +145,16 @@ struct ConversionStatusComposition {
 inline ConversionStatusComposition GetConversionStatusComposition(
     const Rect& anchor, const Rect& first, const Rect& last, const Rect& work) {
   ConversionStatusComposition result;
+  const auto in_work = [&](const Rect& r) {
+    return r.Top() >= work.Top() && r.Bottom() <= work.Bottom() &&
+           r.Left() >= work.Left() && r.Left() < work.Right();
+  };
+  const int anchor_middle = anchor.Top() + anchor.Height() / 2;
+  if (!in_work(first) || !in_work(last) || last.Top() < first.Top() ||
+      anchor_middle < first.Top() || anchor_middle > last.Bottom()) {
+    result.text = anchor;
+    return result;
+  }
   const int top = std::min({anchor.Top(), first.Top(), last.Top()});
   const int bottom = std::max({anchor.Bottom(), first.Bottom(), last.Bottom()});
   if (first.Top() < last.Bottom() && last.Top() < first.Bottom()) {
@@ -160,7 +174,8 @@ inline ConversionStatusComposition GetConversionStatusComposition(
 // never covers the composition, ruby or candidate obstacle. The caller may
 // omit the ruby/obstacle rectangles. Return false rather than covering text.
 // Mozlumi (Build 86): `lines` (optional) is the area of a composition on more
-// lines (ConversionStatusComposition::lines); "below" is below it.
+// lines (ConversionStatusComposition::lines); "below" is below it, and
+// "above" is above it (Build 92).
 inline bool PlaceConversionStatusIndicator(
     const Rect& preedit, const Rect* ruby, const Rect* obstacle,
     const Rect& work, const Size& size, bool vertical,
@@ -192,7 +207,9 @@ inline bool PlaceConversionStatusIndicator(
     return true;
   };
   const int below_y = (lines != nullptr ? lines->Bottom() : preedit.Bottom()) + gap;
-  const auto above_preedit = [&]() { return check(preedit.Left(), preedit.Top() - size.height - gap); };
+  const int above_y =
+      (lines != nullptr ? lines->Top() : preedit.Top()) - size.height - gap;
+  const auto above_preedit = [&]() { return check(preedit.Left(), above_y); };
   const auto below_preedit = [&]() { return check(preedit.Left(), below_y); };
   // Center the indicator *only when it follows the ruby reading axis*:
   // horizontally beside the ruby in horizontal writing, or below the ruby
@@ -247,11 +264,9 @@ inline bool PlaceConversionStatusIndicator(
       if (vertical) return ruby ? ruby_above() : preedit_side();
       return ruby ? on_requested_row(ruby->Left(),
                           ruby->Top() - size.height - gap)
-                  : on_requested_row(preedit.Left(),
-                          preedit.Top() - size.height - gap);
+                  : on_requested_row(preedit.Left(), above_y);
     case config::Config::CONVERSION_STATUS_PREEDIT_ABOVE:
-      return on_requested_row(preedit.Left(),
-                              preedit.Top() - size.height - gap);
+      return on_requested_row(preedit.Left(), above_y);
     case config::Config::CONVERSION_STATUS_PREEDIT_BELOW:
       return on_requested_row(preedit.Left(), below_y);
     case config::Config::CONVERSION_STATUS_AUTO:

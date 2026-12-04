@@ -217,6 +217,14 @@ int32_t CalculateCursorOffset(absl::string_view committed_text) {
   // If committed_text is a bracket pair, set the cursor in the middle.
   return Util::IsBracketPairText(committed_text) ? -1 : 0;
 }
+
+// Mozlumi (Build 92): the typo fixes are for romaji input only. In kana
+// input, the raw string is the keys of the kana layout ("q" for た), not
+// romaji.
+bool IsRomajiInput(const config::Config& config) {
+  return config.preedit_method() == config::Config::ROMAN;
+}
+
 }  // namespace
 
 EngineConverter::EngineConverter(
@@ -537,6 +545,8 @@ bool EngineConverter::ConvertToTransliteration(
     }
   }
   candidate_list_visible_ = false;
+  // Mozlumi (Build 92): a new list of the same segment, not moved yet.
+  candidate_moved_ = false;
   // Treat as top conversion candidate on usage stats.
   selected_candidate_indices_[segment_index_] = 0;
   SegmentFocus();
@@ -631,6 +641,8 @@ bool EngineConverter::SwitchKanaType(const composer::Composer& composer) {
   DCHECK(CheckState(CONVERSION));
   candidate_list_.MoveNextAttributes(attributes);
   candidate_list_visible_ = false;
+  // Mozlumi (Build 92): a new list of the same segment, not moved yet.
+  candidate_moved_ = false;
   // Treat as top conversion candidate on usage stats.
   selected_candidate_indices_[segment_index_] = 0;
   SegmentFocus();
@@ -1218,10 +1230,11 @@ void EngineConverter::AddTypingCorrectionCandidates(
   // not what the user typed.
   constexpr size_t kMaxLengthDiff = 2;
   // Mozlumi (Build 89): the fixes of a conversion can be turned off apart
-  // from the other typo fixes (use_typo_correction_conversion).
+  // from the other typo fixes (use_typo_correction_conversion). Build 92:
+  // romaji input only (IsRomajiInput()).
   if (!CheckState(CONVERSION) || !config_->use_typing_correction() ||
       !config_->use_typo_correction_conversion() ||
-      request_->mixed_conversion() ||
+      !IsRomajiInput(*config_) || request_->mixed_conversion() ||
       segments_.conversion_segments_size() == 0) {
     return;
   }
@@ -1336,10 +1349,11 @@ size_t TrailingAsciiLetters(absl::string_view preedit) {
 bool CanUseLearnedTypos(const config::Config& config,
                         const commands::Request& request) {
   // Build 89: they can also be turned off by themselves
-  // (use_typo_correction_learning).
+  // (use_typo_correction_learning). Build 92: romaji input only.
   return config.use_typo_correction_learning() && !config.incognito_mode() &&
          !request.is_incognito_mode() &&
-         config.history_learning_level() != config::Config::NO_HISTORY;
+         config.history_learning_level() != config::Config::NO_HISTORY &&
+         IsRomajiInput(config);
 }
 
 // Mozlumi (Build 89): how readily the typo fixes of a conversion and of Enter
@@ -1547,10 +1561,10 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
   // Same weight as the sentence typo correction (about one key).
   constexpr double kCostPerTypo = 2000.0;
   // Build 89: the session checks the settings too; checked here as well so
-  // that no fix is offered with them off.
+  // that no fix is offered with them off. Build 92: romaji input only.
   if (!config_->use_typing_correction() ||
-      !config_->use_typo_correction_enter() || !CheckState(CONVERSION) ||
-      segments_.conversion_segments_size() == 0) {
+      !config_->use_typo_correction_enter() || !IsRomajiInput(*config_) ||
+      !CheckState(CONVERSION) || segments_.conversion_segments_size() == 0) {
     return false;
   }
   const std::string preedit = composer.GetStringForPreedit();
@@ -1968,16 +1982,36 @@ void EngineConverter::MaybeLearnSelfFixFeedback(
       composer.GetRawString() != self_fix_offer_raw_) {
     return;
   }
+  // Build 92: only the fixes still among the corrections of the whole input
+  // are judged. A fix that is not there (skipped for a usual candidate of
+  // the same value, replaced with the fixes scored by Zenz, or gone after the
+  // segments were resized) is not forgotten for it.
+  std::vector<std::pair<std::string, std::string>> shown;
+  if (segments_.conversion_segments_size() > 0) {
+    const Segment& top_segment = segments_.conversion_segment(0);
+    const uint32_t span = segments_.conversion_segments_size();
+    for (const auto& offer : offers) {
+      for (size_t i = 0; i < top_segment.candidates_size(); ++i) {
+        const converter::Candidate& c = top_segment.candidate(i);
+        if (c.value == offer.first &&
+            (c.attributes & converter::Attribute::TYPING_CORRECTION) &&
+            c.effective_converted_segment_count() == span) {
+          shown.push_back(offer);
+          break;
+        }
+      }
+    }
+  }
   const std::string& committed = result_.value();
   std::vector<std::string> done;
-  for (const auto& [value, pattern] : offers) {
+  for (const auto& [value, pattern] : shown) {
     if (pattern.empty() ||
         std::find(done.begin(), done.end(), pattern) != done.end()) {
       continue;
     }
     done.push_back(pattern);
     const bool chosen = std::any_of(
-        offers.begin(), offers.end(), [&](const auto& offer) {
+        shown.begin(), shown.end(), [&](const auto& offer) {
           return offer.second == pattern && offer.first == committed;
         });
     prediction::TypoSelfFixStore::Get()->Feedback(pattern, chosen);
@@ -2434,6 +2468,8 @@ void EngineConverter::CommitSegmentsInternal(const composer::Composer& composer,
   DCHECK(segments_.conversion_segments_size() >= segments_to_commit);
   ResetResult();
   candidate_list_visible_ = false;
+  // Mozlumi (Build 92): the next segment is focused, not moved yet.
+  candidate_moved_ = false;
   *consumed_key_size = 0;
 
   // If the selected candidate on the first segment covers all conversion
@@ -2896,6 +2932,11 @@ void EngineConverter::CandidateMoveToPageIndex(const size_t index) {
   SegmentFocus();
 }
 
+bool EngineConverter::IsCandidateShortcutWaitingForMove() const {
+  return CheckState(CONVERSION) &&
+         config_->candidate_shortcut_only_after_move() && !candidate_moved_;
+}
+
 bool EngineConverter::CandidateMoveToShortcut(const char shortcut) {
   DCHECK(CheckState(PREDICTION | CONVERSION));
 
@@ -2907,8 +2948,7 @@ bool EngineConverter::CandidateMoveToShortcut(const char shortcut) {
   // Mozlumi (Build 89): right after a conversion, the shortcut is typed as is
   // (the session commits the conversion first) until the candidate is moved
   // with Space or the arrow keys (candidate_shortcut_only_after_move).
-  if (CheckState(CONVERSION) && config_->candidate_shortcut_only_after_move() &&
-      !candidate_moved_) {
+  if (IsCandidateShortcutWaitingForMove()) {
     MOZC_VLOG(1) << "The candidate has not been moved since the conversion.";
     return false;
   }
@@ -3564,7 +3604,10 @@ void EngineConverter::FillCandidateWindow(
                               candidate_window);
 
   // Shortcut keys
-  if (CheckState(PREDICTION | CONVERSION)) {
+  // Mozlumi (Build 92): not shown while the number keys are typed as they are
+  // (candidate_shortcut_only_after_move, see CandidateMoveToShortcut()).
+  if (CheckState(PREDICTION | CONVERSION) &&
+      !IsCandidateShortcutWaitingForMove()) {
     output::FillShortcuts(GetCandidateShortcuts(selection_shortcut_),
                           candidate_window);
   }

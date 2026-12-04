@@ -6,6 +6,7 @@
 #include <string>
 
 #include "absl/strings/string_view.h"
+#include "converter/attribute.h"
 #include "converter/candidate.h"
 #include "converter/segments.h"
 #include "request/conversion_request.h"
@@ -56,6 +57,40 @@ TEST(SentenceEndKaRewriterTest, PutsKaFirstAndKeepsSuffixSecond) {
   EXPECT_EQ(segment.candidate(2).value, "家");
   // The first segment is not changed.
   EXPECT_EQ(segments.conversion_segment(0).candidate(0).value, "公開");
+}
+
+// Build 92: 化 chosen after one noun is not learned for every "か".
+TEST(SentenceEndKaRewriterTest, MakesKaContextSensitive) {
+  const SentenceEndKaRewriter rewriter;
+  const ConversionRequest request;
+  Segments segments;
+  MakeKoukaiKa(&segments);
+  converter::Candidate* suffix =
+      segments.mutable_conversion_segment(1)->mutable_candidate(0);
+  suffix->attributes = converter::Attribute::BEST_CANDIDATE;
+  suffix->inner_segment_boundary.push_back(1);
+  suffix->mozlumi_misreading_correction = "x";
+  EXPECT_TRUE(rewriter.Rewrite(request, &segments));
+  const Segment& segment = segments.conversion_segment(1);
+  const converter::Candidate& ka = segment.candidate(0);
+  EXPECT_EQ(ka.value, "か");
+  EXPECT_TRUE(ka.attributes & converter::Attribute::CONTEXT_SENSITIVE);
+  EXPECT_FALSE(ka.attributes & converter::Attribute::BEST_CANDIDATE);
+  EXPECT_TRUE(ka.inner_segment_boundary.empty());
+  EXPECT_TRUE(ka.mozlumi_misreading_correction.empty());
+  // 化 is kept as it was.
+  const converter::Candidate& kept = segment.candidate(1);
+  EXPECT_EQ(kept.value, "化");
+  EXPECT_TRUE(kept.attributes & converter::Attribute::BEST_CANDIDATE);
+  EXPECT_FALSE(kept.attributes & converter::Attribute::CONTEXT_SENSITIVE);
+
+  // An existing "か" moved first is also CONTEXT_SENSITIVE.
+  MakeKoukaiKa(&segments);
+  AddCandidate("か", "か", segments.mutable_conversion_segment(1));
+  EXPECT_TRUE(rewriter.Rewrite(request, &segments));
+  EXPECT_EQ(segments.conversion_segment(1).candidate(0).value, "か");
+  EXPECT_TRUE(segments.conversion_segment(1).candidate(0).attributes &
+              converter::Attribute::CONTEXT_SENSITIVE);
 }
 
 TEST(SentenceEndKaRewriterTest, MovesExistingKa) {

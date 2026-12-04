@@ -3377,6 +3377,9 @@ TEST_F(EngineConverterTest, AppendCandidateListForRequestTypes) {
 }
 
 TEST_F(EngineConverterTest, ReloadConfig) {
+  // Mozlumi (Build 92): the shortcut labels are shown right after a
+  // conversion only without candidate_shortcut_only_after_move.
+  config_->set_candidate_shortcut_only_after_move(false);
   auto mock_converter = std::make_shared<MockConverter>();
   EngineConverter converter(mock_converter, request_, config_);
   Segments segments;
@@ -5950,6 +5953,55 @@ TEST_F(EngineConverterTest, NoEnterFixesWhenTurnedOff) {
       *composer_, commands::Context::default_instance()));
 }
 
+// Mozlumi (Build 92): no typo fixes in kana input. Its raw string is the
+// keys of the kana layout ("q" for た), not romaji.
+TEST_F(EngineConverterTest, NoTypoFixesInKanaInput) {
+  config_->set_preedit_method(config::Config::KANA);
+  const auto make_segments = [](absl::string_view key, int cost) {
+    Segments segments;
+    Segment* segment = segments.add_segment();
+    segment->set_key(key);
+    converter::Candidate* candidate = segment->add_candidate();
+    candidate->key = std::string(key);
+    candidate->content_key = std::string(key);
+    candidate->value = std::string(key);
+    candidate->content_value = std::string(key);
+    candidate->cost = cost;
+    return segments;
+  };
+  {
+    auto mock_converter = std::make_shared<MockConverter>();
+    EngineConverter converter(mock_converter, request_, config_);
+    composer::Composer composer(table_, *request_, *config_);
+    composer.InsertCharacter("sakanaeotaberu");
+    // Only the conversion itself: no fix is converted or predicted.
+    EXPECT_CALL(*mock_converter, StartConversion(_, _))
+        .WillOnce(DoAll(SetArgPointee<1>(make_segments(
+                            composer.GetQueryForConversion(), 16000)),
+                        Return(true)));
+    EXPECT_CALL(*mock_converter, StartPrediction(_, _)).Times(0);
+    ASSERT_TRUE(converter.Convert(composer));
+    converter.AddTypingCorrectionCandidates(
+        composer, commands::Context::default_instance());
+    commands::Output output;
+    converter.FillOutput(composer, &output);
+    EXPECT_FALSE(output.typing_correction_available());
+  }
+  {
+    auto mock_converter = std::make_shared<MockConverter>();
+    EngineConverter converter(mock_converter, request_, config_);
+    composer::Composer composer(table_, *request_, *config_);
+    composer.InsertCharacter("dakra");
+    EXPECT_CALL(*mock_converter, StartConversion(_, _))
+        .WillOnce(DoAll(SetArgPointee<1>(make_segments(
+                            composer.GetQueryForConversion(), 0)),
+                        Return(true)));
+    ASSERT_TRUE(converter.Convert(composer));
+    EXPECT_FALSE(converter.AddStrayRomajiFixes(
+        composer, commands::Context::default_instance()));
+  }
+}
+
 // Mozlumi (Build 89): right after a conversion, the selection shortcuts are
 // not used until the candidate is moved (candidate_shortcut_only_after_move).
 // Mozlumi shows the candidate list on the first conversion.
@@ -5969,17 +6021,56 @@ TEST_F(EngineConverterTest, CandidateShortcutOnlyAfterMove) {
         .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
     ASSERT_TRUE(converter.Convert(composer));
     converter.SetCandidateListVisible(true);
+    // Build 92: the shortcut labels are shown only when they are used.
+    const auto has_shortcut_labels = [&] {
+      commands::Output output;
+      converter.FillOutput(composer, &output);
+      return output.has_candidate_window() &&
+             output.candidate_window().candidate_size() > 0 &&
+             output.candidate_window().candidate(0).annotation().has_shortcut();
+    };
+    EXPECT_EQ(has_shortcut_labels(), !only_after_move);
     EXPECT_EQ(converter.CandidateMoveToShortcut('2'), !only_after_move);
     if (only_after_move) {
       // Moved, and back to the first candidate: the shortcut selects.
       converter.CandidateNext(composer);
       converter.CandidatePrev();
+      EXPECT_TRUE(has_shortcut_labels());
       EXPECT_TRUE(converter.CandidateMoveToShortcut('2'));
     }
     commands::Output output;
     converter.FillOutput(composer, &output);
     EXPECT_EQ(output.preedit().segment(0).value(), "アイウエオ");
   }
+}
+
+// Mozlumi (Build 92): after a partial commit, the next segment is not moved
+// yet.
+TEST_F(EngineConverterTest, CandidateShortcutNotMovedAfterPartialCommit) {
+  config_->set_candidate_shortcut_only_after_move(true);
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  converter.set_selection_shortcut(config::Config::SHORTCUT_123456789);
+  composer_->InsertCharacterPreedit("かまぼこのいんぼう");
+  Segments segments;
+  SetKamaboko(&segments);
+  FillT13Ns(&segments, composer_.get());
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+
+  // Moved in the first segment.
+  EXPECT_CALL(*mock_converter, FocusSegmentValue(_, 0, 1))
+      .WillOnce(Return(true));
+  converter.CandidateNext(*composer_);
+
+  EXPECT_CALL(*mock_converter, CommitSegments(_, _))
+      .WillOnce(DoAll(SetArgPointee<0>(segments), Return(true)));
+  size_t size = 0;
+  converter.CommitFirstSegment(*composer_, Context::default_instance(), &size);
+  ASSERT_TRUE(converter.IsActive());
+  converter.SetCandidateListVisible(true);
+  EXPECT_FALSE(converter.CandidateMoveToShortcut('2'));
 }
 
 }  // namespace engine

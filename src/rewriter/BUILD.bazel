@@ -813,6 +813,7 @@ mozc_cc_library(
     hdrs = ["sentence_end_ka_rewriter.h"],
     deps = [
         ":rewriter_interface",
+        "//converter:attribute",
         "//converter:segments",
         "//request:conversion_request",
         "@com_google_absl//absl/strings:string_view",
@@ -825,6 +826,7 @@ mozc_cc_test(
     srcs = ["sentence_end_ka_rewriter_test.cc"],
     deps = [
         ":sentence_end_ka_rewriter",
+        "//converter:attribute",
         "//converter:segments",
         "//request:conversion_request",
         "//testing:gunit_main",

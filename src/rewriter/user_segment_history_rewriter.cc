@@ -299,13 +299,20 @@ std::string FeatureKey::ContentCurrent(absl::string_view base_key,
   return StrJoinWithTabs("CC", base_key, NormalizeValue(base_value));
 }
 
+// Mozlumi (Build 92): the key of ContentSingle(), whatever the number of the
+// segments is (for ClearHistoryEntry()).
+std::string ContentSingleKey(absl::string_view base_key,
+                             absl::string_view base_value) {
+  return StrJoinWithTabs("CS", base_key, NormalizeValue(base_value));
+}
+
 // Mozlumi (Build 78): feature "Single" of the content word alone.
 std::string FeatureKey::ContentSingle(absl::string_view base_key,
                                       absl::string_view base_value) const {
   if (segments_.conversion_segments_size() != 1) {
     return "";
   }
-  return StrJoinWithTabs("CS", base_key, NormalizeValue(base_value));
+  return ContentSingleKey(base_key, base_value);
 }
 
 // Feature "Left Number"
@@ -1124,11 +1131,15 @@ bool UserSegmentHistoryRewriter::ClearHistoryEntry(const Segments& segments,
   // stays; it is used only next to the same neighbors.
   absl::string_view content_key = candidate.content_key;
   absl::string_view content_value = candidate.content_value;
-  if (!content_key.empty() && !content_value.empty() &&
-      (content_key != key || content_value != value)) {
-    delete_entries(content_key, content_value);
-    // Build 78: the content word alone is kept under its own keys.
-    result |= DeleteEntry(fkey.ContentSingle(content_key, content_value));
+  if (!content_key.empty() && !content_value.empty()) {
+    if (content_key != key || content_value != value) {
+      delete_entries(content_key, content_value);
+    }
+    // Build 78: the content word alone is kept under its own keys. Build 92:
+    // they are deleted also when the candidate is the content word alone
+    // (かっ -> 勝っ, raised by them), and the key for one segment also when
+    // the deleted candidate is in a conversion of more segments.
+    result |= DeleteEntry(ContentSingleKey(content_key, content_value));
     result |= DeleteEntry(fkey.ContentCurrent(content_key, content_value));
   }
   return result;

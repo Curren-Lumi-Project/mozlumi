@@ -1040,9 +1040,12 @@ mozc_cc_library(
     deps = [
         "//base:file_stream",
         "//base:file_util",
+        "//base:hash",
         "//base:system_util",
         "@com_google_absl//absl/log",
+        "@com_google_absl//absl/random",
         "@com_google_absl//absl/status",
+        "@com_google_absl//absl/strings",
     ],
 )
 

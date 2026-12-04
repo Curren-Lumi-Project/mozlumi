@@ -464,6 +464,8 @@ STDMETHODIMP TipLangBarButton::OnClick(TfLBIClick click, POINT point,
       case TipLangBarCallback::kProperty:
       case TipLangBarCallback::kAbout:
       case TipLangBarCallback::kHelp:
+      // Mozlumi: the update check also starts a tool of its own.
+      case TipLangBarCallback::kUpdateCheck:
         return true;
       default:
         return false;

@@ -5,6 +5,7 @@
 
 #include <fstream>
 #include <optional>
+#include <sstream>
 #include <string>
 
 #include "base/file/temp_dir.h"
@@ -15,6 +16,13 @@
 namespace mozc {
 namespace prediction {
 namespace {
+
+std::string ReadFile(const std::string& path) {
+  std::ifstream in(path);
+  std::stringstream ss;
+  ss << in.rdbuf();
+  return ss.str();
+}
 
 TEST(TypoSelfFixStoreTest, ExtractPattern) {
   // A dropped "y": 一寸 -> 一瞬.
@@ -196,6 +204,88 @@ TEST(TypoSelfFixStoreTest, ClearForgetsEverything) {
   TypoSelfFixStore loaded(path);
   EXPECT_TRUE(loaded.FindFixes("sorehaissunnnokotodesita", 2).empty());
   EXPECT_FALSE(loaded.FindWholeFix("daked").has_value());
+}
+
+// Mozlumi (Build 92): what the user typed is not in the file.
+TEST(TypoSelfFixStoreTest, FileHasNoTypedText) {
+  TempDirectory temp_dir = testing::MakeTempDirectoryOrDie();
+  const std::string path =
+      FileUtil::JoinPath(temp_dir.path(), "typo_self_fixes.tsv");
+  {
+    TypoSelfFixStore store(path);
+    ASSERT_TRUE(
+        store.Learn("issunnnodekigotodatta", "issyunnnodekigotodatta"));
+    ASSERT_TRUE(store.LearnWhole("kyouhaamedaked", "kyouhaamedakedo"));
+  }
+  const std::string file = ReadFile(path);
+  EXPECT_EQ(file.rfind("S\t", 0), 0);
+  for (const char* text : {"issunn", "issyunn", "kyouhaame", "daked"}) {
+    EXPECT_EQ(file.find(text), std::string::npos) << text;
+  }
+  EXPECT_NE(file.find("\nP\t"), std::string::npos);
+  EXPECT_NE(file.find("\nW\t"), std::string::npos);
+
+  // The fixes are rebuilt from the input.
+  TypoSelfFixStore store(path);
+  const auto fixes = store.FindFixes("sorehaissunnnokotodesita", 2);
+  ASSERT_EQ(fixes.size(), 1);
+  EXPECT_EQ(fixes[0].romaji, "sorehaissyunnnokotodesita");
+  EXPECT_EQ(fixes[0].pattern, "issunn");
+  const std::optional<TypoSelfFixStore::Fix> fix =
+      store.FindWholeFix("kyouhaamedaked");
+  ASSERT_TRUE(fix.has_value());
+  EXPECT_EQ(fix->romaji, "kyouhaamedakedo");
+  EXPECT_FALSE(store.FindWholeFix("kyouhaamedakeo").has_value());
+
+  // Another file has another salt.
+  const std::string other_path =
+      FileUtil::JoinPath(temp_dir.path(), "other.tsv");
+  {
+    TypoSelfFixStore other(other_path);
+    ASSERT_TRUE(
+        other.Learn("issunnnodekigotodatta", "issyunnnodekigotodatta"));
+  }
+  EXPECT_NE(ReadFile(other_path).substr(0, 19), file.substr(0, 19));
+}
+
+// Mozlumi (Build 92): the plain lines of older builds are converted, and the
+// file is saved again without them.
+TEST(TypoSelfFixStoreTest, ConvertsPlainLines) {
+  TempDirectory temp_dir = testing::MakeTempDirectoryOrDie();
+  const std::string path =
+      FileUtil::JoinPath(temp_dir.path(), "typo_self_fixes.tsv");
+  {
+    std::ofstream out(path);
+    out << "issunn\tissyunn\t3\n"
+        << "=kyouhaamedaked\tkyouhaamedakedo\t2\n";
+  }
+  {
+    TypoSelfFixStore store(path);
+    const auto fixes = store.FindFixes("sorehaissunnnokotodesita", 2);
+    ASSERT_EQ(fixes.size(), 1);
+    EXPECT_EQ(fixes[0].count, 3);
+    const auto fix = store.FindWholeFix("kyouhaamedaked");
+    ASSERT_TRUE(fix.has_value());
+    EXPECT_EQ(fix->romaji, "kyouhaamedakedo");
+    EXPECT_EQ(fix->count, 2);
+  }
+  const std::string file = ReadFile(path);
+  EXPECT_EQ(file.find("issunn"), std::string::npos);
+  EXPECT_EQ(file.find("kyouhaame"), std::string::npos);
+  TypoSelfFixStore store(path);
+  EXPECT_EQ(store.FindFixes("sorehaissunnnokotodesita", 2).size(), 1);
+  EXPECT_TRUE(store.FindWholeFix("kyouhaamedaked").has_value());
+}
+
+// Mozlumi (Build 92): a whole-input fix changes at most kMaxEditChars keys at
+// one place.
+TEST(TypoSelfFixStoreTest, LearnWholeOnlySmallEdits) {
+  TypoSelfFixStore store("");
+  EXPECT_TRUE(store.LearnWhole("dakdeo", "dakedo"));  // swapped
+  EXPECT_FALSE(store.LearnWhole("kyouhaame", "kyouhahare"));
+  EXPECT_FALSE(store.LearnWhole("daked", "dakedesune"));
+  ASSERT_TRUE(store.FindWholeFix("dakdeo").has_value());
+  EXPECT_EQ(store.FindWholeFix("dakdeo")->romaji, "dakedo");
 }
 
 // Mozlumi: the profile path may contain non-ASCII characters (e.g. a user name

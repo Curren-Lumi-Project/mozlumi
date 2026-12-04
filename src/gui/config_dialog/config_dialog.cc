@@ -367,6 +367,16 @@ void NotifyDisplayAttributeUpdate();
 #endif  // _WIN32
 }  // namespace
 
+// Mozlumi (Build 92): see typo_strength_row_.
+void ConfigDialog::UpdateTypoStrengthRowEnabled() {
+  if (typo_strength_row_ == nullptr || typo_conversion_checkbox_ == nullptr ||
+      typo_enter_checkbox_ == nullptr) {
+    return;
+  }
+  typo_strength_row_->setEnabled(typo_conversion_checkbox_->isChecked() ||
+                                 typo_enter_checkbox_->isChecked());
+}
+
 ConfigDialog::ConfigDialog()
     : client_(client::ClientFactory::NewClient()),
       initial_ime_hot_key_disabled_(false),
@@ -1001,6 +1011,13 @@ ConfigDialog::ConfigDialog()
     QObject::connect(typingCorrectionCheckBox, &QCheckBox::toggled, options,
                      &QWidget::setEnabled);
     typo_correction_options_ = options;
+    // Mozlumi (Build 92): the strength is used only by the fixes of
+    // conversions and of Enter.
+    typo_strength_row_ = row;
+    QObject::connect(typo_conversion_checkbox_, &QCheckBox::toggled, row,
+                     [this](bool) { UpdateTypoStrengthRowEnabled(); });
+    QObject::connect(typo_enter_checkbox_, &QCheckBox::toggled, row,
+                     [this](bool) { UpdateTypoStrengthRowEnabled(); });
   }
 
 #if defined(__APPLE__) || defined(_WIN32)
@@ -6968,6 +6985,7 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   if (typo_correction_options_ != nullptr) {
     typo_correction_options_->setEnabled(config.use_typing_correction());
   }
+  UpdateTypoStrengthRowEnabled();
 
   suggestionsSizeSpinBox->setValue(
       std::clamp<int>(config.suggestions_size(), 1, 9));

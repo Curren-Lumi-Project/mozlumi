@@ -19,12 +19,14 @@ namespace mozc {
 // to the particle (公開化 is 856 cheaper than 公開か). A segment cannot start
 // with the particle か, so "か" is not even among the candidates of that
 // segment. Words with 化 in the dictionary (自動化, デジタル化, 映画化) are
-// converted as one segment and are not changed. In the check of 2026-12-04
-// (CODEX_BUILD.md 追記112), 15 of 16 phrases meant as questions ended with
-// such a lone 化, and none of the 10 phrases meant with 化.
+// converted as one segment and are not changed. In a check of 2026-12-04,
+// 15 of 16 phrases meant as questions ended with such a lone 化, and none of
+// the 10 phrases meant with 化.
 //
 // When the last conversion segment is "か" alone and its first candidate is
-// 化, this rewriter puts "か" first and keeps 化 second.
+// 化, this rewriter puts "か" first and keeps 化 second. The "か" put first is
+// CONTEXT_SENSITIVE (Build 92), so that 化 chosen after one noun is learned
+// only next to that noun.
 class SentenceEndKaRewriter : public RewriterInterface {
  public:
   bool Rewrite(const ConversionRequest& request,

@@ -346,6 +346,57 @@ TEST(ConversionStatusIndicatorTest, CompositionOnTwoLines) {
   EXPECT_EQ(result.Left(), 400);
   EXPECT_EQ(result.Top(), 157);
 }
+// Mozlumi (Build 92): "above" is above all the lines, as "below" is below
+// them.
+TEST(ConversionStatusIndicatorTest, AboveTheLinesOfTheComposition) {
+  config::Config::ConversionStatusIndicatorStyle style;
+  const Rect work(0, 0, 600, 400);
+  // The anchor is a little above the first line.
+  const ConversionStatusComposition composition = GetConversionStatusComposition(
+      Rect(400, 90, 20, 22), Rect(400, 100, 20, 22), Rect(20, 130, 22, 22),
+      work);
+  ASSERT_TRUE(composition.multiline);
+  EXPECT_EQ(composition.lines.Top(), 90);
+  Rect result;
+  style.set_placement(config::Config::CONVERSION_STATUS_AUTO);
+  ASSERT_TRUE(PlaceConversionStatusIndicator(composition.text, nullptr,
+      nullptr, work, Size(58, 24), false, style, &result,
+      &composition.lines));
+  EXPECT_EQ(result.Bottom(), 85);
+  style.set_placement(config::Config::CONVERSION_STATUS_PREEDIT_ABOVE);
+  ASSERT_TRUE(PlaceConversionStatusIndicator(composition.text, nullptr,
+      nullptr, work, Size(58, 24), false, style, &result,
+      &composition.lines));
+  EXPECT_EQ(result.Bottom(), 85);
+  style.set_placement(config::Config::CONVERSION_STATUS_RUBY_ABOVE);
+  ASSERT_TRUE(PlaceConversionStatusIndicator(composition.text, nullptr,
+      nullptr, work, Size(58, 24), false, style, &result,
+      &composition.lines));
+  EXPECT_EQ(result.Bottom(), 85);
+}
+
+// Mozlumi (Build 92): the first and the last characters that do not fit the
+// anchor are not used.
+TEST(ConversionStatusIndicatorTest, CompositionThatDoesNotFitTheAnchor) {
+  const Rect work(0, 0, 600, 400);
+  const Rect anchor(400, 100, 20, 22);
+  const auto expect_anchor_only = [&](const Rect& first, const Rect& last) {
+    const ConversionStatusComposition composition =
+        GetConversionStatusComposition(anchor, first, last, work);
+    EXPECT_FALSE(composition.multiline);
+    EXPECT_EQ(composition.text.Left(), anchor.Left());
+    EXPECT_EQ(composition.text.Top(), anchor.Top());
+    EXPECT_EQ(composition.text.Right(), anchor.Right());
+    EXPECT_EQ(composition.text.Bottom(), anchor.Bottom());
+  };
+  // Both at a corner of the screen, far from the anchor.
+  expect_anchor_only(Rect(0, 378, 20, 22), Rect(0, 378, 22, 22));
+  // The last one out of the screen.
+  expect_anchor_only(Rect(400, 100, 20, 22), Rect(20, 390, 22, 22));
+  // The last one above the first one.
+  expect_anchor_only(Rect(400, 130, 20, 22), Rect(20, 100, 22, 22));
+}
+
 TEST(ConversionStatusIndicatorTest, VerticalRubySideMeansBelowRuby) {
   config::Config::ConversionStatusIndicatorStyle style;
   style.set_placement(config::Config::CONVERSION_STATUS_RUBY_SIDE);

@@ -157,6 +157,10 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   QCheckBox *typo_enter_checkbox_ = nullptr;
   QCheckBox *typo_learning_checkbox_ = nullptr;
   QComboBox *typo_strength_combobox_ = nullptr;
+  // Mozlumi (Build 92): the row of the strength, enabled only while the fixes
+  // of conversions or of Enter are on (the strength is used only by them).
+  QWidget *typo_strength_row_ = nullptr;
+  void UpdateTypoStrengthRowEnabled();
   bool initial_update_check_enabled_ = true;
   bool suppress_apply_button_update_;
   int initial_preedit_method_;

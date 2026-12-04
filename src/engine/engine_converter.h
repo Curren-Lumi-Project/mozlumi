@@ -457,6 +457,9 @@ class EngineConverter : public EngineConverterInterface {
   void FillConversion(commands::Preedit* preedit) const;
   void FillResult(commands::Result* result) const;
   void FillCandidateWindow(commands::CandidateWindow* candidate_window) const;
+  // Mozlumi (Build 92): whether the candidate selection shortcuts are not
+  // used yet (candidate_shortcut_only_after_move and not moved).
+  bool IsCandidateShortcutWaitingForMove() const;
 
   // Fills protocol buffers with all flatten candidate words.
   void FillAllCandidateWords(commands::CandidateList* candidates) const;
