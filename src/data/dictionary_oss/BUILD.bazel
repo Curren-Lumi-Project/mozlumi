@@ -45,6 +45,8 @@ exports_files(
         "collocation.txt",
         "collocation_suppression.txt",
         "connection_single_column.txt",
+        # Mozlumi: Mozlumi's own misreading entries (same format).
+        "mozlumi_reading_correction.tsv",
         "reading_correction.tsv",
         "suffix.txt",
         "suggestion_filter.txt",

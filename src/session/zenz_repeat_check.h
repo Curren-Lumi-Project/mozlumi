@@ -114,6 +114,13 @@ std::vector<ZenzSameWordCheck> FindZenzSameWordChecks(
 bool IsZenzSameWordAnswer(const ZenzSameWordCheck& check,
                           absl::string_view answer);
 
+// Mozlumi (Build 77): true when the AI answer writes a segment that the normal
+// conversion writes with kanji in kana only ("夜が" -> "ヨガ", "指す" -> "さす",
+// "買ってんだろうけど" -> "かってんだろうけど"). Such an answer is not put
+// first. An answer that keeps some kanji ("日本を" -> "に本を") is not.
+bool IsZenzKanaOnlyAnswer(absl::string_view mozc_value,
+                          absl::string_view ai_value);
+
 }  // namespace session
 }  // namespace mozc
 

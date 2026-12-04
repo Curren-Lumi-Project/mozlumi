@@ -146,6 +146,21 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   // Mozlumi (1.3.4): "keep the logs for finding a problem" (the debug mode,
   // mozlumi_debug_log). macOS only; nullptr elsewhere.
   QCheckBox *mozlumi_debug_log_checkbox_ = nullptr;
+  // Mozlumi (1.3.6 Build 89): the parts and the strength of the typing
+  // correction, under its switch (use_typo_correction_suggestion,
+  // use_typo_correction_conversion, use_typo_correction_enter,
+  // use_typo_correction_learning, typo_correction_strength). The container is
+  // enabled only while the typing correction is on.
+  QWidget *typo_correction_options_ = nullptr;
+  QCheckBox *typo_suggestion_checkbox_ = nullptr;
+  QCheckBox *typo_conversion_checkbox_ = nullptr;
+  QCheckBox *typo_enter_checkbox_ = nullptr;
+  QCheckBox *typo_learning_checkbox_ = nullptr;
+  QComboBox *typo_strength_combobox_ = nullptr;
+  // Mozlumi (Build 92): the row of the strength, enabled only while the fixes
+  // of conversions or of Enter are on (the strength is used only by them).
+  QWidget *typo_strength_row_ = nullptr;
+  void UpdateTypoStrengthRowEnabled();
   bool initial_update_check_enabled_ = true;
   bool suppress_apply_button_update_;
   int initial_preedit_method_;

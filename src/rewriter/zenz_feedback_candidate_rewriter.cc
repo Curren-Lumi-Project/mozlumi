@@ -175,6 +175,11 @@ void FillSyntheticCandidate(const converter::Candidate& base_candidate,
   candidate->description = "AI 学習";
   candidate->a11y_description.clear();
   candidate->display_value.clear();
+  // Mozlumi (Build 80): a copied candidate is not a もしかして
+  // (reading correction) candidate: no "→ ", no mark, no badge.
+  candidate->prefix.clear();
+  candidate->attributes &= ~converter::Attribute::SPELLING_CORRECTION;
+  candidate->mozlumi_misreading_correction.clear();
 }
 
 session::ZenzFeedbackReusePolicy GetZenzFeedbackReusePolicy(

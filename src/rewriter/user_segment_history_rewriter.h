@@ -149,6 +149,10 @@ class UserSegmentHistoryRewriter : public RewriterInterface {
   bool SortCandidates(absl::Span<const ScoreCandidate> sorted_scores,
                       Segment* segment) const;
   Score Fetch(absl::string_view key, uint32_t weight) const;
+  // Mozlumi (Build 78): Fetch() that counts only an entry chosen at least
+  // `min_chosen_count` times.
+  Score FetchChosen(absl::string_view key, uint32_t weight,
+                    uint32_t min_chosen_count) const;
   void Insert(
       absl::string_view key, absl::string_view value,
       size_t value_begin, size_t value_end, bool force,

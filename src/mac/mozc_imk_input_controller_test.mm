@@ -1020,6 +1020,47 @@ TEST_F(
       controller_.rendererCommand.ruby_preedit_rectangle().bottom(), 718);
 }
 
+// Mozlumi (Build 86): with the conversion status indicator, the first and the
+// last characters of the composition are asked too.
+TEST_F(MozcImkInputControllerTest, AsksCompositionEndsForStatusIndicator) {
+  controller_.useConversionStatusIndicatorForTest = true;
+  commands::Output output;
+  output.set_live_conversion(true);
+
+  commands::Preedit *preedit = output.mutable_preedit();
+  preedit->set_cursor(2);
+  commands::Preedit::Segment *segment = preedit->add_segment();
+  segment->set_annotation(commands::Preedit::Segment::HIGHLIGHT);
+  segment->set_key("かんせい");
+  segment->set_value("感性");
+  segment->set_value_length(2);
+
+  // A width of 0, as some applications answer.
+  mock_client_.expectedCursor = NSMakeRect(50, 50, 0, 10);
+  mock_client_.expectedAttributes =
+      @{@"IMKBaseline" : [NSValue valueWithPoint:NSMakePoint(50, 718)]};
+  [controller_ updateCandidates:&output];
+  [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+
+  EXPECT_EQ([mock_client_ getCounter:"attributesForCharacterIndex:1"], 1);
+  const commands::RendererCommand &command = controller_.rendererCommand;
+  ASSERT_TRUE(command.has_mozlumi_composition_first());
+  ASSERT_TRUE(command.has_mozlumi_composition_last());
+  EXPECT_EQ(command.mozlumi_composition_first().left(), 50);
+  EXPECT_EQ(command.mozlumi_composition_first().bottom(), 718);
+  // The line height for the width of the last character.
+  EXPECT_EQ(command.mozlumi_composition_last().left(), 50);
+  EXPECT_EQ(command.mozlumi_composition_last().right(), 60);
+
+  // Not asked without the indicator.
+  controller_.useConversionStatusIndicatorForTest = false;
+  [controller_ updateCandidates:&output];
+  [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+  EXPECT_EQ([mock_client_ getCounter:"attributesForCharacterIndex:1"], 1);
+  EXPECT_FALSE(controller_.rendererCommand.has_mozlumi_composition_first());
+  EXPECT_FALSE(controller_.rendererCommand.has_mozlumi_composition_last());
+}
+
 TEST_F(MozcImkInputControllerTest, LiveConversionRecalculatesRendererPosition) {
   commands::Output output;
   output.set_live_conversion(true);

@@ -441,6 +441,7 @@ mozc_cc_library(
         ":engine_converter_interface",
         ":engine_output",
         ":sentence_typo_corrector",
+        ":stray_romaji_fix",
         "//base:text_normalizer",
         "//base:util",
         "//base:vlog",
@@ -603,6 +604,28 @@ mozc_cc_test(
         "//testing:gunit_main",
         "//transliteration",
         "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+# Mozlumi (1.3.6 Build 82): typo fixes offered when Enter is pressed on a
+# composition with a stray romaji letter ("だkら" -> "だから").
+mozc_cc_library(
+    name = "stray_romaji_fix",
+    srcs = ["stray_romaji_fix.cc"],
+    hdrs = ["stray_romaji_fix.h"],
+    visibility = ["//session:__pkg__"],
+    deps = [
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_test(
+    name = "stray_romaji_fix_test",
+    size = "small",
+    srcs = ["stray_romaji_fix_test.cc"],
+    deps = [
+        ":stray_romaji_fix",
+        "//testing:gunit_main",
     ],
 )
 

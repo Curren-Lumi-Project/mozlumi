@@ -126,7 +126,10 @@ bool CandidateLess(const RomanTypoCandidate& a, const RomanTypoCandidate& b) {
 // They are not even read in incognito mode or when learning is off
 // (NO_HISTORY).
 bool CanUseTypoHabits(const ConversionRequest& request) {
-  return !request.incognito_mode() &&
+  // Build 89: they can also be turned off by themselves
+  // (use_typo_correction_learning).
+  return request.config().use_typo_correction_learning() &&
+         !request.incognito_mode() &&
          request.config().history_learning_level() !=
              config::Config::NO_HISTORY;
 }
@@ -146,7 +149,11 @@ bool CanLearnTypoHabits(const ConversionRequest& request) {
 }  // namespace
 
 bool RomanTypoCorrector::IsEnabled(const ConversionRequest& request) {
-  if (!request.config().use_typing_correction()) {
+  // Build 89: the corrected suggestions can be turned off apart from the
+  // other typo fixes (use_typo_correction_suggestion). The fixes of a
+  // conversion turn it on in their own request (EngineConverter).
+  if (!request.config().use_typing_correction() ||
+      !request.config().use_typo_correction_suggestion()) {
     return false;
   }
   if (request.request().mixed_conversion()) {

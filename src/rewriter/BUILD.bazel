@@ -390,6 +390,7 @@ mozc_cc_library(
     hdrs = ["small_letter_rewriter.h"],
     deps = [
         ":rewriter_interface",
+        ":rewriter_util",
         "//base:util",
         "//converter:attribute",
         "//converter:segments",
@@ -807,11 +808,39 @@ mozc_cc_test(
 )
 
 mozc_cc_library(
+    name = "sentence_end_ka_rewriter",
+    srcs = ["sentence_end_ka_rewriter.cc"],
+    hdrs = ["sentence_end_ka_rewriter.h"],
+    deps = [
+        ":rewriter_interface",
+        "//converter:attribute",
+        "//converter:segments",
+        "//request:conversion_request",
+        "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+mozc_cc_test(
+    name = "sentence_end_ka_rewriter_test",
+    size = "small",
+    srcs = ["sentence_end_ka_rewriter_test.cc"],
+    deps = [
+        ":sentence_end_ka_rewriter",
+        "//converter:attribute",
+        "//converter:segments",
+        "//request:conversion_request",
+        "//testing:gunit_main",
+        "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+mozc_cc_library(
     name = "calculator_rewriter",
     srcs = ["calculator_rewriter.cc"],
     hdrs = ["calculator_rewriter.h"],
     deps = [
         ":rewriter_interface",
+        ":rewriter_util",
         "//base:japanese_util",
         "//base:util",
         "//converter:attribute",
@@ -856,6 +885,7 @@ mozc_cc_library(
     hdrs = ["unicode_rewriter.h"],
     deps = [
         ":rewriter_interface",
+        ":rewriter_util",
         "//base:util",
         "//composer",
         "//converter:attribute",
@@ -1579,6 +1609,7 @@ mozc_cc_library(
         ":merger_rewriter",
         ":number_rewriter",
         ":remove_redundant_candidate_rewriter",
+        ":sentence_end_ka_rewriter",
         ":single_kanji_rewriter",
         ":small_letter_rewriter",
         ":symbol_rewriter",
@@ -1749,6 +1780,8 @@ mozc_cc_library(
     deps = [
         "//converter:attribute",
         "//converter:segments",
+        "//protocol:commands_cc_proto",
+        "//request:conversion_request",
     ],
 )
 
@@ -1759,6 +1792,8 @@ mozc_cc_test(
         ":rewriter_util",
         "//converter:attribute",
         "//converter:segments",
+        "//protocol:commands_cc_proto",
+        "//request:conversion_request",
         "//testing:gunit_main",
         "@com_google_absl//absl/strings",
         "@com_google_absl//absl/strings:str_format",

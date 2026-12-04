@@ -57,6 +57,7 @@
 #include "composer/table.h"
 #include "engine/engine_converter_interface.h"
 #include "engine/engine_interface.h"
+#include "engine/stray_romaji_fix.h"
 #include "prediction/typo_self_fix_store.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
@@ -87,6 +88,16 @@
 #include "base/file_util.h"
 #include "base/system_util.h"
 #endif  // defined(__APPLE__) && !TARGET_OS_IPHONE
+
+// Mozlumi (1.3.6 Build 81): "commit, Backspace, type again" is recorded only
+// in test builds made with --define=mozlumi_typo_capture=1 (macOS). Release
+// builds do not define MOZLUMI_TYPO_CAPTURE and do not link the recorder.
+#if defined(MOZLUMI_TYPO_CAPTURE) && defined(__APPLE__) && !TARGET_OS_IPHONE
+#define MOZLUMI_TYPO_CAPTURE_ENABLED 1
+#include <cstdlib>
+
+#include "session/typo_capture_log.h"
+#endif
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -2148,9 +2159,226 @@ void Session::EnsureIMEIsOn() {
   }
 }
 
+#ifdef MOZLUMI_TYPO_CAPTURE_ENABLED
+namespace {
+
+TypoCaptureState ToTypoCaptureState(ImeContext::State state) {
+  switch (state) {
+    case ImeContext::PRECOMPOSITION:
+      return TypoCaptureState::kPrecomposition;
+    case ImeContext::COMPOSITION:
+      return TypoCaptureState::kComposition;
+    case ImeContext::CONVERSION:
+      return TypoCaptureState::kConversion;
+    default:
+      return TypoCaptureState::kOther;
+  }
+}
+
+// The key as text for the record: the character typed, or a symbol.
+std::string TypoCaptureKeyText(const commands::KeyEvent& key) {
+  if (IsPureModifierKeyEvent(key)) {
+    return "";
+  }
+  if (key.has_special_key()) {
+    switch (key.special_key()) {
+      case commands::KeyEvent::BACKSPACE:
+        return "⌫";
+      case commands::KeyEvent::SPACE:
+        return "␣";
+      case commands::KeyEvent::ENTER:
+        return "⏎";
+      case commands::KeyEvent::ESCAPE:
+        return "⎋";
+      default:
+        return "·";
+    }
+  }
+  if (key.has_key_code() && key.key_code() >= 0x20 && key.key_code() < 0x7f) {
+    return std::string(1, static_cast<char>(key.key_code()));
+  }
+  return "·";
+}
+
+// The stray romaji fixes shown by Enter (Build 82), from the candidate window.
+void TypoCaptureEnterFixes(const commands::Output& output,
+                           TypoCaptureStep* step) {
+  if (!output.has_candidate_window()) {
+    return;
+  }
+  std::string text;
+  for (const auto& candidate : output.candidate_window().candidate()) {
+    const std::string& description = candidate.annotation().description();
+    const bool fix = absl::StartsWith(description, "補正");
+    const bool typed = absl::StartsWith(description, "入力のまま");
+    if (!fix && !typed) {
+      continue;
+    }
+    if (!text.empty()) {
+      text.append(" | ");
+    }
+    absl::StrAppend(&text, candidate.value(), "(", description, ")");
+    if (fix) {
+      step->enter_fix_values.push_back(candidate.value());
+    } else {
+      step->enter_fix_typed = candidate.value();
+    }
+  }
+  step->fixes = text;
+}
+
+TypoCaptureKey ToTypoCaptureKey(const commands::KeyEvent& key) {
+  if (IsPureModifierKeyEvent(key)) {
+    return TypoCaptureKey::kModifierOnly;
+  }
+  if (key.has_key_code() || !key.has_special_key() ||
+      key.special_key() != commands::KeyEvent::BACKSPACE) {
+    return TypoCaptureKey::kOther;
+  }
+  for (const int modifier : key.modifier_keys()) {
+    if (modifier != commands::KeyEvent::SHIFT &&
+        modifier != commands::KeyEvent::LEFT_SHIFT &&
+        modifier != commands::KeyEvent::RIGHT_SHIFT &&
+        modifier != commands::KeyEvent::CAPS) {
+      return TypoCaptureKey::kOther;
+    }
+  }
+  return TypoCaptureKey::kBackspace;
+}
+
+// Session commands after which a Backspace is not for the text committed
+// just before (focus change, revert, mode change, undo, reconversion, ...).
+bool IsTypoCaptureContextChange(commands::SessionCommand::CommandType type) {
+  switch (type) {
+    case commands::SessionCommand::REVERT:
+    case commands::SessionCommand::SWITCH_COMPOSITION_MODE:
+    case commands::SessionCommand::CONVERT_REVERSE:
+    case commands::SessionCommand::UNDO:
+    case commands::SessionCommand::RESET_CONTEXT:
+    case commands::SessionCommand::SWITCH_INPUT_FIELD_TYPE:
+    case commands::SessionCommand::UNDO_OR_REWIND:
+    case commands::SessionCommand::COMMIT_RAW_TEXT:
+    case commands::SessionCommand::TURN_ON_IME:
+    case commands::SessionCommand::TURN_OFF_IME:
+    case commands::SessionCommand::FORGET_RECENT_COMMIT_CONTEXT:
+    case commands::SessionCommand::SET_ZENZ_CONTEXT_APP:
+      return true;
+    default:
+      return false;
+  }
+}
+
+std::string TypoCapturePreedit(const commands::Output& output) {
+  std::string text;
+  if (output.has_preedit()) {
+    for (const auto& segment : output.preedit().segment()) {
+      text.append(segment.value());
+    }
+  }
+  return text;
+}
+
+// The sentence typo fixes of the conversion ("*" marks Mozc's offers).
+std::string TypoCaptureFixes(const ImeContext& context) {
+  std::string typed_key;
+  const std::vector<engine::SentenceTypoFixForZenz> fixes =
+      context.converter().GetSentenceTypoFixesForZenz(&typed_key);
+  std::string text;
+  for (const engine::SentenceTypoFixForZenz& fix : fixes) {
+    if (!text.empty()) {
+      text.append(" | ");
+    }
+    if (fix.offered) {
+      text.push_back('*');
+    }
+    absl::StrAppend(&text, fix.value, "(", fix.key, ")");
+  }
+  return text;
+}
+
+// ~/Library/Logs/Mozlumi. MOZLUMI_TYPO_CAPTURE_DIR changes it, for checking
+// the test build with session_handler_main without touching the user's logs.
+std::string TypoCaptureDirectory() {
+  const char* dir = std::getenv("MOZLUMI_TYPO_CAPTURE_DIR");
+  if (dir != nullptr && dir[0] != '\0') {
+    return dir;
+  }
+  return SystemUtil::GetLoggingDirectory();
+}
+
+void UpdateTypoCapture(const ImeContext& context,
+                       const commands::Command& command,
+                       ImeContext::State state_before,
+                       const std::string& raw_before,
+                       const std::string& reading_before, bool from_send_key,
+                       std::shared_ptr<TypoCaptureSession>* capture) {
+  if (*capture == nullptr) {
+    *capture = std::make_shared<TypoCaptureSession>();
+  }
+  TypoCaptureStep step;
+  step.now = Clock::GetAbslTime();
+  // Not in incognito mode, in private input or in password fields.
+  step.allowed = CanKeepRecentCommitContext(context);
+  step.before = ToTypoCaptureState(state_before);
+  step.after = ToTypoCaptureState(context.state());
+  const commands::Output& output = command.output();
+  step.consumed = output.consumed();
+  if (from_send_key) {
+    if (command.input().has_key()) {
+      step.key = ToTypoCaptureKey(command.input().key());
+      step.key_text = TypoCaptureKeyText(command.input().key());
+    } else {
+      step.key = TypoCaptureKey::kOther;
+    }
+  } else if (command.input().has_command()) {
+    const commands::SessionCommand::CommandType type =
+        command.input().command().type();
+    step.context_changed = IsTypoCaptureContextChange(type);
+    step.ai_update =
+        type == commands::SessionCommand::APPLY_AI_CANDIDATES ||
+        type == commands::SessionCommand::APPLY_ZENZ_LIVE_CORRECTION ||
+        type == commands::SessionCommand::APPLY_LIVE_CONVERSION;
+  }
+  if (step.allowed) {
+    step.raw_before = raw_before;
+    step.reading_before = reading_before;
+    step.preedit = TypoCapturePreedit(output);
+    if (step.after == TypoCaptureState::kConversion &&
+        (step.before != TypoCaptureState::kConversion || step.ai_update)) {
+      step.fixes = TypoCaptureFixes(context);
+    }
+    // Enter that showed stray romaji fixes (Enter from a composition to a
+    // conversion happens only there).
+    if (from_send_key && step.key_text == "⏎" &&
+        step.before == TypoCaptureState::kComposition &&
+        step.after == TypoCaptureState::kConversion) {
+      step.enter_fix_offer = true;
+      TypoCaptureEnterFixes(output, &step);
+    }
+    if (output.has_result()) {
+      step.result = output.result().value();
+    }
+  }
+  const std::vector<std::string> lines =
+      (*capture)->Step(step, absl::LocalTimeZone());
+  if (!lines.empty()) {
+    const std::string dir = TypoCaptureDirectory();
+    for (const std::string& line : lines) {
+      AppendTypoCaptureLine(dir, line);
+    }
+  }
+}
+
+}  // namespace
+#endif  // MOZLUMI_TYPO_CAPTURE_ENABLED
+
 bool Session::SendCommand(commands::Command* command) {
   const ImeContext::State self_fix_state_before = context_->state();
   const std::string self_fix_raw_before = context_->composer().GetRawString();
+#ifdef MOZLUMI_TYPO_CAPTURE_ENABLED
+  const std::string typo_capture_reading_before =
+      context_->composer().GetQueryForConversion();
+#endif  // MOZLUMI_TYPO_CAPTURE_ENABLED
   UpdateTime();
   UpdatePreferences(command);
   if (!command->input().has_command()) {
@@ -2214,6 +2442,11 @@ bool Session::SendCommand(commands::Command* command) {
         LOG(ERROR) << "Unknown mode: " << session_command.composition_mode();
         break;
     }
+#ifdef MOZLUMI_TYPO_CAPTURE_ENABLED
+    UpdateTypoCapture(*context_, *command, self_fix_state_before,
+                      self_fix_raw_before, typo_capture_reading_before,
+                      /*from_send_key=*/false, &typo_capture_);
+#endif  // MOZLUMI_TYPO_CAPTURE_ENABLED
     MaybeSetUndoStatus(command);
     return result;
   }
@@ -2367,6 +2600,19 @@ bool Session::SendCommand(commands::Command* command) {
   UpdateRecentCommitContext(*command, context_->state(),
                             /*from_send_key=*/false);
   UpdateSelfFixLearning(*command, self_fix_state_before, self_fix_raw_before);
+  // Mozlumi (Build 83): forget the input for which Enter showed stray romaji
+  // fixes once it is committed or cancelled, so that the same typo typed
+  // again gets the fixes again.
+  if (command->output().has_result() ||
+      (context_->state() != ImeContext::COMPOSITION &&
+       context_->state() != ImeContext::CONVERSION)) {
+    stray_fix_offered_raw_.clear();
+  }
+#ifdef MOZLUMI_TYPO_CAPTURE_ENABLED
+  UpdateTypoCapture(*context_, *command, self_fix_state_before,
+                    self_fix_raw_before, typo_capture_reading_before,
+                    /*from_send_key=*/false, &typo_capture_);
+#endif  // MOZLUMI_TYPO_CAPTURE_ENABLED
   MaybeSetUndoStatus(command);
   return result;
 }
@@ -2494,6 +2740,10 @@ bool Session::TestSendKey(commands::Command* command) {
 bool Session::SendKey(commands::Command* command) {
   const ImeContext::State recent_commit_state_before = context_->state();
   const std::string self_fix_raw_before = context_->composer().GetRawString();
+#ifdef MOZLUMI_TYPO_CAPTURE_ENABLED
+  const std::string typo_capture_reading_before =
+      context_->composer().GetQueryForConversion();
+#endif  // MOZLUMI_TYPO_CAPTURE_ENABLED
   // A new physical key always invalidates a suspended macro, including a
   // reconversion continuation that has not reached the TSF callback yet.
   ++command_sequence_generation_;
@@ -2544,6 +2794,19 @@ bool Session::SendKey(commands::Command* command) {
                             /*from_send_key=*/true);
   UpdateSelfFixLearning(*command, recent_commit_state_before,
                         self_fix_raw_before);
+  // Mozlumi (Build 83): forget the input for which Enter showed stray romaji
+  // fixes once it is committed or cancelled, so that the same typo typed
+  // again gets the fixes again.
+  if (command->output().has_result() ||
+      (context_->state() != ImeContext::COMPOSITION &&
+       context_->state() != ImeContext::CONVERSION)) {
+    stray_fix_offered_raw_.clear();
+  }
+#ifdef MOZLUMI_TYPO_CAPTURE_ENABLED
+  UpdateTypoCapture(*context_, *command, recent_commit_state_before,
+                    self_fix_raw_before, typo_capture_reading_before,
+                    /*from_send_key=*/true, &typo_capture_);
+#endif  // MOZLUMI_TYPO_CAPTURE_ENABLED
   MaybeSetUndoStatus(command);
   return result;
 }
@@ -8133,18 +8396,25 @@ void Session::ClearTypoZenz() { pending_typo_zenz_ = PendingTypoZenz(); }
 // "[ai-rank] result margin=" lines of zenz_debug.log. 1.5 since 1.3.3: with
 // the preceding text, Zenz's correct answers were 1.5-2.2 better than the
 // normal conversion (eval/zenz_case_probe.py, 2026-11-25).
-constexpr double kAiRankPromoteMargin = 1.5;
+// 0.5 since 1.3.5 Build 77: on 109 + 50 sentences with same-reading words
+// (eval/zenz_ctx_cases_20261201.tsv, zenz_homophone_cases.tsv), 0.5 put the
+// right word first in 93/109 and 42/50 (1.5: 88 and 40), with one more wrong
+// change (a word turned into kana, which IsZenzKanaOnlyAnswer() now keeps).
+// A wrong preceding sentence also lowers the margin of right answers (1.15
+// for 飼ってた犬が勝手に帰ってた after 買ってた犬が).
+constexpr double kAiRankPromoteMargin = 0.5;
 
 // Mozlumi: the margin chosen in the settings (Config.ai_auto_first_strength,
 // Build 59). STRONG puts the AI conversion first more often; WEAK keeps the
-// normal conversion more often.
+// normal conversion more often. Build 77: STRONG 1.0 -> 0.3, WEAK 3.0 -> 1.5
+// (the former NORMAL), with NORMAL 1.5 -> 0.5.
 namespace {
 double AiRankPromoteMargin(const config::Config& config) {
   switch (config.ai_auto_first_strength()) {
     case config::Config::AI_AUTO_FIRST_STRONG:
-      return 1.0;
+      return 0.3;
     case config::Config::AI_AUTO_FIRST_WEAK:
-      return 3.0;
+      return 1.5;
     default:
       return kAiRankPromoteMargin;
   }
@@ -8525,6 +8795,26 @@ bool Session::ApplyAiRank(commands::Command* command) {
   }
   to_promote.insert(to_promote.end(), same_word_answers.begin(),
                     same_word_answers.end());
+  // Mozlumi (Build 77): a segment written with kanji is not put first when the
+  // AI writes it in kana only ("夜が明けた" -> "ヨガあけた", "指す" -> "さす").
+  // The other changed segments are still promoted, and the AI answer stays a
+  // candidate.
+  size_t kana_kept = 0;
+  to_promote.erase(
+      std::remove_if(
+          to_promote.begin(), to_promote.end(),
+          [&](const engine::ExternalSegmentCandidate& item) {
+            for (const ZenzRankPart& part : pending.parts) {
+              if (part.segment_index == item.segment_index &&
+                  part.key == item.key &&
+                  IsZenzKanaOnlyAnswer(part.mozc_value, item.value)) {
+                ++kana_kept;
+                return true;
+              }
+            }
+            return false;
+          }),
+      to_promote.end());
   size_t promoted = 0;
   if (!to_promote.empty() && !rank_config.ai_candidate_first()) {
     promoted = context_->mutable_converter()->InsertExternalSegmentCandidates(
@@ -8548,6 +8838,7 @@ bool Session::ApplyAiRank(commands::Command* command) {
       " same_checks=", same_checks, " same_fixed=", same_word_answers.size(),
       same_checks > 0 ? absl::StrCat(" same_margins=", same_margins)
                       : std::string(),
+      " kana_kept=", kana_kept,
       " mozc_tail_chars=",
       has_whole ? Util::CharsLen(results[0].value) : size_t{0},
       " ai_tail_chars=",
@@ -8562,7 +8853,11 @@ void Session::UpdateSelfFixLearning(const commands::Command& command,
   // Same as the Zenz learning: not in incognito mode, private input or
   // password fields. Like Mozc's user history, only the default learning
   // level learns.
+  // Build 89: not when the typo learning is turned off
+  // (use_typo_correction_learning). Build 92: romaji input only.
   if (!context_->GetConfig().use_typing_correction() ||
+      !context_->GetConfig().use_typo_correction_learning() ||
+      context_->GetConfig().preedit_method() != config::Config::ROMAN ||
       context_->GetConfig().history_learning_level() !=
           config::Config::DEFAULT_HISTORY ||
       !CanPersistZenzLearningFromInput(*context_)) {
@@ -8761,7 +9056,10 @@ void Session::AttachTypoZenzPollCallback(commands::Command* command) const {
 void Session::MaybeScheduleTypoZenz(commands::Command* command) {
   ClearTypoZenz();
   const config::Config& config = context_->GetConfig();
+  // Build 89: the fixes of a conversion can be turned off
+  // (use_typo_correction_conversion).
   if (!config.use_ai_conversion() || !config.use_typing_correction() ||
+      !config.use_typo_correction_conversion() ||
       context_->state() != ImeContext::CONVERSION ||
       context_->composer().GetInputFieldType() ==
           commands::Context::PASSWORD ||
@@ -10704,8 +11002,74 @@ bool Session::Commit(commands::Command* command) {
     return true;
   }
 
+  if (MaybeOfferStrayRomajiFixOnEnter(command)) {
+    return true;
+  }
+
   return CommitInternal(command,
                         context_->GetRequest().zero_query_suggestion());
+}
+
+// Mozlumi (1.3.6 Build 82): Enter on a composition with a stray romaji letter
+// ("だkら", "ではm", "だとそうだけd") shows fixes instead of committing: the
+// next Enter commits the first fix (as kana, like the composition). Escape
+// goes back to the composition, and Enter then commits it as typed.
+bool Session::MaybeOfferStrayRomajiFixOnEnter(commands::Command* command) {
+  if (context_->state() != ImeContext::COMPOSITION ||
+      !command->input().has_key()) {
+    return false;
+  }
+  const commands::KeyEvent& key = command->input().key();
+  if (key.has_key_code() || !key.has_special_key() ||
+      key.special_key() != commands::KeyEvent::ENTER ||
+      key.modifier_keys_size() > 0) {
+    return false;
+  }
+  // Build 89: the Enter fixes can be turned off (use_typo_correction_enter).
+  // Build 92: romaji input only (the raw string of kana input is the keys of
+  // the kana layout).
+  if (!context_->GetConfig().use_typing_correction() ||
+      !context_->GetConfig().use_typo_correction_enter() ||
+      context_->GetConfig().preedit_method() != config::Config::ROMAN ||
+      context_->GetRequest().mixed_conversion() || live_conversion_active_ ||
+      live_conversion_pending_ ||
+      context_->composer().GetInputMode() != transliteration::HIRAGANA ||
+      context_->composer().GetInputFieldType() ==
+          commands::Context::PASSWORD) {
+    return false;
+  }
+  const std::string raw = context_->composer().GetRawString();
+  if (raw.empty()) {
+    return false;
+  }
+  if (raw == stray_fix_offered_raw_) {
+    // Offered for this input and cancelled: commit as typed, without learning
+    // the composition as the user's choice over the conversion.
+    stray_fix_offered_raw_.clear();
+    ClearPendingRerankedPreeditCommitAfterConvertCancel();
+    return false;
+  }
+  if (!engine::HasStrayRomaji(context_->composer().GetStringForPreedit())) {
+    return false;
+  }
+  const ConversionPreferences preferences =
+      context_->converter().conversion_preferences();
+  if (!context_->mutable_converter()->Convert(
+          context_->composer(), context_->client_context(), preferences)) {
+    return false;
+  }
+  if (!context_->mutable_converter()->AddStrayRomajiFixes(
+          context_->composer(), context_->client_context())) {
+    context_->mutable_converter()->Cancel();
+    return false;
+  }
+  command->mutable_output()->set_consumed(true);
+  ClearPendingRerankedPreeditCommitAfterConvertCancel();
+  SetSessionState(ImeContext::CONVERSION, context_.get());
+  context_->mutable_converter()->SetCandidateListVisible(true);
+  stray_fix_offered_raw_ = raw;
+  Output(command);
+  return true;
 }
 
 bool Session::CommitNotTriggeringZeroQuerySuggest(commands::Command* command) {

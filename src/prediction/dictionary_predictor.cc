@@ -90,7 +90,9 @@ bool IsMixedConversionEnabled(const ConversionRequest& request) {
 }
 
 bool IsTypingCorrectionEnabled(const ConversionRequest& request) {
-  return request.config().use_typing_correction();
+  // Mozlumi (Build 89): use_typo_correction_suggestion.
+  return request.config().use_typing_correction() &&
+         request.config().use_typo_correction_suggestion();
 }
 
 template <typename... Args>

@@ -73,8 +73,15 @@ mozc_dataset(
     dictionary_srcs = [
         "//data/dictionary_oss:dictionary_data",
         "//data/dictionary_oss:reading_correction.tsv",
+        # Mozlumi: the name ends with "reading_correction.tsv", so the system
+        # dictionary builder reads it as reading corrections too.
+        "//data/dictionary_oss:mozlumi_reading_correction.tsv",
         "//data/dictionary_manual:domain.txt",
         "//data/dictionary_manual:general_override.txt",
+        # Mozlumi: misreadings that are split into two segments otherwise
+        # (しゅつのう → 出|脳). The もしかして mark still comes from
+        # mozlumi_reading_correction.tsv.
+        "//data/dictionary_manual:mozlumi_misreading_words.txt",
     ],
     emoji_src = "//data/emoji:emoji_data.tsv",
     emoticon_categorized_src = (
@@ -91,6 +98,9 @@ mozc_dataset(
     ),
     reading_correction_src = (
         "//data/dictionary_oss:reading_correction.tsv"
+    ),
+    mozlumi_reading_correction_src = (
+        "//data/dictionary_oss:mozlumi_reading_correction.tsv"
     ),
     segmenter_def = "//data/rules:segmenter.def",
     segmenter_generator_srcs = ["gen_oss_segmenter_bitarray_main.cc"],

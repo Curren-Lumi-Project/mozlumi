@@ -38,6 +38,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/strings/string_view.h"
@@ -179,6 +180,10 @@ class EngineConverter : public EngineConverterInterface {
   // committed.
   void MaybeLearnTypingCorrection(const composer::Composer& composer,
                                   const commands::Context& context);
+  // Mozlumi (Build 87): tells TypoSelfFixStore whether the learned fixes
+  // offered for this conversion were committed (see Feedback()).
+  void MaybeLearnSelfFixFeedback(const composer::Composer& composer,
+                                 const commands::Context& context);
   // Mozlumi: when the composition ends with romaji that could not become kana
   // (e.g. "よくやry" for "yokuyary"), puts the conversion of the most
   // plausible fix ("よくやる") first. Returns true if a fix was added.
@@ -189,6 +194,8 @@ class EngineConverter : public EngineConverterInterface {
   // is much more natural. Returns true if a fix was added.
   bool AddSentenceTypoFixes(const composer::Composer& composer,
                             const commands::Context& context);
+  bool AddStrayRomajiFixes(const composer::Composer& composer,
+                           const commands::Context& context) override;
 
   size_t InsertExternalSegmentCandidates(
       absl::Span<const ExternalSegmentCandidate> candidates,
@@ -450,6 +457,9 @@ class EngineConverter : public EngineConverterInterface {
   void FillConversion(commands::Preedit* preedit) const;
   void FillResult(commands::Result* result) const;
   void FillCandidateWindow(commands::CandidateWindow* candidate_window) const;
+  // Mozlumi (Build 92): whether the candidate selection shortcuts are not
+  // used yet (candidate_shortcut_only_after_move and not moved).
+  bool IsCandidateShortcutWaitingForMove() const;
 
   // Fills protocol buffers with all flatten candidate words.
   void FillAllCandidateWords(commands::CandidateList* candidates) const;
@@ -531,6 +541,16 @@ class EngineConverter : public EngineConverterInterface {
   // Mozlumi: whether the typos of that conversion may be learned (see
   // CanLearnTypos() in engine_converter.cc).
   bool sentence_typo_pool_can_learn_ = false;
+  // Mozlumi (Build 84): the Enter fixes of stray romaji offered by
+  // AddStrayRomajiFixes(), as (reading of the candidate, romaji of the fix),
+  // so that the fix the user commits is remembered for the whole input.
+  std::vector<std::pair<std::string, std::string>> stray_fix_romaji_;
+  // Mozlumi (Build 87): the fixes learned from retyping
+  // (prediction::TypoSelfFixStore) offered by AddSentenceTypoFixes(), as
+  // (value of the candidate, wrong pattern), and the raw input they were
+  // offered for, for MaybeLearnSelfFixFeedback().
+  std::vector<std::pair<std::string, std::string>> self_fix_offers_;
+  std::string self_fix_offer_raw_;
 
   // Indicates whether config_ will be updated by the command candidate.
   converter::Candidate::Command updated_command_;
@@ -541,6 +561,11 @@ class EngineConverter : public EngineConverterInterface {
   int32_t client_revision_;
 
   bool candidate_list_visible_;
+  // Mozlumi (Build 89): whether the candidate was moved (CandidateNext() and
+  // the like) since the conversion started or the segment changed. Without
+  // it, the candidate selection shortcuts are not used right after a
+  // conversion (candidate_shortcut_only_after_move).
+  bool candidate_moved_ = false;
 
   // Mutable values of |config_|.  These values may be changed temporarily per
   // session.

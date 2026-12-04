@@ -384,6 +384,26 @@ void CandidateController::UpdateConversionStatus() {
     ruby_ptr = &ruby_rect;
   }
   const mozc::Rect display = GetNearestDisplayRect(preedit);
+  // Mozlumi (Build 86): keep the indicator off the whole composition, not
+  // only off the anchor character (see GetConversionStatusComposition()).
+  mozc::Rect composition_text = preedit;
+  ConversionStatusComposition composition;
+  const mozc::Rect *composition_lines = nullptr;
+  if (!IsVerticalWriting(writing_direction_) &&
+      command_.has_mozlumi_composition_first() &&
+      command_.has_mozlumi_composition_last()) {
+    const auto to_rect = [](const RendererCommand::Rectangle &r) {
+      return mozc::Rect(r.left(), r.top() - GetBaseScreenHeight(),
+                        r.right() - r.left(), r.bottom() - r.top());
+    };
+    composition = GetConversionStatusComposition(
+        preedit, to_rect(command_.mozlumi_composition_first()),
+        to_rect(command_.mozlumi_composition_last()), display);
+    composition_text = composition.text;
+    if (composition.multiline) {
+      composition_lines = &composition.lines;
+    }
+  }
   const mozc::Size size = conversion_status_window_->GetWindowSize();
   // AlignWindows() stores the actual candidate geometry in candidate_rect_.
   // Do not pass a fresh empty rectangle: passive suggestions remain visible
@@ -391,8 +411,9 @@ void CandidateController::UpdateConversionStatus() {
   const mozc::Rect* obstacle = has_candidate_rect_ && candidate_window_->IsVisible()
       ? &candidate_rect_ : nullptr;
   mozc::Rect target;
-  if (!PlaceConversionStatusIndicator(preedit, ruby_ptr, obstacle, display,
-        size, IsVerticalWriting(writing_direction_), style, &target)) {
+  if (!PlaceConversionStatusIndicator(composition_text, ruby_ptr, obstacle,
+        display, size, IsVerticalWriting(writing_direction_), style, &target,
+        composition_lines)) {
     conversion_status_window_->Hide();
     return;
   }

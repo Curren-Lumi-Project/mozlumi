@@ -1,0 +1,39 @@
+# Mozlumi: Mozlumi's own reading corrections (misreadings). Same format as
+# reading_correction.tsv: word, error reading, correct reading (tab-separated).
+# The candidate list shows them like Mozc's entries (<もしかして: ...>), and the
+# conversion status badge shows the correct reading (もしかしたら：...).
+# An entry already in reading_correction.tsv makes the build fail; remove it here.
+# 2026-12-02: 33 words decided by the author.
+手術	しゅずつ	しゅじゅつ
+出納	しゅつのう	すいとう
+有無	ゆうむ	うむ
+発端	はったん	ほったん
+他言	たげん	たごん
+続柄	ぞくがら	つづきがら
+遂行	ついぎょう	すいこう
+罹患	らかん	りかん
+補填	ほちん	ほてん
+白湯	しろゆ	さゆ
+雪崩	ゆきくずれ	なだれ
+治癒	じゆ	ちゆ
+久遠	きゅうえん	くおん
+殺生	さっせい	せっしょう
+雑魚	ざつぎょ	ざこ
+風情	ふうじょう	ふぜい
+名残	めいざん	なごり
+好々爺	こうこうじい	こうこうや
+漁夫の利	ぎょうふのり	ぎょふのり
+由緒	ゆうしょ	ゆいしょ
+仮病	かびょう	けびょう
+漸減	ざんげん	ぜんげん
+相殺	そうさつ	そうさい
+言質	げんしつ	げんち
+間髪	かんぱつ	かんはつ
+他人事	たにんごと	ひとごと
+一段落	ひとだんらく	いちだんらく
+一入	いちいり	ひとしお
+灰汁	はいじる	あく
+功徳	こうとく	くどく
+老舗	ろうほ	しにせ
+示威	じい	しい
+施策	せさく	しさく

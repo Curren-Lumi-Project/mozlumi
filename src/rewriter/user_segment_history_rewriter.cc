@@ -77,6 +77,11 @@ constexpr uint32_t kValueSize = 4;
 constexpr uint32_t kLruSize = 20000;
 constexpr uint32_t kSeedValue = 0xf28defe3;
 constexpr uint32_t kMaxCandidatesSize = 255;
+// Mozlumi (Build 78): the content word alone (かっ -> 勝っ for 勝ってんだろうけど)
+// raises the word in other phrases only after the user chose it this many
+// times. One choice (a name written in katakana, a word chosen once) no longer
+// changes every phrase with the same reading.
+constexpr uint32_t kMinContentChosenCount = 2;
 // Size of candidates to be reranked to the top at one sorting operation.
 // Note, if sorting operation is called twice, up to 10 (= 5 * 2) candidates
 // could be reranked in total.
@@ -95,9 +100,25 @@ class FeatureValue {
   FeatureValue() : feature_type_(1), reserved_(0) {}
   bool IsValid() const { return (feature_type_ == 1); }
 
+  // Mozlumi (Build 78): how many times the user chose the value (committed it
+  // with RERANKED). Entries saved before Build 78 have 0; they were chosen at
+  // least once, so ChosenCount() returns at least 1 for a valid entry.
+  uint32_t ChosenCount() const {
+    return std::max<uint32_t>(
+        static_cast<uint32_t>(reserved_) & kChosenCountMask, 1);
+  }
+  void SetChosenCount(uint32_t count) {
+    const uint32_t reserved =
+        (static_cast<uint32_t>(reserved_) & ~kChosenCountMask) |
+        std::min<uint32_t>(count, kChosenCountMask);
+    reserved_ = reserved & kReservedMask;
+  }
+
  private:
-  uint32_t feature_type_ : 1;                // always 1
-  [[maybe_unused]] uint32_t reserved_ : 31;  // this area is reserved for future
+  static constexpr uint32_t kChosenCountMask = 0xff;
+  static constexpr uint32_t kReservedMask = 0x7fffffff;
+  uint32_t feature_type_ : 1;  // always 1
+  uint32_t reserved_ : 31;     // the low 8 bits: the chosen count (Build 78)
 };
 
 bool IsPunctuationInternal(absl::string_view str) {
@@ -166,6 +187,13 @@ class FeatureKey {
                       absl::string_view base_value) const;
   std::string Single(absl::string_view base_key,
                      absl::string_view base_value) const;
+  // Mozlumi (Build 78): Current() and Single() of the content word alone. They
+  // are kept apart from the features of a whole segment, and used only after
+  // the content word is chosen twice (kMinContentChosenCount).
+  std::string ContentCurrent(absl::string_view base_key,
+                             absl::string_view base_value) const;
+  std::string ContentSingle(absl::string_view base_key,
+                            absl::string_view base_value) const;
   std::string LeftNumber(absl::string_view base_key,
                          absl::string_view base_value) const;
   std::string RightNumber(absl::string_view base_key,
@@ -263,6 +291,28 @@ std::string FeatureKey::Single(absl::string_view base_key,
     return "";
   }
   return StrJoinWithTabs("S", base_key, NormalizeValue(base_value));
+}
+
+// Mozlumi (Build 78): feature "Current" of the content word alone.
+std::string FeatureKey::ContentCurrent(absl::string_view base_key,
+                                       absl::string_view base_value) const {
+  return StrJoinWithTabs("CC", base_key, NormalizeValue(base_value));
+}
+
+// Mozlumi (Build 92): the key of ContentSingle(), whatever the number of the
+// segments is (for ClearHistoryEntry()).
+std::string ContentSingleKey(absl::string_view base_key,
+                             absl::string_view base_value) {
+  return StrJoinWithTabs("CS", base_key, NormalizeValue(base_value));
+}
+
+// Mozlumi (Build 78): feature "Single" of the content word alone.
+std::string FeatureKey::ContentSingle(absl::string_view base_key,
+                                      absl::string_view base_value) const {
+  if (segments_.conversion_segments_size() != 1) {
+    return "";
+  }
+  return ContentSingleKey(base_key, base_value);
 }
 
 // Feature "Left Number"
@@ -486,16 +536,30 @@ UserSegmentHistoryRewriter::Score UserSegmentHistoryRewriter::GetScore(
   score.Update(Fetch(fkey.Left(content_key, content_value), bigram_weight / 2));
   score.Update(
       Fetch(fkey.Right(content_key, content_value), bigram_weight / 2));
-  score.Update(
-      Fetch(fkey.Single(content_key, content_value), single_weight / 2));
+  score.Update(FetchChosen(fkey.ContentSingle(content_key, content_value),
+                           single_weight / 2, kMinContentChosenCount));
   score.Update(Fetch(fkey.LeftNumber(content_key, content_value),
                      bigram_number_weight / 2));
   score.Update(Fetch(fkey.RightNumber(content_key, content_value),
                      bigram_number_weight / 2));
 
   if (!context_sensitive) {
+    score.Update(FetchChosen(fkey.ContentCurrent(content_key, content_value),
+                             unigram_weight / 2, kMinContentChosenCount));
+  }
+
+  // Mozlumi (Build 78): a close bracket learned with its open bracket in
+  // RememberFirstCandidate() ("(" chosen, then ")") is still kept under
+  // Single() and Current(), and used after one choice as before.
+  absl::string_view open_bracket;
+  if (Util::IsCloseBracket(content_key, &open_bracket) &&
+      Util::IsCloseBracket(content_value, &open_bracket)) {
     score.Update(
-        Fetch(fkey.Current(content_key, content_value), unigram_weight / 2));
+        Fetch(fkey.Single(content_key, content_value), single_weight / 2));
+    if (!context_sensitive) {
+      score.Update(
+          Fetch(fkey.Current(content_key, content_value), unigram_weight / 2));
+    }
   }
 
   return score;
@@ -586,10 +650,10 @@ void UserSegmentHistoryRewriter::RememberFirstCandidate(
            content_value_begin, content_value_end);
     insert(fkey.RightNumber(content_key, content_value), content_value,
            content_value_begin, content_value_end);
-    insert(fkey.Single(content_key, content_value), content_value,
+    insert(fkey.ContentSingle(content_key, content_value), content_value,
            content_value_begin, content_value_end);
     if (!context_sensitive) {
-      insert(fkey.Current(content_key, content_value), content_value,
+      insert(fkey.ContentCurrent(content_key, content_value), content_value,
              content_value_begin, content_value_end);
     }
   }
@@ -1045,15 +1109,39 @@ bool UserSegmentHistoryRewriter::ClearHistoryEntry(const Segments& segments,
 
   FeatureKey fkey(segments, *pos_matcher_, segment_index);
   bool result = false;
-  result |= DeleteEntry(fkey.LeftRight(key, value));
-  result |= DeleteEntry(fkey.LeftLeft(key, value));
-  result |= DeleteEntry(fkey.RightRight(key, value));
-  result |= DeleteEntry(fkey.Left(key, value));
-  result |= DeleteEntry(fkey.Right(key, value));
-  result |= DeleteEntry(fkey.LeftNumber(key, value));
-  result |= DeleteEntry(fkey.RightNumber(key, value));
-  result |= DeleteEntry(fkey.Single(key, value));
-  result |= DeleteEntry(fkey.Current(key, value));
+  const auto delete_entries = [&](absl::string_view entry_key,
+                                  absl::string_view entry_value) {
+    result |= DeleteEntry(fkey.LeftRight(entry_key, entry_value));
+    result |= DeleteEntry(fkey.LeftLeft(entry_key, entry_value));
+    result |= DeleteEntry(fkey.RightRight(entry_key, entry_value));
+    result |= DeleteEntry(fkey.Left(entry_key, entry_value));
+    result |= DeleteEntry(fkey.Right(entry_key, entry_value));
+    result |= DeleteEntry(fkey.LeftNumber(entry_key, entry_value));
+    result |= DeleteEntry(fkey.RightNumber(entry_key, entry_value));
+    result |= DeleteEntry(fkey.Single(entry_key, entry_value));
+    result |= DeleteEntry(fkey.Current(entry_key, entry_value));
+  };
+  delete_entries(key, value);
+
+  // Mozlumi (Build 76): RememberFirstCandidate() also remembers the content
+  // word alone (かっ -> 勝っ for 勝ってんだろうけど), and that alone raises the
+  // same word in other phrases (勝ってきたんだろう) and even in the deleted
+  // phrase itself. Delete it too, so that a word learned by mistake can be
+  // removed with Ctrl+Delete. The content word learned with other neighbors
+  // stays; it is used only next to the same neighbors.
+  absl::string_view content_key = candidate.content_key;
+  absl::string_view content_value = candidate.content_value;
+  if (!content_key.empty() && !content_value.empty()) {
+    if (content_key != key || content_value != value) {
+      delete_entries(content_key, content_value);
+    }
+    // Build 78: the content word alone is kept under its own keys. Build 92:
+    // they are deleted also when the candidate is the content word alone
+    // (かっ -> 勝っ, raised by them), and the key for one segment also when
+    // the deleted candidate is in a conversion of more segments.
+    result |= DeleteEntry(ContentSingleKey(content_key, content_value));
+    result |= DeleteEntry(fkey.ContentCurrent(content_key, content_value));
+  }
   return result;
 }
 
@@ -1077,6 +1165,20 @@ UserSegmentHistoryRewriter::Score UserSegmentHistoryRewriter::Fetch(
   return {0, 0};
 }
 
+UserSegmentHistoryRewriter::Score UserSegmentHistoryRewriter::FetchChosen(
+    const absl::string_view key, const uint32_t weight,
+    const uint32_t min_chosen_count) const {
+  if (!key.empty()) {
+    uint32_t atime;
+    const FeatureValue* v = std::launder(
+        reinterpret_cast<const FeatureValue*>(storage_->Lookup(key, &atime)));
+    if (v && v->IsValid() && v->ChosenCount() >= min_chosen_count) {
+      return {weight, atime};
+    }
+  }
+  return {0, 0};
+}
+
 void UserSegmentHistoryRewriter::Insert(
     absl::string_view key, absl::string_view value,
     size_t value_begin, size_t value_end, bool force,
@@ -1094,9 +1196,22 @@ void UserSegmentHistoryRewriter::Insert(
 
   FeatureValue v;
   DCHECK(v.IsValid());
+  // Mozlumi (Build 78): keep how many times the value was chosen. A forced
+  // insert is a choice (RERANKED); TryInsert only refreshes an entry.
+  uint32_t old_count = 0;
+  {
+    uint32_t atime;
+    const FeatureValue* old = std::launder(
+        reinterpret_cast<const FeatureValue*>(storage_->Lookup(key, &atime)));
+    if (old && old->IsValid()) {
+      old_count = old->ChosenCount();
+    }
+  }
   if (force) {
+    v.SetChosenCount(old_count + 1);
     storage_->Insert(key, reinterpret_cast<const char*>(&v));
   } else {
+    v.SetChosenCount(old_count);
     storage_->TryInsert(key, reinterpret_cast<const char*>(&v));
   }
 }

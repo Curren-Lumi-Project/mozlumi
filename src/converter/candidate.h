@@ -131,6 +131,11 @@ class Candidate {
   // Actual value to be displayed. Uses it to encode meta information
   // in the value. e.g., puts "_" to clarify the unrecognizable white spaces.
   std::string display_value;
+  // Mozlumi: the correct reading when this candidate is one of Mozlumi's own
+  // misreading entries (mozlumi_reading_correction.tsv). The conversion status
+  // badge shows it; the candidate list keeps Mozc's description. Empty
+  // otherwise.
+  std::string mozlumi_misreading_correction;
 
   // Usage ID
   int32_t usage_id = 0;

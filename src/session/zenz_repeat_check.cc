@@ -167,5 +167,12 @@ bool IsZenzSameWordAnswer(const ZenzSameWordCheck& check,
          answer.substr(answer.size() - rest.size()) == rest;
 }
 
+bool IsZenzKanaOnlyAnswer(absl::string_view mozc_value,
+                          absl::string_view ai_value) {
+  return !ai_value.empty() && ai_value != mozc_value &&
+         Util::ContainsScriptType(mozc_value, Util::KANJI) &&
+         !Util::ContainsScriptType(ai_value, Util::KANJI);
+}
+
 }  // namespace session
 }  // namespace mozc

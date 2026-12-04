@@ -68,6 +68,7 @@ MATCHER_P(EqualsCandidate, candidate, "") {
   COMPARE_FIELD(description);
   COMPARE_FIELD(a11y_description);
   COMPARE_FIELD(display_value);
+  COMPARE_FIELD(mozlumi_misreading_correction);
   COMPARE_FIELD(usage_id);
   COMPARE_FIELD(usage_title);
   COMPARE_FIELD(usage_description);

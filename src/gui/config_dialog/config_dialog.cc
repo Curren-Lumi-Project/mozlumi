@@ -367,6 +367,16 @@ void NotifyDisplayAttributeUpdate();
 #endif  // _WIN32
 }  // namespace
 
+// Mozlumi (Build 92): see typo_strength_row_.
+void ConfigDialog::UpdateTypoStrengthRowEnabled() {
+  if (typo_strength_row_ == nullptr || typo_conversion_checkbox_ == nullptr ||
+      typo_enter_checkbox_ == nullptr) {
+    return;
+  }
+  typo_strength_row_->setEnabled(typo_conversion_checkbox_->isChecked() ||
+                                 typo_enter_checkbox_->isChecked());
+}
+
 ConfigDialog::ConfigDialog()
     : client_(client::ClientFactory::NewClient()),
       initial_ime_hot_key_disabled_(false),
@@ -894,6 +904,121 @@ ConfigDialog::ConfigDialog()
 #else   // __APPLE__
   (void)wait_ai_before_commit_description_label;
 #endif  // __APPLE__
+
+  // Mozlumi (1.3.6 Build 89): the parts and the strength of the typing
+  // correction, right under its switch in the suggestion tab. They are used
+  // only while the switch is on.
+  {
+    QWidget *parent = typingCorrectionCheckBox->parentWidget();
+    auto *options = new QWidget(parent);
+    options->setObjectName(QStringLiteral("typoCorrectionOptions"));
+    auto *options_layout = new QVBoxLayout(options);
+    const QStyle *style = typingCorrectionCheckBox->style();
+    const int indent =
+        style->pixelMetric(QStyle::PM_IndicatorWidth, nullptr,
+                           typingCorrectionCheckBox) +
+        style->pixelMetric(QStyle::PM_CheckBoxLabelSpacing, nullptr,
+                           typingCorrectionCheckBox);
+    options_layout->setContentsMargins(indent, 0, 0, 0);
+    options_layout->setSpacing(4);
+    // A small, wrapping explanation (the same look as
+    // InsertDescriptionAfter()).
+    const auto make_description = [options](const char *text,
+                                            const QString &name) {
+      auto *label = new QLabel(QString::fromUtf8(text), options);
+      label->setObjectName(name);
+      label->setWordWrap(true);
+      label->setTextFormat(Qt::PlainText);
+      label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+      QFont font = label->font();
+      if (font.pointSizeF() > 0) {
+        font.setPointSizeF(std::max(8.0, font.pointSizeF() - 1.0));
+      } else if (font.pixelSize() > 0) {
+        font.setPixelSize(std::max(10, font.pixelSize() - 1));
+      }
+      label->setFont(font);
+      label->setContentsMargins(0, 0, 0, 2);
+      return label;
+    };
+    options_layout->addWidget(make_description(
+        "ローマ字入力だけで使います（かな入力では使いません）。"
+        "どこに出すかと強さを、下で選べます。",
+        QStringLiteral("typoCorrectionOptionsDescription")));
+    const auto add_option = [options, options_layout](const char *text,
+                                                      const char *name,
+                                                      const char *description) {
+      auto *check_box = new QCheckBox(QString::fromUtf8(text), options);
+      check_box->setObjectName(QString::fromUtf8(name));
+      options_layout->addWidget(check_box);
+      InsertDescriptionAfter(check_box, QString::fromUtf8(description));
+      return check_box;
+    };
+    typo_suggestion_checkbox_ = add_option(
+        "入力中の予測の候補に、直した言葉を出す", "typoSuggestionCheckBox",
+        "入力中に出る予測・サジェストの候補に、打ち間違いを直した言葉を"
+        "加えます。");
+    typo_conversion_checkbox_ = add_option(
+        "変換（Space）の候補に、直した変換を出す", "typoConversionCheckBox",
+        "変換したときに、打ち間違いを直した変換を候補に加えます。ふつうは"
+        " 2 番目に入れます。最後にローマ字が残っているときは、直した変換を"
+        " 1 番目にします。");
+    typo_enter_checkbox_ = add_option(
+        "Enter で、残ったローマ字を直す候補を出す", "typoEnterCheckBox",
+        "「だけd」のように最後にローマ字が残ったまま Enter を押したとき、"
+        "確定せずに直した候補を出します。もう一度 Enter で 1 番目の候補を"
+        "確定し、Esc のあと Enter で打ったまま確定します。");
+    typo_learning_checkbox_ = add_option(
+        "打ち癖と打ち直しを覚えて、補正に使う", "typoLearningCheckBox",
+        "よく選ぶ直し方や、打ち直した言葉を覚えて、次から補正に使います。"
+        "オフにすると、新しく覚えず、覚えたものも使いません（覚えたものは"
+        "残ります。消すときは「学習履歴のクリア」）。シークレットモードや"
+        "「学習しない」のときは、オンでも覚えません。");
+    auto *row = new QWidget(options);
+    row->setObjectName(QStringLiteral("typoCorrectionStrengthRow"));
+    auto *row_layout = new QHBoxLayout(row);
+    row_layout->setContentsMargins(0, 4, 0, 0);
+    auto *label = new QLabel(QString::fromUtf8("補正の強さ："), row);
+    typo_strength_combobox_ = new QComboBox(row);
+    typo_strength_combobox_->setObjectName(
+        QStringLiteral("typoCorrectionStrengthComboBox"));
+    // The item data is the Config::TypoCorrectionStrength value.
+    typo_strength_combobox_->addItem(
+        QString::fromUtf8("控えめ"),
+        static_cast<int>(config::Config::TYPO_CORRECTION_WEAK));
+    typo_strength_combobox_->addItem(
+        QString::fromUtf8("標準"),
+        static_cast<int>(config::Config::TYPO_CORRECTION_NORMAL));
+    typo_strength_combobox_->addItem(
+        QString::fromUtf8("強め"),
+        static_cast<int>(config::Config::TYPO_CORRECTION_STRONG));
+    label->setBuddy(typo_strength_combobox_);
+    row_layout->addWidget(label);
+    row_layout->addWidget(typo_strength_combobox_);
+    row_layout->addStretch(1);
+    options_layout->addWidget(row);
+    options_layout->addWidget(make_description(
+        "変換（Space）と Enter の補正に効きます。強めにすると、直した候補が"
+        "出ることが増えますが、正しく打った文にも出やすくなります。"
+        "控えめはその逆です。",
+        QStringLiteral("typoCorrectionStrengthDescription")));
+    QGridLayout *grid = qobject_cast<QGridLayout *>(parent->layout());
+    if (grid != nullptr && grid->indexOf(typingCorrectionCheckBox) >= 0) {
+      grid->addWidget(options, grid->rowCount(), 0, 1,
+                      std::max(1, grid->columnCount()));
+    } else {
+      InsertWidgetAfter(typingCorrectionCheckBox, options);
+    }
+    QObject::connect(typingCorrectionCheckBox, &QCheckBox::toggled, options,
+                     &QWidget::setEnabled);
+    typo_correction_options_ = options;
+    // Mozlumi (Build 92): the strength is used only by the fixes of
+    // conversions and of Enter.
+    typo_strength_row_ = row;
+    QObject::connect(typo_conversion_checkbox_, &QCheckBox::toggled, row,
+                     [this](bool) { UpdateTypoStrengthRowEnabled(); });
+    QObject::connect(typo_enter_checkbox_, &QCheckBox::toggled, row,
+                     [this](bool) { UpdateTypoStrengthRowEnabled(); });
+  }
 
 #if defined(__APPLE__) || defined(_WIN32)
   // Mozlumi: daily update check, under its own "Update" heading in the
@@ -6435,6 +6560,9 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
                numpad_character_form);
   SET_CHECKBOX(ignoreNumpadCandidateShortcutCheckBox,
                ignore_numpad_candidate_shortcut);
+  // Mozlumi (Build 89).
+  SET_CHECKBOX(candidateShortcutOnlyAfterMoveCheckBox,
+               candidate_shortcut_only_after_move);
   SET_COMBOBOX(keymapSettingComboBox, SessionKeymap, session_keymap);
 
   custom_keymap_table_ = config.custom_keymap_table();
@@ -6834,6 +6962,30 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   SET_CHECKBOX(realtimeConversionCheckBox, use_realtime_conversion);
   // Mozlumi: romaji typing correction.
   SET_CHECKBOX(typingCorrectionCheckBox, use_typing_correction);
+  // Mozlumi (Build 89): its parts and strength.
+  if (typo_suggestion_checkbox_ != nullptr) {
+    typo_suggestion_checkbox_->setChecked(
+        config.use_typo_correction_suggestion());
+  }
+  if (typo_conversion_checkbox_ != nullptr) {
+    typo_conversion_checkbox_->setChecked(
+        config.use_typo_correction_conversion());
+  }
+  if (typo_enter_checkbox_ != nullptr) {
+    typo_enter_checkbox_->setChecked(config.use_typo_correction_enter());
+  }
+  if (typo_learning_checkbox_ != nullptr) {
+    typo_learning_checkbox_->setChecked(config.use_typo_correction_learning());
+  }
+  if (typo_strength_combobox_ != nullptr) {
+    const int index = typo_strength_combobox_->findData(
+        static_cast<int>(config.typo_correction_strength()));
+    typo_strength_combobox_->setCurrentIndex(index >= 0 ? index : 1);
+  }
+  if (typo_correction_options_ != nullptr) {
+    typo_correction_options_->setEnabled(config.use_typing_correction());
+  }
+  UpdateTypoStrengthRowEnabled();
 
   suggestionsSizeSpinBox->setValue(
       std::clamp<int>(config.suggestions_size(), 1, 9));
@@ -6877,6 +7029,9 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
                numpad_character_form);
   GET_CHECKBOX(ignoreNumpadCandidateShortcutCheckBox,
                ignore_numpad_candidate_shortcut);
+  // Mozlumi (Build 89).
+  GET_CHECKBOX(candidateShortcutOnlyAfterMoveCheckBox,
+               candidate_shortcut_only_after_move);
   GET_COMBOBOX(keymapSettingComboBox, SessionKeymap, session_keymap);
 
   config->set_custom_keymap_table(custom_keymap_table_);
@@ -7267,6 +7422,29 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
   GET_CHECKBOX(realtimeConversionCheckBox, use_realtime_conversion);
   // Mozlumi: romaji typing correction.
   GET_CHECKBOX(typingCorrectionCheckBox, use_typing_correction);
+  // Mozlumi (Build 89): its parts and strength.
+  if (typo_suggestion_checkbox_ != nullptr) {
+    config->set_use_typo_correction_suggestion(
+        typo_suggestion_checkbox_->isChecked());
+  }
+  if (typo_conversion_checkbox_ != nullptr) {
+    config->set_use_typo_correction_conversion(
+        typo_conversion_checkbox_->isChecked());
+  }
+  if (typo_enter_checkbox_ != nullptr) {
+    config->set_use_typo_correction_enter(typo_enter_checkbox_->isChecked());
+  }
+  if (typo_learning_checkbox_ != nullptr) {
+    config->set_use_typo_correction_learning(
+        typo_learning_checkbox_->isChecked());
+  }
+  if (typo_strength_combobox_ != nullptr) {
+    const int strength = typo_strength_combobox_->currentData().toInt();
+    if (config::Config::TypoCorrectionStrength_IsValid(strength)) {
+      config->set_typo_correction_strength(
+          static_cast<config::Config::TypoCorrectionStrength>(strength));
+    }
+  }
 
   config->set_suggestions_size(
       static_cast<uint32_t>(suggestionsSizeSpinBox->value()));

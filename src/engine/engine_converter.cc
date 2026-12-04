@@ -62,6 +62,7 @@
 #include "engine/engine_converter_interface.h"
 #include "engine/engine_output.h"
 #include "engine/sentence_typo_corrector.h"
+#include "engine/stray_romaji_fix.h"
 #include "protocol/candidate_window.pb.h"
 #include "prediction/roman_typo_candidates.h"
 #include "prediction/typo_habit_store.h"
@@ -216,6 +217,14 @@ int32_t CalculateCursorOffset(absl::string_view committed_text) {
   // If committed_text is a bracket pair, set the cursor in the middle.
   return Util::IsBracketPairText(committed_text) ? -1 : 0;
 }
+
+// Mozlumi (Build 92): the typo fixes are for romaji input only. In kana
+// input, the raw string is the keys of the kana layout ("q" for た), not
+// romaji.
+bool IsRomajiInput(const config::Config& config) {
+  return config.preedit_method() == config::Config::ROMAN;
+}
+
 }  // namespace
 
 EngineConverter::EngineConverter(
@@ -270,6 +279,9 @@ bool EngineConverter::Convert(const composer::Composer& composer,
   sentence_typo_pool_.clear();
   sentence_typo_pool_key_.clear();
   sentence_typo_pool_can_learn_ = false;
+  stray_fix_romaji_.clear();
+  self_fix_offers_.clear();
+  self_fix_offer_raw_.clear();
 
   DCHECK(request_);
   DCHECK(config_);
@@ -321,6 +333,7 @@ bool EngineConverter::Convert(const composer::Composer& composer,
   // propagate the candidate words to TalkBack. Otherwise, the candidate list
   // is not visible on the first conversion.
   candidate_list_visible_ = request_->is_a11y_talkback_enabled();
+  candidate_moved_ = false;
   UpdateCandidateList();
   InitializeSelectedCandidateIndices();
   return true;
@@ -532,6 +545,8 @@ bool EngineConverter::ConvertToTransliteration(
     }
   }
   candidate_list_visible_ = false;
+  // Mozlumi (Build 92): a new list of the same segment, not moved yet.
+  candidate_moved_ = false;
   // Treat as top conversion candidate on usage stats.
   selected_candidate_indices_[segment_index_] = 0;
   SegmentFocus();
@@ -626,6 +641,8 @@ bool EngineConverter::SwitchKanaType(const composer::Composer& composer) {
   DCHECK(CheckState(CONVERSION));
   candidate_list_.MoveNextAttributes(attributes);
   candidate_list_visible_ = false;
+  // Mozlumi (Build 92): a new list of the same segment, not moved yet.
+  candidate_moved_ = false;
   // Treat as top conversion candidate on usage stats.
   selected_candidate_indices_[segment_index_] = 0;
   SegmentFocus();
@@ -936,6 +953,7 @@ void EngineConverter::Commit(const composer::Composer& composer,
     return;
   }
   MaybeLearnTypingCorrection(composer, context);
+  MaybeLearnSelfFixFeedback(composer, context);
 
   for (size_t i = 0; i < segments_.conversion_segments_size();
        i += GetSegmentSpan(i)) {
@@ -1211,8 +1229,12 @@ void EngineConverter::AddTypingCorrectionCandidates(
   // characters (e.g. a missed or an extra mora). Longer predicted words are
   // not what the user typed.
   constexpr size_t kMaxLengthDiff = 2;
+  // Mozlumi (Build 89): the fixes of a conversion can be turned off apart
+  // from the other typo fixes (use_typo_correction_conversion). Build 92:
+  // romaji input only (IsRomajiInput()).
   if (!CheckState(CONVERSION) || !config_->use_typing_correction() ||
-      request_->mixed_conversion() ||
+      !config_->use_typo_correction_conversion() ||
+      !IsRomajiInput(*config_) || request_->mixed_conversion() ||
       segments_.conversion_segments_size() == 0) {
     return;
   }
@@ -1240,6 +1262,9 @@ void EngineConverter::AddTypingCorrectionCandidates(
   // Only the corrected words are used; skip the costly sentence conversion.
   config::Config prediction_config = *config_;
   prediction_config.set_use_realtime_conversion(false);
+  // The corrected words of a conversion follow the setting of conversions,
+  // also when the corrected suggestions are turned off.
+  prediction_config.set_use_typo_correction_suggestion(true);
   const ConversionRequest prediction_request =
       ConversionRequestBuilder()
           .SetComposer(composer)
@@ -1323,8 +1348,50 @@ size_t TrailingAsciiLetters(absl::string_view preedit) {
 // incognito mode or when learning is off (NO_HISTORY).
 bool CanUseLearnedTypos(const config::Config& config,
                         const commands::Request& request) {
-  return !config.incognito_mode() && !request.is_incognito_mode() &&
-         config.history_learning_level() != config::Config::NO_HISTORY;
+  // Build 89: they can also be turned off by themselves
+  // (use_typo_correction_learning). Build 92: romaji input only.
+  return config.use_typo_correction_learning() && !config.incognito_mode() &&
+         !request.is_incognito_mode() &&
+         config.history_learning_level() != config::Config::NO_HISTORY &&
+         IsRomajiInput(config);
+}
+
+// Mozlumi (Build 89): how readily the typo fixes of a conversion and of Enter
+// are offered (typo_correction_strength). NORMAL is the Build 87 setting.
+// The sentence fixes were set with eval/analyze_sent2.py on the Aozora phrases
+// (sent_out2_a.tsv; one typo / two typos fixed, correctly typed phrases that
+// get a fix): WEAK 51.5% / 16.4% / 2.0%, NORMAL 56.5% / 17.6% / 4.9%,
+// STRONG 60.5% / 19.9% / 8.8%.
+struct TypoCorrectionLimits {
+  SentenceTypoDecision decision;
+  size_t max_sentence_offers;
+  size_t max_learned_fixes;
+  size_t max_enter_fixes;
+};
+
+TypoCorrectionLimits GetTypoCorrectionLimits(const config::Config& config) {
+  TypoCorrectionLimits limits;
+  limits.decision.cost_per_typo = 3000.0f;
+  limits.decision.margin = 3000;
+  limits.decision.two_edit_penalty = 2000;
+  limits.max_sentence_offers = 3;
+  limits.max_learned_fixes = 2;
+  limits.max_enter_fixes = 5;
+  switch (config.typo_correction_strength()) {
+    case config::Config::TYPO_CORRECTION_WEAK:
+      limits.decision.margin = 5000;
+      limits.decision.two_edit_penalty = 3000;
+      limits.max_learned_fixes = 1;
+      limits.max_enter_fixes = 3;
+      break;
+    case config::Config::TYPO_CORRECTION_STRONG:
+      limits.decision.margin = 2000;
+      limits.max_sentence_offers = 5;
+      break;
+    default:
+      break;
+  }
+  return limits;
 }
 
 // Only the default learning level learns, and never from private input or
@@ -1457,6 +1524,11 @@ bool EngineConverter::AddDanglingRomajiFix(const composer::Composer& composer,
     candidate->description = "補正";
     candidate->a11y_description.clear();
     candidate->display_value.clear();
+    // Mozlumi (Build 80): a copied candidate is not a もしかして
+    // (reading correction) candidate: no "→ ", no mark, no badge.
+    candidate->prefix.clear();
+    candidate->attributes &= ~converter::Attribute::SPELLING_CORRECTION;
+    candidate->mozlumi_misreading_correction.clear();
     // The fix becomes the visible one; the typed text stays second.
     top_segment->insert_candidate(0, std::move(candidate));
     if (learn_typos) {
@@ -1477,21 +1549,227 @@ bool EngineConverter::AddDanglingRomajiFix(const composer::Composer& composer,
   return true;
 }
 
+bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
+                                          const commands::Context& context) {
+  // Each fix that becomes kana only is converted once (to rank it by how
+  // natural its sentence is); this bounds the time on Enter.
+  constexpr size_t kMaxConversions = 10;
+  // Mozlumi (Build 85): 5 (3 before), so that the fix the user wants is less
+  // often left out ("dakedo" for "daked" was not among the 3 in Build 84).
+  // Build 89: 3 with the weak typo correction (GetTypoCorrectionLimits()).
+  const size_t max_fixes = GetTypoCorrectionLimits(*config_).max_enter_fixes;
+  // Same weight as the sentence typo correction (about one key).
+  constexpr double kCostPerTypo = 2000.0;
+  // Build 89: the session checks the settings too; checked here as well so
+  // that no fix is offered with them off. Build 92: romaji input only.
+  if (!config_->use_typing_correction() ||
+      !config_->use_typo_correction_enter() || !IsRomajiInput(*config_) ||
+      !CheckState(CONVERSION) || segments_.conversion_segments_size() == 0) {
+    return false;
+  }
+  const std::string preedit = composer.GetStringForPreedit();
+  if (!HasStrayRomaji(preedit)) {
+    return false;
+  }
+  stray_fix_romaji_.clear();
+  const std::string raw = composer.GetRawString();
+  std::vector<StrayRomajiEdit> edits =
+      GenerateStrayRomajiEdits(raw, StrayRomajiLetters(preedit));
+  if (edits.empty()) {
+    return false;
+  }
+  // Mozlumi (Build 83): the user's typing habits (the same store as the other
+  // typo fixes) make the fixes they chose before cheaper, so that, e.g., a
+  // missed final "o" ("dakedo" typed "daked") comes first once chosen.
+  // Build 84: they weigh 3 times more here than in the other typo fixes (600
+  // of the score per time chosen); with the Build 83 weight (at most 800) a
+  // fix chosen before never passed a fix whose sentence cost was more than
+  // 800 lower. Build 85: a missed vowel is counted with its letter ("i:do"),
+  // apart from the other typo fixes (see GenerateStrayRomajiEdits()).
+  constexpr float kHabitWeight = 3.0f;
+  prediction::TypoHabitStore* habits = prediction::TypoHabitStore::Get();
+  const bool use_learned_typos = CanUseLearnedTypos(*config_, *request_);
+  const bool learn_typos =
+      CanLearnTypos(*config_, *request_, context, composer);
+  if (use_learned_typos) {
+    for (StrayRomajiEdit& edit : edits) {
+      edit.cost = std::max(
+          0.0f, edit.cost + kHabitWeight * habits->CostAdjustment(edit.edit));
+    }
+  }
+  std::stable_sort(edits.begin(), edits.end(),
+                   [](const StrayRomajiEdit& a, const StrayRomajiEdit& b) {
+                     return a.cost < b.cost;
+                   });
+  // Mozlumi (Build 84): the fix the user chose before for this whole input
+  // (TypoSelfFixStore::LearnWhole(), see MaybeLearnTypingCorrection()) is
+  // converted first and offered first.
+  std::string learned_romaji;
+  if (use_learned_typos) {
+    const std::optional<prediction::TypoSelfFixStore::Fix> learned =
+        prediction::TypoSelfFixStore::Get()->FindWholeFix(raw);
+    if (learned.has_value()) {
+      learned_romaji = learned->romaji;
+      StrayRomajiEdit first;
+      const auto it = std::find_if(
+          edits.begin(), edits.end(), [&](const StrayRomajiEdit& e) {
+            return e.romaji == learned_romaji;
+          });
+      if (it != edits.end()) {
+        first = std::move(*it);
+        edits.erase(it);
+      } else {
+        // Not a fix of this build (no typing habit to learn).
+        first.romaji = learned_romaji;
+        first.cost = 0.0f;
+        first.edit.clear();
+      }
+      edits.insert(edits.begin(), std::move(first));
+    }
+  }
+
+  struct Scored {
+    double score = 0.0;
+    std::string romaji;
+    std::string key;
+    std::string edit;
+    bool learned = false;
+  };
+  std::vector<Scored> scored;
+  std::vector<std::string> seen_keys;
+  SentenceTypoOptions options;
+  size_t conversions = 0;
+  for (const StrayRomajiEdit& edit : edits) {
+    if (conversions >= kMaxConversions) {
+      break;
+    }
+    // Returns nullopt without converting when Latin letters are left.
+    const std::optional<SentenceTypoCandidate> converted =
+        ConvertSentenceTypoFix(*converter_, composer, edit.romaji, *request_,
+                               *config_, context,
+                               conversion_preferences_.use_history, options);
+    if (!converted.has_value()) {
+      continue;
+    }
+    ++conversions;
+    if (std::find(seen_keys.begin(), seen_keys.end(), converted->key) !=
+        seen_keys.end()) {
+      continue;
+    }
+    seen_keys.push_back(converted->key);
+    scored.push_back(
+        {static_cast<double>(converted->sentence_cost) +
+             kCostPerTypo * edit.cost,
+         edit.romaji, converted->key, edit.edit,
+         !learned_romaji.empty() && edit.romaji == learned_romaji});
+  }
+  if (scored.empty()) {
+    return false;
+  }
+  std::stable_sort(scored.begin(), scored.end(),
+                   [](const Scored& a, const Scored& b) {
+                     return a.score < b.score;
+                   });
+  // The learned fix first.
+  std::stable_partition(scored.begin(), scored.end(),
+                        [](const Scored& s) { return s.learned; });
+
+  Segment* top_segment = segments_.mutable_conversion_segment(0);
+  if (top_segment->candidates_size() == 0) {
+    return false;
+  }
+  const uint32_t span = segments_.conversion_segments_size();
+  // The candidates are the composition as kana (Enter commits kana), over all
+  // the segments. They are not learned by the conversion history: the user
+  // did not choose a conversion. Committing a fix still teaches the typing
+  // habit and the fix for this whole input (MaybeLearnTypingCorrection).
+  auto make_candidate = [&](const std::string& key, const std::string& value,
+                            bool fix) {
+    auto candidate =
+        std::make_unique<converter::Candidate>(top_segment->candidate(0));
+    candidate->key = key;
+    candidate->content_key = key;
+    candidate->value = value;
+    candidate->content_value = value;
+    candidate->converted_segment_count = span;
+    candidate->inner_segment_boundary = converter::InnerSegmentBoundary();
+    candidate->proper_noun_spans.clear();
+    candidate->attributes &= ~(converter::Attribute::BEST_CANDIDATE |
+                               converter::Attribute::SPELLING_CORRECTION |
+                               converter::Attribute::TYPING_CORRECTION);
+    candidate->attributes |= converter::Attribute::NO_LEARNING;
+    if (fix) {
+      candidate->attributes |= converter::Attribute::TYPING_CORRECTION;
+    }
+    candidate->description = fix ? "補正" : "入力のまま";
+    candidate->a11y_description.clear();
+    candidate->display_value.clear();
+    candidate->prefix.clear();
+    candidate->mozlumi_misreading_correction.clear();
+    return candidate;
+  };
+  std::vector<std::string> values;
+  int position = 0;
+  for (const Scored& s : scored) {
+    if (static_cast<size_t>(position) >= max_fixes) {
+      break;
+    }
+    composer::Composer fixed = composer;
+    fixed.EditErase();
+    fixed.SetInputMode(composer.GetInputMode());
+    fixed.InsertCharacter(s.romaji);
+    const std::string value = fixed.GetStringForSubmission();
+    if (value.empty() ||
+        std::find(values.begin(), values.end(), value) != values.end()) {
+      continue;
+    }
+    values.push_back(value);
+    top_segment->insert_candidate(position, make_candidate(s.key, value, true));
+    stray_fix_romaji_.emplace_back(s.key, s.romaji);
+    if (learn_typos && !s.edit.empty()) {
+      // Learned when the user commits this fix (MaybeLearnTypingCorrection).
+      habits->Remember(raw, s.key, s.edit);
+    }
+    ++position;
+  }
+  if (position == 0) {
+    return false;
+  }
+  const std::string typed = composer.GetStringForSubmission();
+  if (!typed.empty() &&
+      std::find(values.begin(), values.end(), typed) == values.end()) {
+    top_segment->insert_candidate(
+        position,
+        make_candidate(composer.GetQueryForConversion(), typed, false));
+  }
+  typing_correction_offered_ = true;
+  if (!selected_candidate_indices_.empty()) {
+    selected_candidate_indices_[0] = 0;
+  }
+  if (segment_index_ == 0) {
+    UpdateCandidateList();
+    candidate_list_.MoveToId(0);
+  }
+  // Mozlumi (Build 89): the fixes are shown to be chosen, so the selection
+  // shortcuts work at once (candidate_shortcut_only_after_move).
+  candidate_moved_ = true;
+  return true;
+}
+
 bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
                                            const commands::Context& context) {
   // Tuned with eval/analyze_sent2.py on phrases from the bundled Aozora text:
   // the right fix is offered for 56% of the conversions broken by one typo
   // and 18% of those broken by two, and about 5% of correctly typed phrases
   // get an extra candidate (the conversion itself never changes).
-  constexpr size_t kMaxOffers = 3;
+  // Build 89: the strength of the typo correction (GetTypoCorrectionLimits()).
+  const TypoCorrectionLimits limits = GetTypoCorrectionLimits(*config_);
+  const size_t max_offers = limits.max_sentence_offers;
   SentenceTypoOptions options;
   options.max_conversions = 48;
   options.second_round_seeds = 2;
   options.second_round_conversions = 16;
-  SentenceTypoDecision decision;
-  decision.cost_per_typo = 3000.0f;
-  decision.margin = 3000;
-  decision.two_edit_penalty = 2000;
+  const SentenceTypoDecision decision = limits.decision;
 
   Segment* top_segment = segments_.mutable_conversion_segment(0);
   if (top_segment->candidates_size() == 0) {
@@ -1500,16 +1778,18 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
   // Mozlumi: fixes the user taught by typing the input again
   // (TypoSelfFixStore, learned by the session). They are offered first, even
   // when the typed text converts naturally (一寸 for "issunn" meant as 一瞬).
-  constexpr size_t kMaxLearnedFixes = 2;
+  const size_t max_learned_fixes = limits.max_learned_fixes;
   const bool use_learned_typos = CanUseLearnedTypos(*config_, *request_);
   const bool learn_typos =
       CanLearnTypos(*config_, *request_, context, composer);
   const std::string typed_value = SentenceValue(segments_);
   std::vector<SentenceTypoCandidate> learned;
   std::vector<prediction::TypoSelfFixStore::Fix> self_fixes;
+  self_fix_offers_.clear();
+  self_fix_offer_raw_ = composer.GetRawString();
   if (use_learned_typos) {
     self_fixes = prediction::TypoSelfFixStore::Get()->FindFixes(
-        composer.GetRawString(), kMaxLearnedFixes);
+        composer.GetRawString(), max_learned_fixes);
   }
   for (const prediction::TypoSelfFixStore::Fix& f : self_fixes) {
     std::optional<SentenceTypoCandidate> c = ConvertSentenceTypoFix(
@@ -1525,6 +1805,7 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
     }
     c->edit = "learned";
     c->typo_cost = 0.5f;
+    self_fix_offers_.emplace_back(c->value, f.pattern);
     learned.push_back(std::move(*c));
   }
 
@@ -1534,7 +1815,7 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
       conversion_preferences_.use_history, options,
       use_learned_typos ? habits : nullptr);
   const std::vector<size_t> offers =
-      RankSentenceTypoOffers(analysis, decision, kMaxOffers);
+      RankSentenceTypoOffers(analysis, decision, max_offers);
 
   // Mozlumi: keep the best fixes (Mozc's offers among them) so that the
   // session can score them with Zenz and the context after the conversion
@@ -1632,6 +1913,11 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
     candidate->description = "補正";
     candidate->a11y_description.clear();
     candidate->display_value.clear();
+    // Mozlumi (Build 80): a copied candidate is not a もしかして
+    // (reading correction) candidate: no "→ ", no mark, no badge.
+    candidate->prefix.clear();
+    candidate->attributes &= ~converter::Attribute::SPELLING_CORRECTION;
+    candidate->mozlumi_misreading_correction.clear();
     top_segment->insert_candidate(
         std::min<int>(position, static_cast<int>(top_segment->candidates_size())),
         std::move(candidate));
@@ -1669,6 +1955,67 @@ void EngineConverter::MaybeLearnTypingCorrection(
   }
   prediction::TypoHabitStore::Get()->LearnCommitted(composer.GetRawString(),
                                                     candidate.key);
+  // Mozlumi (Build 84): an Enter fix of stray romaji (AddStrayRomajiFixes())
+  // is also remembered for the whole input, to be offered first the next
+  // time the same input is typed.
+  for (const auto& [key, romaji] : stray_fix_romaji_) {
+    if (key == candidate.key) {
+      prediction::TypoSelfFixStore::Get()->LearnWhole(composer.GetRawString(),
+                                                      romaji);
+      break;
+    }
+  }
+}
+
+void EngineConverter::MaybeLearnSelfFixFeedback(
+    const composer::Composer& composer, const commands::Context& context) {
+  if (self_fix_offers_.empty()) {
+    return;
+  }
+  const std::vector<std::pair<std::string, std::string>> offers =
+      std::move(self_fix_offers_);
+  self_fix_offers_.clear();
+  // Not after a partial commit or an edit (another raw input), and not where
+  // nothing is learned (see MaybeLearnTypingCorrection()).
+  if (!config_->use_typing_correction() ||
+      !CanLearnTypos(*config_, *request_, context, composer) ||
+      composer.GetRawString() != self_fix_offer_raw_) {
+    return;
+  }
+  // Build 92: only the fixes still among the corrections of the whole input
+  // are judged. A fix that is not there (skipped for a usual candidate of
+  // the same value, replaced with the fixes scored by Zenz, or gone after the
+  // segments were resized) is not forgotten for it.
+  std::vector<std::pair<std::string, std::string>> shown;
+  if (segments_.conversion_segments_size() > 0) {
+    const Segment& top_segment = segments_.conversion_segment(0);
+    const uint32_t span = segments_.conversion_segments_size();
+    for (const auto& offer : offers) {
+      for (size_t i = 0; i < top_segment.candidates_size(); ++i) {
+        const converter::Candidate& c = top_segment.candidate(i);
+        if (c.value == offer.first &&
+            (c.attributes & converter::Attribute::TYPING_CORRECTION) &&
+            c.effective_converted_segment_count() == span) {
+          shown.push_back(offer);
+          break;
+        }
+      }
+    }
+  }
+  const std::string& committed = result_.value();
+  std::vector<std::string> done;
+  for (const auto& [value, pattern] : shown) {
+    if (pattern.empty() ||
+        std::find(done.begin(), done.end(), pattern) != done.end()) {
+      continue;
+    }
+    done.push_back(pattern);
+    const bool chosen = std::any_of(
+        shown.begin(), shown.end(), [&](const auto& offer) {
+          return offer.second == pattern && offer.first == committed;
+        });
+    prediction::TypoSelfFixStore::Get()->Feedback(pattern, chosen);
+  }
 }
 
 std::vector<SentenceTypoFixForZenz>
@@ -1749,6 +2096,11 @@ int EngineConverter::ReplaceSentenceTypoFixes(
     candidate->description = choice.description;
     candidate->a11y_description.clear();
     candidate->display_value.clear();
+    // Mozlumi (Build 80): a copied candidate is not a もしかして
+    // (reading correction) candidate: no "→ ", no mark, no badge.
+    candidate->prefix.clear();
+    candidate->attributes &= ~converter::Attribute::SPELLING_CORRECTION;
+    candidate->mozlumi_misreading_correction.clear();
     top_segment->insert_candidate(
         std::min<int>(position,
                       static_cast<int>(top_segment->candidates_size())),
@@ -1828,15 +2180,25 @@ size_t EngineConverter::InsertExternalSegmentCandidates(
       candidate->proper_noun_spans.clear();
       // A copy of the top candidate: the AI word is not the user's learned
       // word nor a user dictionary word.
+      // Mozlumi (Build 76): nor is it the user's choice. It is not marked
+      // RERANKED, so committing it while it is the first candidate (Enter
+      // without choosing it) does not teach it to the conversion learning.
+      // When the user chooses it from the second place or below,
+      // Converter::CommitSegmentValueInternal() marks it RERANKED as usual.
       candidate->attributes &=
           ~(converter::Attribute::BEST_CANDIDATE |
             converter::Attribute::USER_SEGMENT_HISTORY_REWRITER |
             converter::Attribute::USER_HISTORY_PREDICTION |
-            converter::Attribute::USER_DICTIONARY);
-      candidate->attributes |= converter::Attribute::RERANKED;
+            converter::Attribute::USER_DICTIONARY |
+            converter::Attribute::RERANKED);
       candidate->description = std::string(description);
       candidate->a11y_description.clear();
       candidate->display_value.clear();
+      // Mozlumi (Build 80): a copied candidate is not a もしかして
+      // (reading correction) candidate: no "→ ", no mark, no badge.
+      candidate->prefix.clear();
+      candidate->attributes &= ~converter::Attribute::SPELLING_CORRECTION;
+      candidate->mozlumi_misreading_correction.clear();
       segment->insert_candidate(target, std::move(candidate));
       inserted_at = target;
     }
@@ -1880,9 +2242,13 @@ size_t EngineConverter::CountUserChosenTopSegments(
   if (!CheckState(CONVERSION)) {
     return 0;
   }
+  // Mozlumi (Build 80): a もしかして (reading correction) candidate on top is
+  // kept too. The AI does not know misreadings (そうさつ → 相殺) and would put
+  // a wrong word (捜査つ) first.
   constexpr uint32_t kUserChosen =
       converter::Attribute::USER_SEGMENT_HISTORY_REWRITER |
-      converter::Attribute::USER_DICTIONARY;
+      converter::Attribute::USER_DICTIONARY |
+      converter::Attribute::SPELLING_CORRECTION;
   size_t count = 0;
   for (const ExternalSegmentCandidate& item : candidates) {
     if (item.segment_index >= segments_.conversion_segments_size()) {
@@ -2102,6 +2468,8 @@ void EngineConverter::CommitSegmentsInternal(const composer::Composer& composer,
   DCHECK(segments_.conversion_segments_size() >= segments_to_commit);
   ResetResult();
   candidate_list_visible_ = false;
+  // Mozlumi (Build 92): the next segment is focused, not moved yet.
+  candidate_moved_ = false;
   *consumed_key_size = 0;
 
   // If the selected candidate on the first segment covers all conversion
@@ -2334,6 +2702,7 @@ bool EngineConverter::DeleteOrSuppressCandidate(std::optional<int> id) {
 void EngineConverter::SegmentFocusInternal(size_t index) {
   DCHECK(CheckState(PREDICTION | CONVERSION));
   candidate_list_visible_ = false;
+  candidate_moved_ = false;
   if (CheckState(PREDICTION)) {
     return;  // Do nothing.
   }
@@ -2390,6 +2759,7 @@ void EngineConverter::ResizeSegmentWidth(const composer::Composer& composer,
                                          int delta) {
   DCHECK(CheckState(PREDICTION | CONVERSION));
   candidate_list_visible_ = false;
+  candidate_moved_ = false;
   if (CheckState(PREDICTION)) {
     return;  // Do nothing.
   }
@@ -2493,6 +2863,7 @@ void EngineConverter::CandidateNext(const composer::Composer& composer) {
   MaybeExpandPrediction(composer);
   candidate_list_.MoveNext();
   candidate_list_visible_ = true;
+  candidate_moved_ = true;
   UpdateSelectedCandidateIndex();
   SegmentFocus();
 }
@@ -2503,6 +2874,7 @@ void EngineConverter::CandidateNextPage() {
 
   candidate_list_.MoveNextPage();
   candidate_list_visible_ = true;
+  candidate_moved_ = true;
   UpdateSelectedCandidateIndex();
   SegmentFocus();
 }
@@ -2513,6 +2885,7 @@ void EngineConverter::CandidatePrev() {
 
   candidate_list_.MovePrev();
   candidate_list_visible_ = true;
+  candidate_moved_ = true;
   UpdateSelectedCandidateIndex();
   SegmentFocus();
 }
@@ -2523,6 +2896,7 @@ void EngineConverter::CandidatePrevPage() {
 
   candidate_list_.MovePrevPage();
   candidate_list_visible_ = true;
+  candidate_moved_ = true;
   UpdateSelectedCandidateIndex();
   SegmentFocus();
 }
@@ -2558,11 +2932,24 @@ void EngineConverter::CandidateMoveToPageIndex(const size_t index) {
   SegmentFocus();
 }
 
+bool EngineConverter::IsCandidateShortcutWaitingForMove() const {
+  return CheckState(CONVERSION) &&
+         config_->candidate_shortcut_only_after_move() && !candidate_moved_;
+}
+
 bool EngineConverter::CandidateMoveToShortcut(const char shortcut) {
   DCHECK(CheckState(PREDICTION | CONVERSION));
 
   if (!candidate_list_visible_) {
     MOZC_VLOG(1) << "Candidate list is not displayed.";
+    return false;
+  }
+
+  // Mozlumi (Build 89): right after a conversion, the shortcut is typed as is
+  // (the session commits the conversion first) until the candidate is moved
+  // with Space or the arrow keys (candidate_shortcut_only_after_move).
+  if (IsCandidateShortcutWaitingForMove()) {
+    MOZC_VLOG(1) << "The candidate has not been moved since the conversion.";
     return false;
   }
 
@@ -2700,6 +3087,41 @@ bool EngineConverter::GetSelectedProperNounSpans(
   return !spans->empty();
 }
 
+namespace {
+
+// Mozlumi: the correct reading of one of Mozlumi's own misreading entries
+// among the conversion candidates (the focused segment first), or empty.
+absl::string_view FindMozlumiMisreadingCorrection(const Segments& segments,
+                                                  size_t focused_index) {
+  auto find_in = [](const Segment& segment) -> absl::string_view {
+    for (size_t i = 0; i < segment.candidates_size(); ++i) {
+      const converter::Candidate& candidate = segment.candidate(i);
+      if (!candidate.mozlumi_misreading_correction.empty()) {
+        return candidate.mozlumi_misreading_correction;
+      }
+    }
+    return "";
+  };
+  const size_t size = segments.conversion_segments_size();
+  if (focused_index < size) {
+    const absl::string_view correction =
+        find_in(segments.conversion_segment(focused_index));
+    if (!correction.empty()) {
+      return correction;
+    }
+  }
+  for (size_t i = 0; i < size; ++i) {
+    const absl::string_view correction =
+        find_in(segments.conversion_segment(i));
+    if (!correction.empty()) {
+      return correction;
+    }
+  }
+  return "";
+}
+
+}  // namespace
+
 void EngineConverter::FillOutput(const composer::Composer& composer,
                                  commands::Output* output) const {
   if (!output) {
@@ -2733,6 +3155,15 @@ void EngineConverter::FillOutput(const composer::Composer& composer,
     FillConversion(output->mutable_preedit());
     if (CheckState(CONVERSION) && typing_correction_offered_) {
       output->set_typing_correction_available(true);
+    }
+    // Mozlumi: one of Mozlumi's own misreading entries is a candidate. The
+    // conversion status badge shows its correct reading.
+    if (CheckState(CONVERSION)) {
+      const absl::string_view correction =
+          FindMozlumiMisreadingCorrection(segments_, segment_index_);
+      if (!correction.empty()) {
+        output->set_mozlumi_misreading_correction(std::string(correction));
+      }
     }
   }
   // Candidate list
@@ -2789,10 +3220,14 @@ void EngineConverter::ResetState() {
   sentence_typo_pool_.clear();
   sentence_typo_pool_key_.clear();
   sentence_typo_pool_can_learn_ = false;
+  stray_fix_romaji_.clear();
+  self_fix_offers_.clear();
+  self_fix_offer_raw_.clear();
   state_ = COMPOSITION;
   segment_index_ = 0;
   previous_suggestions_.clear();
   candidate_list_visible_ = false;
+  candidate_moved_ = false;
   candidate_list_.Clear();
   selected_candidate_indices_.clear();
   incognito_segments_.Clear();
@@ -3169,7 +3604,10 @@ void EngineConverter::FillCandidateWindow(
                               candidate_window);
 
   // Shortcut keys
-  if (CheckState(PREDICTION | CONVERSION)) {
+  // Mozlumi (Build 92): not shown while the number keys are typed as they are
+  // (candidate_shortcut_only_after_move, see CandidateMoveToShortcut()).
+  if (CheckState(PREDICTION | CONVERSION) &&
+      !IsCandidateShortcutWaitingForMove()) {
     output::FillShortcuts(GetCandidateShortcuts(selection_shortcut_),
                           candidate_window);
   }

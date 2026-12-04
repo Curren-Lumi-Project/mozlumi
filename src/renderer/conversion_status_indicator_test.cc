@@ -166,6 +166,49 @@ TEST(ConversionStatusIndicatorTest, TypoCandidateStatus) {
                                   config.conversion_status_indicator_style()),
             0x8e5cc4u);
 }
+TEST(ConversionStatusIndicatorTest, MisreadingCandidateStatus) {
+  auto out = PreeditOutput();
+  out.set_mozlumi_misreading_correction("そうさい");
+  EXPECT_EQ(ResolveConversionDisplayStatus(out),
+            ConversionDisplayStatus::kMisreadingCandidate);
+  EXPECT_EQ(
+      ConversionStatusHint(ConversionDisplayStatus::kMisreadingCandidate, out),
+      "そうさい");
+  // Mozlumi (Build 80): shown before the AI and typing correction badges.
+  out.set_typing_correction_available(true);
+  out.set_ai_candidate_available(true);
+  out.set_ai_candidate_hint("捜査つ");
+  EXPECT_EQ(ResolveConversionDisplayStatus(out),
+            ConversionDisplayStatus::kMisreadingCandidate);
+  out.set_ai_candidate_applied(true);
+  EXPECT_EQ(ResolveConversionDisplayStatus(out),
+            ConversionDisplayStatus::kMisreadingCandidate);
+  EXPECT_EQ(
+      ConversionStatusHint(ConversionDisplayStatus::kMisreadingCandidate, out),
+      "そうさい");
+  // Without it, the AI badge is shown as before.
+  out.clear_mozlumi_misreading_correction();
+  EXPECT_EQ(ResolveConversionDisplayStatus(out), ConversionDisplayStatus::kZenz);
+  out.set_ai_candidate_applied(false);
+  EXPECT_EQ(ResolveConversionDisplayStatus(out),
+            ConversionDisplayStatus::kAiCandidate);
+  EXPECT_EQ(ConversionStatusHint(ConversionDisplayStatus::kAiCandidate, out),
+            "捜査つ");
+  out.set_ai_candidate_available(false);
+  out.set_typing_correction_available(false);
+  out.set_mozlumi_misreading_correction("そうさい");
+  // Kept while the candidate list is open.
+  auto* candidates = out.mutable_candidate_window();
+  candidates->set_category(commands::CONVERSION);
+  candidates->add_candidate()->set_value("candidate");
+  candidates->set_focused_index(0);
+  EXPECT_FALSE(ShouldHideConversionStatusForCandidate(out, true));
+
+  config::Config config;
+  EXPECT_EQ(ConversionStatusColor(ConversionDisplayStatus::kMisreadingCandidate,
+                                  config.conversion_status_indicator_style()),
+            0x3a7bd5u);
+}
 TEST(ConversionStatusIndicatorTest, AutoAboveCompositionWithoutRuby) {
   config::Config::ConversionStatusIndicatorStyle style;
   Rect result;
@@ -244,6 +287,116 @@ TEST(ConversionStatusIndicatorTest, RubyPlacementWorksWithoutRubyWindow) {
       Rect(0, 0, 600, 400), Size(58, 24), false, style, &result));
   EXPECT_EQ(result.Left(), 125);
 }
+// Mozlumi (Build 86): beside the whole composition, not beside the anchor
+// character only.
+TEST(ConversionStatusIndicatorTest, BesideTheWholeCompositionOnOneLine) {
+  config::Config::ConversionStatusIndicatorStyle style;
+  style.set_placement(config::Config::CONVERSION_STATUS_RUBY_SIDE);
+  const Rect work(0, 0, 600, 400);
+  const Rect anchor(100, 100, 20, 22);
+  const ConversionStatusComposition composition = GetConversionStatusComposition(
+      anchor, Rect(100, 100, 20, 22), Rect(160, 100, 22, 22), work);
+  EXPECT_FALSE(composition.multiline);
+  EXPECT_EQ(composition.text.Left(), 100);
+  EXPECT_EQ(composition.text.Right(), 182);
+  EXPECT_EQ(composition.text.Top(), 100);
+  EXPECT_EQ(composition.text.Bottom(), 122);
+  Rect result;
+  ASSERT_TRUE(PlaceConversionStatusIndicator(composition.text, nullptr, nullptr,
+      work, Size(58, 24), false, style, &result));
+  EXPECT_EQ(result.Left(), 187);
+  // An anchor in the middle (a suggestion) is inside it.
+  const ConversionStatusComposition middle = GetConversionStatusComposition(
+      Rect(130, 100, 20, 22), Rect(100, 100, 20, 22), Rect(160, 100, 22, 22),
+      work);
+  EXPECT_EQ(middle.text.Left(), 100);
+  EXPECT_EQ(middle.text.Right(), 182);
+}
+TEST(ConversionStatusIndicatorTest, CompositionOnTwoLines) {
+  config::Config::ConversionStatusIndicatorStyle style;
+  const Rect work(0, 0, 600, 400);
+  const ConversionStatusComposition composition = GetConversionStatusComposition(
+      Rect(400, 100, 20, 22), Rect(400, 100, 20, 22), Rect(20, 130, 22, 22),
+      work);
+  ASSERT_TRUE(composition.multiline);
+  EXPECT_EQ(composition.text.Left(), 400);
+  EXPECT_EQ(composition.text.Right(), 600);
+  EXPECT_EQ(composition.lines.Left(), 0);
+  EXPECT_EQ(composition.lines.Right(), 600);
+  EXPECT_EQ(composition.lines.Top(), 100);
+  EXPECT_EQ(composition.lines.Bottom(), 152);
+  Rect result;
+  // Not beside it.
+  style.set_placement(config::Config::CONVERSION_STATUS_RUBY_SIDE);
+  EXPECT_FALSE(PlaceConversionStatusIndicator(composition.text, nullptr,
+      nullptr, work, Size(58, 24), false, style, &result,
+      &composition.lines));
+  // Above the first line.
+  style.set_placement(config::Config::CONVERSION_STATUS_AUTO);
+  ASSERT_TRUE(PlaceConversionStatusIndicator(composition.text, nullptr,
+      nullptr, work, Size(58, 24), false, style, &result,
+      &composition.lines));
+  EXPECT_EQ(result.Left(), 400);
+  EXPECT_EQ(result.Bottom(), 95);
+  // Below the last line.
+  style.set_placement(config::Config::CONVERSION_STATUS_PREEDIT_BELOW);
+  ASSERT_TRUE(PlaceConversionStatusIndicator(composition.text, nullptr,
+      nullptr, work, Size(58, 24), false, style, &result,
+      &composition.lines));
+  EXPECT_EQ(result.Left(), 400);
+  EXPECT_EQ(result.Top(), 157);
+}
+// Mozlumi (Build 92): "above" is above all the lines, as "below" is below
+// them.
+TEST(ConversionStatusIndicatorTest, AboveTheLinesOfTheComposition) {
+  config::Config::ConversionStatusIndicatorStyle style;
+  const Rect work(0, 0, 600, 400);
+  // The anchor is a little above the first line.
+  const ConversionStatusComposition composition = GetConversionStatusComposition(
+      Rect(400, 90, 20, 22), Rect(400, 100, 20, 22), Rect(20, 130, 22, 22),
+      work);
+  ASSERT_TRUE(composition.multiline);
+  EXPECT_EQ(composition.lines.Top(), 90);
+  Rect result;
+  style.set_placement(config::Config::CONVERSION_STATUS_AUTO);
+  ASSERT_TRUE(PlaceConversionStatusIndicator(composition.text, nullptr,
+      nullptr, work, Size(58, 24), false, style, &result,
+      &composition.lines));
+  EXPECT_EQ(result.Bottom(), 85);
+  style.set_placement(config::Config::CONVERSION_STATUS_PREEDIT_ABOVE);
+  ASSERT_TRUE(PlaceConversionStatusIndicator(composition.text, nullptr,
+      nullptr, work, Size(58, 24), false, style, &result,
+      &composition.lines));
+  EXPECT_EQ(result.Bottom(), 85);
+  style.set_placement(config::Config::CONVERSION_STATUS_RUBY_ABOVE);
+  ASSERT_TRUE(PlaceConversionStatusIndicator(composition.text, nullptr,
+      nullptr, work, Size(58, 24), false, style, &result,
+      &composition.lines));
+  EXPECT_EQ(result.Bottom(), 85);
+}
+
+// Mozlumi (Build 92): the first and the last characters that do not fit the
+// anchor are not used.
+TEST(ConversionStatusIndicatorTest, CompositionThatDoesNotFitTheAnchor) {
+  const Rect work(0, 0, 600, 400);
+  const Rect anchor(400, 100, 20, 22);
+  const auto expect_anchor_only = [&](const Rect& first, const Rect& last) {
+    const ConversionStatusComposition composition =
+        GetConversionStatusComposition(anchor, first, last, work);
+    EXPECT_FALSE(composition.multiline);
+    EXPECT_EQ(composition.text.Left(), anchor.Left());
+    EXPECT_EQ(composition.text.Top(), anchor.Top());
+    EXPECT_EQ(composition.text.Right(), anchor.Right());
+    EXPECT_EQ(composition.text.Bottom(), anchor.Bottom());
+  };
+  // Both at a corner of the screen, far from the anchor.
+  expect_anchor_only(Rect(0, 378, 20, 22), Rect(0, 378, 22, 22));
+  // The last one out of the screen.
+  expect_anchor_only(Rect(400, 100, 20, 22), Rect(20, 390, 22, 22));
+  // The last one above the first one.
+  expect_anchor_only(Rect(400, 130, 20, 22), Rect(20, 100, 22, 22));
+}
+
 TEST(ConversionStatusIndicatorTest, VerticalRubySideMeansBelowRuby) {
   config::Config::ConversionStatusIndicatorStyle style;
   style.set_placement(config::Config::CONVERSION_STATUS_RUBY_SIDE);

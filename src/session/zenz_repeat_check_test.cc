@@ -180,6 +180,25 @@ TEST(ZenzRepeatCheckTest, MaxChecks) {
   EXPECT_EQ(checks[1].left_context, "を");
 }
 
+// Mozlumi (Build 77): an AI answer that writes a kanji segment in kana only
+// is not put first.
+TEST(ZenzRepeatCheckTest, KanaOnlyAnswer) {
+  EXPECT_TRUE(IsZenzKanaOnlyAnswer("夜が", "ヨガ"));
+  EXPECT_TRUE(IsZenzKanaOnlyAnswer("明けた", "あけた"));
+  EXPECT_TRUE(IsZenzKanaOnlyAnswer("指す", "さす"));
+  EXPECT_TRUE(IsZenzKanaOnlyAnswer("買ってんだろうけど", "かってんだろうけど"));
+  EXPECT_TRUE(IsZenzKanaOnlyAnswer("後で", "あとで"));
+  // Some kanji is kept, or the normal conversion has no kanji.
+  EXPECT_FALSE(IsZenzKanaOnlyAnswer("日本を", "に本を"));
+  EXPECT_FALSE(IsZenzKanaOnlyAnswer("公開した", "後悔した"));
+  EXPECT_FALSE(IsZenzKanaOnlyAnswer("三年", "3年"));
+  EXPECT_FALSE(IsZenzKanaOnlyAnswer("かける", "駆ける"));
+  EXPECT_FALSE(IsZenzKanaOnlyAnswer("一位", "1位"));
+  // Not a change.
+  EXPECT_FALSE(IsZenzKanaOnlyAnswer("夜が", "夜が"));
+  EXPECT_FALSE(IsZenzKanaOnlyAnswer("夜が", ""));
+}
+
 }  // namespace
 }  // namespace session
 }  // namespace mozc

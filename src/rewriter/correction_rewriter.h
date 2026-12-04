@@ -60,16 +60,23 @@ class CorrectionRewriter : public RewriterInterface {
     return RewriterInterface::ALL;
   }
 
+  // Mozlumi: the correction of Mozlumi's own entries
+  // (mozlumi_reading_correction.tsv) starts with this marker in the data
+  // (gen_reading_correction_data.py). The marker is removed before use.
+  static constexpr absl::string_view kMozlumiCorrectionMarker = "\x1f";
+
  private:
   struct ReadingCorrectionItem {
     ReadingCorrectionItem(absl::string_view v, absl::string_view e,
-                          absl::string_view c)
-        : value(v), error(e), correction(c) {}
+                          absl::string_view c, bool m = false)
+        : value(v), error(e), correction(c), mozlumi(m) {}
 
     // ex. (value, error, correction) = ("雰囲気", "ふいんき", "ふんいき")
     absl::string_view value;
     absl::string_view error;
     absl::string_view correction;
+    // Mozlumi: one of Mozlumi's own entries.
+    bool mozlumi = false;
   };
 
   // Sets `candidate` fields from `item`.

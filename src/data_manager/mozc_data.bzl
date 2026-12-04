@@ -65,6 +65,7 @@ def mozc_dataset(
         zero_query_number_def,
         suggestion_filter_safe_def_srcs = [],
         usage_dict = None,
+        mozlumi_reading_correction_src = None,
         extra_data = []):
     """Macro for Mozc data set.
 
@@ -119,6 +120,8 @@ def mozc_dataset(
       pos_group_def: POS group definition file.
       pos_matcher_rule_def: POS matcher rule definition file.
       reading_correction_src: reading correction source file.
+      mozlumi_reading_correction_src: [Optional] Mozlumi's own reading
+        corrections (same format). The badge shows them separately.
       segmenter_def: segmenter definition file.
       segmenter_generator_srcs: C++ sources for segmenter code generator.
       single_kanji_src: single Kanji definition file.
@@ -503,9 +506,14 @@ def mozc_dataset(
         tools = ["//dictionary:gen_suffix_data"],
     )
 
+    # Mozlumi: Mozlumi's own reading corrections are merged into the same
+    # arrays (gen_reading_correction_data.py marks them).
+    mozlumi_reading_correction_srcs = (
+        [mozlumi_reading_correction_src] if mozlumi_reading_correction_src else []
+    )
     native.genrule(
         name = name + "@reading_correction",
-        srcs = [reading_correction_src],
+        srcs = [reading_correction_src] + mozlumi_reading_correction_srcs,
         outs = [
             "reading_correction_value.data",
             "reading_correction_error.data",
@@ -513,7 +521,11 @@ def mozc_dataset(
         ],
         cmd = (
             "$(location //rewriter:gen_reading_correction_data) " +
-            "--input=$< " +
+            "--input=$(location " + reading_correction_src + ") " +
+            "".join([
+                "--mozlumi_input=$(location " + s + ") "
+                for s in mozlumi_reading_correction_srcs
+            ]) +
             "--output_value_array=$(@D)/reading_correction_value.data " +
             "--output_error_array=$(@D)/reading_correction_error.data " +
             "--output_correction_array=$(@D)/reading_correction_correction.data"

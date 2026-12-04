@@ -79,6 +79,14 @@ message RendererCommand {
   // mode. Not set in the commands that only hide the windows.
   optional bool mozlumi_debug_log = 1002;
 
+  // Mozlumi macOS extension (Build 86): the first and the last characters of
+  // the composition, for placing the conversion status indicator off the
+  // whole composition (preedit_rectangle is one character). Set only in
+  // horizontal writing while the indicator is used, and only when the
+  // application answered for both.
+  optional Rectangle mozlumi_composition_first = 1003;
+  optional Rectangle mozlumi_composition_last = 1004;
+
   // An equivalent to IMECHARPOSITION in IMM32. (For Windows only)
   // TODO(yukawa): make a common candidate form format for all platforms.
   message CharacterPosition {
