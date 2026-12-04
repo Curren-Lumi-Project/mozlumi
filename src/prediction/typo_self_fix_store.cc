@@ -392,6 +392,9 @@ void TypoSelfFixStore::LoadLocked() {
       plain_lines.push_back(fields);
     }
   }
+  // Mozlumi (Build 93): closed before SaveLocked() below. On Windows, the file
+  // cannot be replaced (FileUtil::AtomicRename()) while it is open.
+  in.close();
   if (!has_salt) {
     // A file of Builds before 92, or a new file: the hashes of the plain
     // lines (none was saved with another salt).
