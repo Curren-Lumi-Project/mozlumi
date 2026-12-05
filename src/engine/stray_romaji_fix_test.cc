@@ -80,6 +80,20 @@ TEST(StrayRomajiFixTest, AlphabetWordPrefixLength) {
   EXPECT_EQ(AlphabetWordPrefixLength("あＰｉ"), 3);
   EXPECT_EQ(AlphabetWordPrefixLength("あPI"), 3);
   EXPECT_EQ(AlphabetWordPrefixLength("testです"), 0);  // no capital letter
+  // Build 95: the romaji left right after the word (full width) is not part
+  // of it.
+  EXPECT_EQ(AlphabetWordPrefixLength("まあChiFiｄから"), 7);
+  EXPECT_EQ(AlphabetWordPrefixLength("まあChiFiｓかな"), 7);
+  EXPECT_EQ(AlphabetWordPrefixLength("まあＣｈｉＦｉｄ"), 8);  // same width
+}
+
+TEST(StrayRomajiFixTest, HasLatinFrom) {
+  EXPECT_FALSE(HasLatinFrom("", 0));
+  EXPECT_FALSE(HasLatinFrom("まあChiFiだから", 7));
+  EXPECT_TRUE(HasLatinFrom("まあChiFiだから", 6));
+  EXPECT_TRUE(HasLatinFrom("まあChiFiｄから", 7));
+  EXPECT_TRUE(HasLatinFrom("まあChiFisかな", 7));
+  EXPECT_FALSE(HasLatinFrom("まあChiFi", 7));
 }
 
 TEST(StrayRomajiFixTest, HasLatinAfterAlphabetWords) {
@@ -109,6 +123,9 @@ TEST(StrayRomajiFixTest, StrayLettersAfterAlphabetWord) {
   // A stray letter before the word is not fixed (the part is kept).
   EXPECT_FALSE(HasStrayRomaji("あrだろうChiFiのはなし"));
   EXPECT_EQ(StrayRomajiLetters("あrだろうChiFiのはなし"), "");
+  // Build 95: a stray letter right after the word.
+  EXPECT_TRUE(HasStrayRomaji("まあChiFiｋらの"));
+  EXPECT_EQ(StrayRomajiLetters("まあChiFiｋらの"), "k");
 }
 
 TEST(StrayRomajiFixTest, MissedVowel) {

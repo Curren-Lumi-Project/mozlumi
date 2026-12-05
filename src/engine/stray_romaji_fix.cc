@@ -129,9 +129,13 @@ size_t AlphabetWordPrefixLength(absl::string_view text) {
       ++i;
       continue;
     }
+    // Build 95: one width only ("ChiFi" and the romaji left "ｋ" after it are
+    // two runs).
+    const bool full_width = cps[i] >= 0xFF00;
     size_t j = i;
     bool has_upper = false;
-    while (j < cps.size() && IsLatin(cps[j])) {
+    while (j < cps.size() && IsLatin(cps[j]) &&
+           (cps[j] >= 0xFF00) == full_width) {
       has_upper = has_upper || IsUpperLatin(cps[j]);
       ++j;
     }
@@ -143,14 +147,18 @@ size_t AlphabetWordPrefixLength(absl::string_view text) {
   return end;
 }
 
-bool HasLatinAfterAlphabetWords(absl::string_view text) {
+bool HasLatinFrom(absl::string_view text, size_t start) {
   const std::vector<char32_t> cps = DecodeUtf8(text);
-  for (size_t i = AlphabetWordPrefixLength(text); i < cps.size(); ++i) {
+  for (size_t i = start; i < cps.size(); ++i) {
     if (IsLatin(cps[i])) {
       return true;
     }
   }
   return false;
+}
+
+bool HasLatinAfterAlphabetWords(absl::string_view text) {
+  return HasLatinFrom(text, AlphabetWordPrefixLength(text));
 }
 
 std::string StrayRomajiLetters(absl::string_view preedit) {

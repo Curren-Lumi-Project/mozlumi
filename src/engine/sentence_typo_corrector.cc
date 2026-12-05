@@ -208,8 +208,7 @@ SentenceTypoAnalysis AnalyzeOneEdit(
   for (const prediction::RomanTypoCandidate& typo : generated) {
     std::optional<composer::Composer> retyped =
         RetypeComposer(composer, typo.romaji);
-    if (!retyped.has_value() ||
-        HasLatinAfterAlphabetWords(retyped->GetStringForPreedit())) {
+    if (!retyped.has_value() || HasLatinInRetypedPart(composer, *retyped)) {
       continue;
     }
     composer::Composer fixed = std::move(*retyped);
@@ -309,6 +308,12 @@ std::optional<composer::Composer> RetypeComposer(
   return fixed;
 }
 
+bool HasLatinInRetypedPart(const composer::Composer& composer,
+                           const composer::Composer& fixed) {
+  return HasLatinFrom(fixed.GetStringForPreedit(),
+                      AlphabetWordPrefixLength(composer.GetStringForPreedit()));
+}
+
 std::vector<prediction::RomanTypoCandidate> GenerateTypedRomajiTypos(
     absl::string_view raw, size_t min_length, size_t max_length) {
   auto is_romaji_letter = [](char c) {
@@ -361,8 +366,7 @@ std::optional<SentenceTypoCandidate> ConvertSentenceTypoFix(
     const config::Config& config, const commands::Context& context,
     bool use_history, const SentenceTypoOptions& options) {
   std::optional<composer::Composer> retyped = RetypeComposer(composer, romaji);
-  if (!retyped.has_value() ||
-      HasLatinAfterAlphabetWords(retyped->GetStringForPreedit())) {
+  if (!retyped.has_value() || HasLatinInRetypedPart(composer, *retyped)) {
     return std::nullopt;
   }
   const composer::Composer& fixed = *retyped;

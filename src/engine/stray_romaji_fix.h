@@ -36,11 +36,17 @@ bool HasStrayRomaji(absl::string_view preedit);
 std::string StrayRomajiLetters(absl::string_view preedit);
 
 // Mozlumi (Build 94): the length in characters of `text` up to the end of its
-// last word typed in the alphabet on purpose: a run of Latin letters (half or
-// full width) with a capital letter ("まあChiFiしじょう" -> 7). 0 when there is
-// none. The typo fixes keep this part as typed and change only what follows:
-// the romaji cannot be typed again with the switch back to kana.
+// last word typed in the alphabet on purpose: a run of Latin letters of the
+// same width (half or full) with a capital letter ("まあChiFiしじょう" -> 7).
+// 0 when there is none. The typo fixes keep this part as typed and change
+// only what follows: the romaji cannot be typed again with the switch back to
+// kana. Build 95: a letter of the other width right after the word is not
+// part of it (romaji left is shown in full width: "まあChiFiｋら" -> 7).
 size_t AlphabetWordPrefixLength(absl::string_view text);
+
+// Mozlumi (Build 95): whether `text` has Latin letters from the character
+// `start`.
+bool HasLatinFrom(absl::string_view text, size_t start);
 
 // Mozlumi (Build 94): whether `text` has Latin letters (romaji not turned
 // into kana) after AlphabetWordPrefixLength(text).

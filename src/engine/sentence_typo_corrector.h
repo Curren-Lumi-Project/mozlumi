@@ -149,6 +149,13 @@ std::optional<SentenceTypoCandidate> ConvertSentenceTypoFix(
 std::optional<composer::Composer> RetypeComposer(
     const composer::Composer& composer, absl::string_view romaji);
 
+// Mozlumi (Build 95): whether the part of `fixed` that RetypeComposer() typed
+// again still has Latin letters (romaji not turned into kana). The kept part
+// is measured on `composer`, the input before the fix: a letter left right
+// after the kept word ("まあChiFiｄから" for "dkara") is not part of it.
+bool HasLatinInRetypedPart(const composer::Composer& composer,
+                           const composer::Composer& fixed);
+
 // Mozlumi (Build 94): the one-key typos of `raw` of
 // prediction::GenerateRomanTypoCandidates(), also when `raw` has other keys
 // than romaji letters (a-z, '-'): capital letters, numbers, "," (、) and so

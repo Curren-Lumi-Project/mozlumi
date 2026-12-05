@@ -1241,7 +1241,10 @@ TEST_F(EngineConverterTest, OffersSentenceTypoFixAfterAlphabetWord) {
                                 Segments* segments) {
         const std::string key = request.composer().GetQueryForConversion();
         constexpr absl::string_view kNatural = "さかなをたべる";
-        const bool natural = key.ends_with(kNatural);
+        // Build 95: "sかなをたべる" (the "a" after "s" deleted) is natural
+        // here too; it must not be offered (romaji left after "ChiFi").
+        const bool natural =
+            key.ends_with(kNatural) || key.ends_with("かなをたべる");
         segments->Clear();
         Segment* segment = segments->add_segment();
         segment->set_key(key);
@@ -1249,8 +1252,9 @@ TEST_F(EngineConverterTest, OffersSentenceTypoFixAfterAlphabetWord) {
         candidate->key = key;
         candidate->content_key = key;
         candidate->value =
-            natural ? key.substr(0, key.size() - kNatural.size()) + "魚を食べる"
-                    : key;
+            key.ends_with(kNatural)
+                ? key.substr(0, key.size() - kNatural.size()) + "魚を食べる"
+                : key;
         candidate->content_value = candidate->value;
         candidate->cost = natural ? 1000 : 40000;
         return true;
@@ -1277,6 +1281,14 @@ TEST_F(EngineConverterTest, OffersSentenceTypoFixAfterAlphabetWord) {
   ASSERT_TRUE(output.has_candidate_window());
   EXPECT_EQ(output.candidate_window().candidate(1).annotation().description(),
             "補正");
+  // Build 95: no fix with romaji left right after "ChiFi".
+  for (int i = 0; i < output.candidate_window().candidate_size(); ++i) {
+    const std::string& value = output.candidate_window().candidate(i).value();
+    EXPECT_FALSE(absl::StrContains(value, "ChiFis") ||
+                 absl::StrContains(value, "ChiFiｓ") ||
+                 absl::StrContains(value, "ＣｈｉＦｉｓ"))
+        << value;
+  }
 }
 
 // Mozlumi (Build 94): the Enter fixes after a word typed in the alphabet
@@ -1301,7 +1313,13 @@ TEST_F(EngineConverterTest, EnterFixAfterAlphabetWord) {
             candidate->content_key = key;
             candidate->value = key;
             candidate->content_value = key;
-            candidate->cost = key.ends_with("だから") ? 1000 : 20000;
+            // Build 95: "ｄから" (the "a" after "d" deleted) is cheaper here;
+            // it must not be offered (romaji left after "ChiFi").
+            if (key.ends_with("ｄから") || key.ends_with("dから")) {
+              candidate->cost = 500;
+            } else {
+              candidate->cost = key.ends_with("だから") ? 1000 : 20000;
+            }
             return true;
           }));
   ASSERT_TRUE(converter.Convert(*composer_));
