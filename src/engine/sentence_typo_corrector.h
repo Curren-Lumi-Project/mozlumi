@@ -45,9 +45,11 @@
 #include <string>
 #include <vector>
 
+#include "absl/strings/string_view.h"
 #include "composer/composer.h"
 #include "converter/converter_interface.h"
 #include "converter/segments.h"
+#include "prediction/roman_typo_candidates.h"
 #include "prediction/typo_habit_store.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
@@ -136,6 +138,25 @@ std::optional<SentenceTypoCandidate> ConvertSentenceTypoFix(
     const std::string& romaji, const commands::Request& request,
     const config::Config& config, const commands::Context& context,
     bool use_history, const SentenceTypoOptions& options);
+
+// Mozlumi (Build 94): `composer` with its input typed again as `romaji`, a
+// fix of composer.GetRawString(). A word typed in the alphabet on purpose
+// (with a capital letter, "ChiFi") and what is before it cannot be typed
+// again from the romaji (the switch back to kana is not in it), so that part
+// is kept as it is (engine::AlphabetWordPrefixLength()) and only the romaji
+// after it is typed again. Returns nullopt when `romaji` changes the kept
+// part or the input cannot be typed again.
+std::optional<composer::Composer> RetypeComposer(
+    const composer::Composer& composer, absl::string_view romaji);
+
+// Mozlumi (Build 94): the one-key typos of `raw` of
+// prediction::GenerateRomanTypoCandidates(), also when `raw` has other keys
+// than romaji letters (a-z, '-'): capital letters, numbers, "," (、) and so
+// on. Each run of romaji letters is changed and the other keys are kept. For
+// romaji letters only, the same as
+// prediction::GenerateRomanTypoCandidates(raw, min_length, max_length).
+std::vector<prediction::RomanTypoCandidate> GenerateTypedRomajiTypos(
+    absl::string_view raw, size_t min_length, size_t max_length);
 
 // Returns the index of the chosen candidate, if any.
 std::optional<size_t> ChooseSentenceTypoFix(

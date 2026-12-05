@@ -174,5 +174,14 @@ bool IsZenzKanaOnlyAnswer(absl::string_view mozc_value,
          !Util::ContainsScriptType(ai_value, Util::KANJI);
 }
 
+bool IsZenzKanaOnlyAnswerKeptOut(absl::string_view key,
+                                 absl::string_view mozc_value,
+                                 absl::string_view ai_value, double margin) {
+  if (!IsZenzKanaOnlyAnswer(mozc_value, ai_value)) {
+    return false;
+  }
+  return ai_value != key || margin < kZenzKanaReadingPromoteMargin;
+}
+
 }  // namespace session
 }  // namespace mozc

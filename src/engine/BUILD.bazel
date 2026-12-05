@@ -635,6 +635,7 @@ mozc_cc_library(
     srcs = ["sentence_typo_corrector.cc"],
     hdrs = ["sentence_typo_corrector.h"],
     deps = [
+        ":stray_romaji_fix",
         "//base:util",
         "//base/strings:japanese",
         "//composer",
@@ -645,6 +646,8 @@ mozc_cc_library(
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "//request:conversion_request",
+        "//transliteration",
+        "@com_google_absl//absl/container:flat_hash_map",
         "@com_google_absl//absl/container:flat_hash_set",
         "@com_google_absl//absl/strings",
     ],

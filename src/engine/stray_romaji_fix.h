@@ -1,6 +1,7 @@
 #ifndef MOZC_ENGINE_STRAY_ROMAJI_FIX_H_
 #define MOZC_ENGINE_STRAY_ROMAJI_FIX_H_
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -25,10 +26,25 @@ namespace engine {
 // letters are only a trailing run of "w" (laughing, "くさｗｗ") and "おk" (OK)
 // at the end or before a character that is neither kana nor a letter
 // ("おk、", Build 86).
+// Mozlumi (Build 94): a word typed in the alphabet on purpose (a run of Latin
+// letters with a capital letter, "ChiFi", "PV") and what is before it are not
+// looked at: only the letters after the last such word count.
 bool HasStrayRomaji(absl::string_view preedit);
 
-// The lower-case Latin letters of `preedit` (half width), in order.
+// The lower-case Latin letters of `preedit` (half width), in order. Build 94:
+// only those after AlphabetWordPrefixLength(preedit).
 std::string StrayRomajiLetters(absl::string_view preedit);
+
+// Mozlumi (Build 94): the length in characters of `text` up to the end of its
+// last word typed in the alphabet on purpose: a run of Latin letters (half or
+// full width) with a capital letter ("まあChiFiしじょう" -> 7). 0 when there is
+// none. The typo fixes keep this part as typed and change only what follows:
+// the romaji cannot be typed again with the switch back to kana.
+size_t AlphabetWordPrefixLength(absl::string_view text);
+
+// Mozlumi (Build 94): whether `text` has Latin letters (romaji not turned
+// into kana) after AlphabetWordPrefixLength(text).
+bool HasLatinAfterAlphabetWords(absl::string_view text);
 
 struct StrayRomajiEdit {
   enum Type {

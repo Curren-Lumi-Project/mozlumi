@@ -1240,16 +1240,27 @@ void EngineConverter::AddTypingCorrectionCandidates(
   }
   // Only romaji input typed with the keyboard can be corrected.
   const std::string raw = composer.GetRawString();
+  const bool romaji_only = std::all_of(raw.begin(), raw.end(), [](char c) {
+    return (c >= 'a' && c <= 'z') || c == '-';
+  });
+  // Mozlumi (Build 94): input with other keys typed with the keyboard (a word
+  // in the alphabet such as "ChiFi", numbers, "、") is corrected too, by the
+  // sentence fixes, which keep those keys (GenerateTypedRomajiTypos(),
+  // RetypeComposer()). Until Build 93 such input was not corrected at all.
   if (raw.size() < 4 ||
-      !std::all_of(raw.begin(), raw.end(), [](char c) {
-        return (c >= 'a' && c <= 'z') || c == '-';
-      })) {
+      (!romaji_only && std::any_of(raw.begin(), raw.end(), [](char c) {
+        return c < 0x21 || c > 0x7E;
+      }))) {
     return;
   }
   if (AddDanglingRomajiFix(composer, context)) {
     return;
   }
   if (AddSentenceTypoFixes(composer, context)) {
+    return;
+  }
+  // The word fixes below are for romaji only.
+  if (!romaji_only) {
     return;
   }
   const std::string key = composer.GetQueryForConversion();
@@ -1714,11 +1725,14 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
     if (static_cast<size_t>(position) >= max_fixes) {
       break;
     }
-    composer::Composer fixed = composer;
-    fixed.EditErase();
-    fixed.SetInputMode(composer.GetInputMode());
-    fixed.InsertCharacter(s.romaji);
-    const std::string value = fixed.GetStringForSubmission();
+    // Mozlumi (Build 94): a word typed in the alphabet before the fix is kept
+    // (RetypeComposer()).
+    const std::optional<composer::Composer> fixed =
+        RetypeComposer(composer, s.romaji);
+    if (!fixed.has_value()) {
+      continue;
+    }
+    const std::string value = fixed->GetStringForSubmission();
     if (value.empty() ||
         std::find(values.begin(), values.end(), value) != values.end()) {
       continue;

@@ -66,6 +66,51 @@ TEST(StrayRomajiFixTest, StrayRomajiLetters) {
   EXPECT_EQ(StrayRomajiLetters("だから"), "");
 }
 
+// Mozlumi (Build 94): a word typed in the alphabet on purpose (with a capital
+// letter) is kept; the letters after it are looked at.
+TEST(StrayRomajiFixTest, AlphabetWordPrefixLength) {
+  EXPECT_EQ(AlphabetWordPrefixLength(""), 0);
+  EXPECT_EQ(AlphabetWordPrefixLength("だkら"), 0);
+  EXPECT_EQ(AlphabetWordPrefixLength("まあChiFiしじょう"), 7);
+  EXPECT_EQ(AlphabetWordPrefixLength(
+                "まあChiFiしじょうはすこしとくしゅなのもあrだろうけど"),
+            7);
+  EXPECT_EQ(AlphabetWordPrefixLength("13まんPVもあるの"), 6);
+  EXPECT_EQ(AlphabetWordPrefixLength("ＰＶとiPhoneのはなし"), 9);
+  EXPECT_EQ(AlphabetWordPrefixLength("あＰｉ"), 3);
+  EXPECT_EQ(AlphabetWordPrefixLength("あPI"), 3);
+  EXPECT_EQ(AlphabetWordPrefixLength("testです"), 0);  // no capital letter
+}
+
+TEST(StrayRomajiFixTest, HasLatinAfterAlphabetWords) {
+  EXPECT_FALSE(HasLatinAfterAlphabetWords(""));
+  EXPECT_FALSE(HasLatinAfterAlphabetWords("だから"));
+  EXPECT_TRUE(HasLatinAfterAlphabetWords("だｋら"));
+  EXPECT_FALSE(HasLatinAfterAlphabetWords("まあChiFiしじょう"));
+  EXPECT_TRUE(HasLatinAfterAlphabetWords("まあChiFiしじょうのもあrだろう"));
+  EXPECT_TRUE(HasLatinAfterAlphabetWords("あrだろうChiFiのはなしｋ"));
+  EXPECT_FALSE(HasLatinAfterAlphabetWords("あrだろうChiFi"));  // before it
+}
+
+TEST(StrayRomajiFixTest, StrayLettersAfterAlphabetWord) {
+  // The user's typo (2026-12-05): "aru" typed "ar" after "ChiFi".
+  EXPECT_TRUE(
+      HasStrayRomaji("まあChiFiしじょうはすこしとくしゅなのもあrだろうけど"));
+  EXPECT_EQ(StrayRomajiLetters(
+                "まあChiFiしじょうはすこしとくしゅなのもあrだろうけど"),
+            "r");
+  EXPECT_TRUE(HasStrayRomaji("13まんPVもあrの"));
+  EXPECT_EQ(StrayRomajiLetters("13まんPVもあrの"), "r");
+  // Nothing after the word, or only letters typed on purpose.
+  EXPECT_FALSE(HasStrayRomaji("まあChiFi"));
+  EXPECT_FALSE(HasStrayRomaji("まあChiFiしじょう"));
+  EXPECT_FALSE(HasStrayRomaji("ChiFiしじょうｗ"));
+  EXPECT_FALSE(HasStrayRomaji("ChiFiしじょう、おk"));
+  // A stray letter before the word is not fixed (the part is kept).
+  EXPECT_FALSE(HasStrayRomaji("あrだろうChiFiのはなし"));
+  EXPECT_EQ(StrayRomajiLetters("あrだろうChiFiのはなし"), "");
+}
+
 TEST(StrayRomajiFixTest, MissedVowel) {
   const std::vector<StrayRomajiEdit> edits =
       GenerateStrayRomajiEdits("dakra", "k");
