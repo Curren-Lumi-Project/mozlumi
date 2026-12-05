@@ -8798,7 +8798,9 @@ bool Session::ApplyAiRank(commands::Command* command) {
   // Mozlumi (Build 77): a segment written with kanji is not put first when the
   // AI writes it in kana only ("夜が明けた" -> "ヨガあけた", "指す" -> "さす").
   // The other changed segments are still promoted, and the AI answer stays a
-  // candidate.
+  // candidate. Build 94: unless the answer is the reading of the segment and
+  // the AI is very sure ("あるの通って" -> "あるのかよって",
+  // IsZenzKanaOnlyAnswerKeptOut()).
   size_t kana_kept = 0;
   to_promote.erase(
       std::remove_if(
@@ -8807,7 +8809,8 @@ bool Session::ApplyAiRank(commands::Command* command) {
             for (const ZenzRankPart& part : pending.parts) {
               if (part.segment_index == item.segment_index &&
                   part.key == item.key &&
-                  IsZenzKanaOnlyAnswer(part.mozc_value, item.value)) {
+                  IsZenzKanaOnlyAnswerKeptOut(part.key, part.mozc_value,
+                                              item.value, margin)) {
                 ++kana_kept;
                 return true;
               }

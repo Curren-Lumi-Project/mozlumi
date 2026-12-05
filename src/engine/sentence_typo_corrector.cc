@@ -37,7 +37,10 @@
 #include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/strings/match.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "base/strings/japanese.h"
 #include "base/util.h"
@@ -45,11 +48,13 @@
 #include "converter/candidate.h"
 #include "converter/converter_interface.h"
 #include "converter/segments.h"
+#include "engine/stray_romaji_fix.h"
 #include "prediction/roman_typo_candidates.h"
 #include "prediction/typo_habit_store.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "request/conversion_request.h"
+#include "transliteration/transliteration.h"
 
 namespace mozc {
 namespace engine {
@@ -64,17 +69,12 @@ bool IsLongVowelSpellingEdit(absl::string_view edit) {
   return edit == "s:uo" || edit == "s:ou" || edit == "s:ie" || edit == "s:ei";
 }
 
-bool ContainsLatin(absl::string_view s) {
-  const std::string half = japanese::FullWidthAsciiToHalfWidthAscii(s);
-  return std::any_of(half.begin(), half.end(), [](char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-  });
-}
-
 // How unlikely the conversion of a segment looks: its cost per character,
 // or a large value when romaji is left in it.
 int64_t SegmentBadness(const Segment& segment) {
-  if (ContainsLatin(segment.key())) {
+  // Mozlumi (Build 94): a word typed in the alphabet on purpose ("ChiFi") is
+  // not romaji left.
+  if (HasLatinAfterAlphabetWords(segment.key())) {
     return kAsciiBadness;
   }
   if (segment.candidates_size() == 0) {
@@ -183,9 +183,11 @@ SentenceTypoAnalysis AnalyzeOneEdit(
     return rank_of.back();
   };
 
+  // Mozlumi (Build 94): also with other keys in the input ("ChiFi", numbers,
+  // "、"). Until Build 93 the session did not correct such input at all.
   std::vector<prediction::RomanTypoCandidate> generated =
-      prediction::GenerateRomanTypoCandidates(raw, options.min_raw_length,
-                                              options.max_raw_length);
+      GenerateTypedRomajiTypos(raw, options.min_raw_length,
+                               options.max_raw_length);
   analysis.generated = generated.size();
   if (habits != nullptr) {
     for (prediction::RomanTypoCandidate& c : generated) {
@@ -204,13 +206,12 @@ SentenceTypoAnalysis AnalyzeOneEdit(
   std::vector<Pending> pending;
   absl::flat_hash_set<std::u32string> seen = {original_key};
   for (const prediction::RomanTypoCandidate& typo : generated) {
-    composer::Composer fixed = composer;
-    fixed.EditErase();
-    fixed.SetInputMode(composer.GetInputMode());
-    fixed.InsertCharacter(typo.romaji);
-    if (ContainsLatin(fixed.GetStringForPreedit())) {
+    std::optional<composer::Composer> retyped =
+        RetypeComposer(composer, typo.romaji);
+    if (!retyped.has_value() || HasLatinInRetypedPart(composer, *retyped)) {
       continue;
     }
+    composer::Composer fixed = std::move(*retyped);
     std::string key = fixed.GetQueryForConversion();
     std::u32string key32 = Util::Utf8ToUtf32(key);
     if (key32.empty() || !seen.insert(key32).second) {
@@ -273,18 +274,102 @@ SentenceTypoAnalysis AnalyzeOneEdit(
 
 }  // namespace
 
+std::optional<composer::Composer> RetypeComposer(
+    const composer::Composer& composer, absl::string_view romaji) {
+  const size_t kept = AlphabetWordPrefixLength(composer.GetStringForPreedit());
+  if (kept == 0) {
+    composer::Composer fixed = composer;
+    fixed.EditErase();
+    fixed.SetInputMode(composer.GetInputMode());
+    fixed.InsertCharacter(std::string(romaji));
+    return fixed;
+  }
+  // Mozlumi (Build 94): the part up to the last word typed in the alphabet
+  // is kept; the romaji after it is typed again in hiragana.
+  const size_t length = composer.GetLength();
+  if (kept >= length || composer.GetInputMode() != transliteration::HIRAGANA) {
+    return std::nullopt;
+  }
+  const std::string raw = composer.GetRawString();
+  const std::string tail = composer.GetRawSubString(kept, length - kept);
+  if (tail.empty() || !absl::EndsWith(raw, tail)) {
+    return std::nullopt;
+  }
+  const absl::string_view prefix =
+      absl::string_view(raw).substr(0, raw.size() - tail.size());
+  if (!absl::StartsWith(romaji, prefix) || romaji.size() == prefix.size()) {
+    return std::nullopt;
+  }
+  composer::Composer fixed = composer;
+  fixed.DeleteRange(kept, length - kept);
+  fixed.MoveCursorToEnd();
+  fixed.SetInputMode(transliteration::HIRAGANA);
+  fixed.InsertCharacter(std::string(romaji.substr(prefix.size())));
+  return fixed;
+}
+
+bool HasLatinInRetypedPart(const composer::Composer& composer,
+                           const composer::Composer& fixed) {
+  return HasLatinFrom(fixed.GetStringForPreedit(),
+                      AlphabetWordPrefixLength(composer.GetStringForPreedit()));
+}
+
+std::vector<prediction::RomanTypoCandidate> GenerateTypedRomajiTypos(
+    absl::string_view raw, size_t min_length, size_t max_length) {
+  auto is_romaji_letter = [](char c) {
+    return (c >= 'a' && c <= 'z') || c == '-';
+  };
+  if (std::all_of(raw.begin(), raw.end(), is_romaji_letter)) {
+    return prediction::GenerateRomanTypoCandidates(raw, min_length, max_length);
+  }
+  if (raw.size() < min_length || raw.size() > max_length ||
+      std::any_of(raw.begin(), raw.end(),
+                  [](char c) { return c < 0x21 || c > 0x7E; })) {
+    return {};
+  }
+  std::vector<prediction::RomanTypoCandidate> result;
+  absl::flat_hash_map<std::string, size_t> index;  // romaji -> in result
+  size_t i = 0;
+  while (i < raw.size()) {
+    if (!is_romaji_letter(raw[i])) {
+      ++i;
+      continue;
+    }
+    size_t j = i;
+    while (j < raw.size() && is_romaji_letter(raw[j])) {
+      ++j;
+    }
+    for (prediction::RomanTypoCandidate& c :
+         prediction::GenerateRomanTypoCandidates(raw.substr(i, j - i),
+                                                 /*min_length=*/1,
+                                                 max_length)) {
+      c.romaji = absl::StrCat(raw.substr(0, i), c.romaji, raw.substr(j));
+      const auto [it, inserted] = index.emplace(c.romaji, result.size());
+      if (inserted) {
+        result.push_back(std::move(c));
+      } else if (c.cost < result[it->second].cost) {
+        result[it->second] = std::move(c);
+      }
+    }
+    i = j;
+  }
+  std::stable_sort(
+      result.begin(), result.end(),
+      [](const prediction::RomanTypoCandidate& a,
+         const prediction::RomanTypoCandidate& b) { return a.cost < b.cost; });
+  return result;
+}
+
 std::optional<SentenceTypoCandidate> ConvertSentenceTypoFix(
     const ConverterInterface& converter, const composer::Composer& composer,
     const std::string& romaji, const commands::Request& request,
     const config::Config& config, const commands::Context& context,
     bool use_history, const SentenceTypoOptions& options) {
-  composer::Composer fixed = composer;
-  fixed.EditErase();
-  fixed.SetInputMode(composer.GetInputMode());
-  fixed.InsertCharacter(romaji);
-  if (ContainsLatin(fixed.GetStringForPreedit())) {
+  std::optional<composer::Composer> retyped = RetypeComposer(composer, romaji);
+  if (!retyped.has_value() || HasLatinInRetypedPart(composer, *retyped)) {
     return std::nullopt;
   }
+  const composer::Composer& fixed = *retyped;
   Segments segments;
   if (!Convert(converter, fixed, request, config, context, use_history,
                options, &segments)) {
@@ -344,10 +429,12 @@ SentenceTypoAnalysis AnalyzeSentenceTypos(
   for (const auto& [score, index] : seeds) {
     // Copy: analysis.candidates is not modified until the end.
     const SentenceTypoCandidate seed = analysis.candidates[index];
-    composer::Composer seed_composer = composer;
-    seed_composer.EditErase();
-    seed_composer.SetInputMode(composer.GetInputMode());
-    seed_composer.InsertCharacter(seed.romaji);
+    std::optional<composer::Composer> retyped =
+        RetypeComposer(composer, seed.romaji);
+    if (!retyped.has_value()) {
+      continue;
+    }
+    const composer::Composer& seed_composer = *retyped;
     // The seed was converted in the first round.
     const SentenceTypoAnalysis next =
         AnalyzeOneEdit(converter, seed_composer, converted[index], request,

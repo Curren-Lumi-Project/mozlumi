@@ -46,6 +46,7 @@
 #include <vector>
 
 #include "absl/log/check.h"
+#include "absl/strings/match.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "base/util.h"
@@ -1213,6 +1214,125 @@ TEST_F(EngineConverterTest, OffersSentenceTypoFixSecond) {
   ASSERT_TRUE(output.has_candidate_window());
   EXPECT_EQ(output.candidate_window().candidate(1).annotation().description(),
             "補正");
+}
+
+// Mozlumi (Build 94): input with a word typed in the alphabet ("まあChiFi" and
+// then kana) is corrected too; until Build 93 it was not corrected at all. The
+// word is kept, and the romaji after it is fixed.
+TEST_F(EngineConverterTest, OffersSentenceTypoFixAfterAlphabetWord) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  composer_->InsertCharacter("maa");
+  composer_->SetInputMode(transliteration::HALF_ASCII);
+  composer_->InsertCharacter("ChiFi");
+  composer_->SetInputMode(transliteration::HIRAGANA);
+  // "さかなをたべる" with "w" typed as the neighbor "e".
+  composer_->InsertCharacter("sakanaeotaberu");
+  const std::string preedit = composer_->GetStringForPreedit();
+  ASSERT_TRUE(absl::StrContains(preedit, "ChiFi") ||
+              absl::StrContains(preedit, "ＣｈｉＦｉ"))
+      << preedit;
+  ASSERT_TRUE(preedit.ends_with("さかなえおたべる")) << preedit;
+
+  // The mock converts any reading to itself; only the intended reading is
+  // natural (low cost).
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillRepeatedly(Invoke([](const ConversionRequest& request,
+                                Segments* segments) {
+        const std::string key = request.composer().GetQueryForConversion();
+        constexpr absl::string_view kNatural = "さかなをたべる";
+        // Build 95: "sかなをたべる" (the "a" after "s" deleted) is natural
+        // here too; it must not be offered (romaji left after "ChiFi").
+        const bool natural =
+            key.ends_with(kNatural) || key.ends_with("かなをたべる");
+        segments->Clear();
+        Segment* segment = segments->add_segment();
+        segment->set_key(key);
+        converter::Candidate* candidate = segment->add_candidate();
+        candidate->key = key;
+        candidate->content_key = key;
+        candidate->value =
+            key.ends_with(kNatural)
+                ? key.substr(0, key.size() - kNatural.size()) + "魚を食べる"
+                : key;
+        candidate->content_value = candidate->value;
+        candidate->cost = natural ? 1000 : 40000;
+        return true;
+      }));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  converter.AddTypingCorrectionCandidates(
+      *composer_, commands::Context::default_instance());
+  {
+    // The conversion itself is unchanged, and the badge is requested.
+    commands::Output output;
+    converter.FillOutput(*composer_, &output);
+    EXPECT_TRUE(
+        output.preedit().segment(0).value().ends_with("さかなえおたべる"));
+    EXPECT_TRUE(output.typing_correction_available());
+  }
+  converter.CandidateNext(*composer_);
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  const std::string fixed = output.preedit().segment(0).value();
+  EXPECT_TRUE(fixed.ends_with("魚を食べる")) << fixed;
+  EXPECT_TRUE(absl::StrContains(fixed, "ChiFi") ||
+              absl::StrContains(fixed, "ＣｈｉＦｉ"))
+      << fixed;
+  ASSERT_TRUE(output.has_candidate_window());
+  EXPECT_EQ(output.candidate_window().candidate(1).annotation().description(),
+            "補正");
+  // Build 95: no fix with romaji left right after "ChiFi".
+  for (int i = 0; i < output.candidate_window().candidate_size(); ++i) {
+    const std::string& value = output.candidate_window().candidate(i).value();
+    EXPECT_FALSE(absl::StrContains(value, "ChiFis") ||
+                 absl::StrContains(value, "ChiFiｓ") ||
+                 absl::StrContains(value, "ＣｈｉＦｉｓ"))
+        << value;
+  }
+}
+
+// Mozlumi (Build 94): the Enter fixes after a word typed in the alphabet
+// ("まあChiFiだkら"). Until Build 93 a capital letter turned them off.
+TEST_F(EngineConverterTest, EnterFixAfterAlphabetWord) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  composer_->InsertCharacter("maa");
+  composer_->SetInputMode(transliteration::HALF_ASCII);
+  composer_->InsertCharacter("ChiFi");
+  composer_->SetInputMode(transliteration::HIRAGANA);
+  composer_->InsertCharacter("dakra");
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillRepeatedly(
+          Invoke([](const ConversionRequest& request, Segments* segments) {
+            const std::string key = request.composer().GetQueryForConversion();
+            segments->Clear();
+            Segment* segment = segments->add_segment();
+            segment->set_key(key);
+            converter::Candidate* candidate = segment->add_candidate();
+            candidate->key = key;
+            candidate->content_key = key;
+            candidate->value = key;
+            candidate->content_value = key;
+            // Build 95: "ｄから" (the "a" after "d" deleted) is cheaper here;
+            // it must not be offered (romaji left after "ChiFi").
+            if (key.ends_with("ｄから") || key.ends_with("dから")) {
+              candidate->cost = 500;
+            } else {
+              candidate->cost = key.ends_with("だから") ? 1000 : 20000;
+            }
+            return true;
+          }));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  ASSERT_TRUE(converter.AddStrayRomajiFixes(
+      *composer_, commands::Context::default_instance()));
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  const std::string fixed = output.preedit().segment(0).value();
+  EXPECT_TRUE(fixed.starts_with("まあ")) << fixed;
+  EXPECT_TRUE(fixed.ends_with("だから")) << fixed;
+  EXPECT_TRUE(absl::StrContains(fixed, "ChiFi") ||
+              absl::StrContains(fixed, "ＣｈｉＦｉ"))
+      << fixed;
 }
 
 // Mozlumi: the fixes are kept for Zenz, and the session can replace them.

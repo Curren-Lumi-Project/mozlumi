@@ -199,6 +199,28 @@ TEST(ZenzRepeatCheckTest, KanaOnlyAnswer) {
   EXPECT_FALSE(IsZenzKanaOnlyAnswer("夜が", ""));
 }
 
+TEST(ZenzRepeatCheckTest, KanaOnlyAnswerKeptOut) {
+  // The reading itself, and the AI is sure (eval/kayo-20261205).
+  EXPECT_FALSE(
+      IsZenzKanaOnlyAnswerKeptOut("かよって", "通って", "かよって", 7.52));
+  EXPECT_FALSE(
+      IsZenzKanaOnlyAnswerKeptOut("かよって", "通って", "かよって", 3.0));
+  // Not sure enough.
+  EXPECT_TRUE(
+      IsZenzKanaOnlyAnswerKeptOut("かよって", "通って", "かよって", 2.99));
+  EXPECT_TRUE(IsZenzKanaOnlyAnswerKeptOut("さす", "指す", "さす", 1.45));
+  EXPECT_TRUE(IsZenzKanaOnlyAnswerKeptOut(
+      "かってんだろうけど", "買ってんだろうけど", "かってんだろうけど", 0.12));
+  // Not the reading (katakana).
+  EXPECT_TRUE(IsZenzKanaOnlyAnswerKeptOut("よがあけた", "夜が明けた",
+                                          "ヨガあけた", 6.46));
+  EXPECT_TRUE(IsZenzKanaOnlyAnswerKeptOut("よが", "夜が", "ヨガ", 10.0));
+  // Not a kana-only answer: not kept out here.
+  EXPECT_FALSE(
+      IsZenzKanaOnlyAnswerKeptOut("こうかいした", "公開した", "後悔した", 0.0));
+  EXPECT_FALSE(IsZenzKanaOnlyAnswerKeptOut("さんねん", "三年", "3年", 0.0));
+}
+
 }  // namespace
 }  // namespace session
 }  // namespace mozc

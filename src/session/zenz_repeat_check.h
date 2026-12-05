@@ -121,6 +121,24 @@ bool IsZenzSameWordAnswer(const ZenzSameWordCheck& check,
 bool IsZenzKanaOnlyAnswer(absl::string_view mozc_value,
                           absl::string_view ai_value);
 
+// Mozlumi (Build 94): the AI is sure enough (the whole AI conversion scores at
+// least this much higher) to put first a kana-only answer that is the reading
+// of the segment itself. Measured on eval/kayo-20261205 and the earlier
+// cases (168 sentences): "あるの通って" -> "あるのかよって" 7.52, "マジ通って"
+// -> "マジかよって" 11.81; the kana answers kept out were 1.45 or lower
+// ("指す" -> "さす").
+inline constexpr double kZenzKanaReadingPromoteMargin = 3.0;
+
+// Mozlumi (Build 94): true when the AI answer of a segment is kept out of the
+// first place: a kana-only answer (IsZenzKanaOnlyAnswer()), unless it is the
+// reading of the segment (`key`) itself and `margin` (the score difference of
+// the whole conversions) is at least kZenzKanaReadingPromoteMargin. "通って"
+// -> "かよって" (key "かよって") with 7.52 is put first; "夜が明けた" ->
+// "ヨガあけた" (key "よがあけた", 6.46) stays out.
+bool IsZenzKanaOnlyAnswerKeptOut(absl::string_view key,
+                                 absl::string_view mozc_value,
+                                 absl::string_view ai_value, double margin);
+
 }  // namespace session
 }  // namespace mozc
 

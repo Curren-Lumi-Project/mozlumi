@@ -69,6 +69,8 @@ bool IsUpperLatin(char32_t cp) {
 
 bool IsKana(char32_t cp) { return cp >= 0x3041 && cp <= 0x30FF; }
 
+bool IsLatin(char32_t cp) { return LowerLatin(cp) != 0 || IsUpperLatin(cp); }
+
 constexpr absl::string_view kQwertyRows[] = {"qwertyuiop", "asdfghjkl",
                                              "zxcvbnm"};
 
@@ -118,10 +120,52 @@ absl::string_view PunctuationNeighbors(char c) {
 
 }  // namespace
 
+size_t AlphabetWordPrefixLength(absl::string_view text) {
+  const std::vector<char32_t> cps = DecodeUtf8(text);
+  size_t end = 0;
+  size_t i = 0;
+  while (i < cps.size()) {
+    if (!IsLatin(cps[i])) {
+      ++i;
+      continue;
+    }
+    // Build 95: one width only ("ChiFi" and the romaji left "ｋ" after it are
+    // two runs).
+    const bool full_width = cps[i] >= 0xFF00;
+    size_t j = i;
+    bool has_upper = false;
+    while (j < cps.size() && IsLatin(cps[j]) &&
+           (cps[j] >= 0xFF00) == full_width) {
+      has_upper = has_upper || IsUpperLatin(cps[j]);
+      ++j;
+    }
+    if (has_upper) {
+      end = j;
+    }
+    i = j;
+  }
+  return end;
+}
+
+bool HasLatinFrom(absl::string_view text, size_t start) {
+  const std::vector<char32_t> cps = DecodeUtf8(text);
+  for (size_t i = start; i < cps.size(); ++i) {
+    if (IsLatin(cps[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool HasLatinAfterAlphabetWords(absl::string_view text) {
+  return HasLatinFrom(text, AlphabetWordPrefixLength(text));
+}
+
 std::string StrayRomajiLetters(absl::string_view preedit) {
+  const std::vector<char32_t> cps = DecodeUtf8(preedit);
   std::string letters;
-  for (const char32_t cp : DecodeUtf8(preedit)) {
-    if (const char c = LowerLatin(cp); c != 0) {
+  for (size_t i = AlphabetWordPrefixLength(preedit); i < cps.size(); ++i) {
+    if (const char c = LowerLatin(cps[i]); c != 0) {
       letters.push_back(c);
     }
   }
@@ -129,13 +173,17 @@ std::string StrayRomajiLetters(absl::string_view preedit) {
 }
 
 bool HasStrayRomaji(absl::string_view preedit) {
-  const std::vector<char32_t> cps = DecodeUtf8(preedit);
+  // Mozlumi (Build 94): only what follows the last word typed in the
+  // alphabet on purpose ("まあChiFiしじょう…もあrだろう"). Until Build 93, a
+  // capital letter anywhere turned the Enter fixes off.
+  const std::vector<char32_t> all = DecodeUtf8(preedit);
+  const std::vector<char32_t> cps(
+      all.begin() +
+          static_cast<std::ptrdiff_t>(AlphabetWordPrefixLength(preedit)),
+      all.end());
   bool has_kana = false;
   size_t letters = 0;
   for (const char32_t cp : cps) {
-    if (IsUpperLatin(cp)) {
-      return false;
-    }
     if (LowerLatin(cp) != 0) {
       ++letters;
     } else if (IsKana(cp)) {
