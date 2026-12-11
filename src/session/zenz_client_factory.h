@@ -27,6 +27,9 @@ std::unique_ptr<ZenzClient> CreateZenzClient();
 // requests fail at once), so that unit tests never talk to, or start, the
 // Zenz scorer of the Mozlumi installed on the machine.
 void SetZenzClientDisabledForTest(bool disabled);
+// Mozlumi (Build 97): whether SetZenzClientDisabledForTest(true) is in effect.
+// The AI warm-up (Session) does nothing then.
+bool IsZenzClientDisabledForTest();
 
 #if defined(__APPLE__) && TARGET_OS_OSX
 namespace internal {

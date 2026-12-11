@@ -141,6 +141,15 @@ class ZenzLiveCorrector {
   std::thread worker_;
 };
 
+// Mozlumi (Build 97): whether to wake the Zenz scorer with a small request
+// before the next AI request. The first AI request after about a minute
+// without one took 0.5-1.8 s instead of about 0.05 s (zenz_debug.log,
+// 2026-12-10/11), so a conversion was often committed before the AI answered.
+// `last_activity` is absl::InfinitePast() when the AI has not been used yet.
+// When the clock went back (`now` is before `last_activity`), it wakes too.
+bool ShouldWarmUpZenz(absl::Time now, absl::Time last_activity,
+                      absl::Duration idle);
+
 }  // namespace session
 }  // namespace mozc
 

@@ -140,6 +140,29 @@ void MozcLeftContextDebugOutput(absl::string_view message) {
 // from the config of the sessions.
 std::atomic<bool> g_zenz_debug_log_enabled{false};
 
+// Mozlumi (Build 97): when this process last sent the Zenz scorer a request
+// (Unix time in milliseconds, 0 = never). Shared by all the sessions, since
+// they share the scorer.
+std::atomic<int64_t> g_zenz_last_activity_unix_msec{0};
+
+// Mozlumi (Build 97): the warm-up (Session::MaybeWarmUpZenz) is sent when the
+// AI has not been used for this long. The first AI request after about a
+// minute was slow (1.3.6 Build 95/96, 2026-12-10/11); 30 s leaves room.
+constexpr absl::Duration kZenzWarmUpIdle = absl::Seconds(30);
+// The result of a warm-up is written to zenz_debug.log only within this time.
+constexpr absl::Duration kZenzWarmUpLogWindow = absl::Seconds(10);
+
+void MarkZenzActivity(absl::Time now) {
+  g_zenz_last_activity_unix_msec.store(absl::ToUnixMillis(now),
+                                       std::memory_order_relaxed);
+}
+
+absl::Time LastZenzActivity() {
+  const int64_t msec =
+      g_zenz_last_activity_unix_msec.load(std::memory_order_relaxed);
+  return msec == 0 ? absl::InfinitePast() : absl::FromUnixMillis(msec);
+}
+
 #if defined(_WIN32)
 std::wstring Utf8ToWideForZenzDebug(absl::string_view s) {
   if (s.empty()) {
@@ -8117,6 +8140,7 @@ void Session::MaybeScheduleAiCandidates(commands::Command* command) {
       ZenzRedactedTextStats("context", assembled_context.left.prompt_context)));
 
   EnsureZenzLiveCorrector()->Submit(std::move(request));
+  MarkZenzActivity(Clock::GetAbslTime());
   AttachAiCandidatesPollCallback(command);
 }
 
@@ -8598,6 +8622,7 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
       " context_source=",
       (zenz_context_from_recent_commit ? "recent_commit" : "app")));
   EnsureZenzLiveCorrector()->Submit(std::move(request));
+  MarkZenzActivity(Clock::GetAbslTime());
   AttachAiRankPollCallback(command);
 }
 
@@ -9156,6 +9181,7 @@ void Session::MaybeScheduleTypoZenz(commands::Command* command) {
       " context_reason=", assembled_context.left.reason,
       " context_source=", (zenz_context_from_recent_commit ? "recent_commit" : "app")));
   EnsureZenzLiveCorrector()->Submit(std::move(request));
+  MarkZenzActivity(Clock::GetAbslTime());
   AttachTypoZenzPollCallback(command);
 }
 
@@ -9269,6 +9295,77 @@ ZenzLiveCorrector* Session::EnsureZenzLiveCorrector() {
   return zenz_live_corrector_.get();
 }
 
+void Session::MaybeWarmUpZenz(const commands::KeyEvent& key) {
+  const absl::Time now = Clock::GetAbslTime();
+
+  // The result of the last warm-up, for zenz_debug.log only.
+  if (zenz_warmup_pending_ && zenz_warmup_corrector_ != nullptr) {
+    std::optional<ZenzLiveResponse> response =
+        zenz_warmup_corrector_->TakeResult(zenz_warmup_generation_);
+    if (response.has_value()) {
+      zenz_warmup_pending_ = false;
+      ZenzDebugOutput(absl::StrCat(
+          "[ai-warmup] result generation=", response->generation,
+          " ok=", ZenzBool(response->ok),
+          " latency_ms=", absl::ToInt64Milliseconds(response->latency),
+          " debug=", ZenzSafeDebugReason(response->debug)));
+    } else if (now - zenz_warmup_issued_at_ >= kZenzWarmUpLogWindow) {
+      zenz_warmup_pending_ = false;
+      ZenzDebugOutput(absl::StrCat("[ai-warmup] result generation=",
+                                   zenz_warmup_generation_,
+                                   " unknown reason=not_seen_in_time"));
+    }
+  }
+
+  const config::Config& config = context_->GetConfig();
+  if (!config.use_ai_conversion() || IsZenzClientDisabledForTest() ||
+      key.input_style() == commands::KeyEvent::DIRECT_INPUT ||
+      key.mode() == commands::HALF_ASCII ||
+      key.mode() == commands::FULL_ASCII ||
+      context_->composer().GetInputFieldType() ==
+          commands::Context::PASSWORD) {
+    return;
+  }
+  const absl::Time last_activity = LastZenzActivity();
+  if (!ShouldWarmUpZenz(now, last_activity, kZenzWarmUpIdle)) {
+    return;
+  }
+  MarkZenzActivity(now);
+
+  // A fixed one-character reading without any context: the warm-up carries
+  // nothing the user typed. The same prompt options as the AI candidates.
+  constexpr absl::string_view kWarmUpKey = "あ";
+  ZenzPromptOptions prompt_options;
+  prompt_options.profile = config.zenz_live_correction_profile();
+  prompt_options.topic = config.zenz_live_correction_topic();
+  prompt_options.style = config.zenz_live_correction_style();
+  prompt_options.settings = config.zenz_live_correction_settings();
+  ZenzPromptBuilder prompt_builder;
+
+  ZenzLiveRequest request;
+  request.generation = ++zenz_warmup_generation_;
+  request.key = std::string(kWarmUpKey);
+  request.prompt = prompt_builder.Build(kWarmUpKey, prompt_options);
+  request.reading_katakana = prompt_builder.HiraganaToKatakana(kWarmUpKey);
+  request.pipe_name = config.zenz_live_correction_pipe_name();
+  request.timeout_msec = kManualZenzConversionTimeoutMsec;
+  request.max_output_chars = 1;
+  request.issued_at = now;
+
+  zenz_warmup_pending_ = true;
+  zenz_warmup_issued_at_ = now;
+  ZenzDebugOutput(absl::StrCat(
+      "[ai-warmup] submit generation=", request.generation, " idle_s=",
+      last_activity == absl::InfinitePast()
+          ? std::string("never")
+          : absl::StrCat(absl::ToInt64Seconds(now - last_activity))));
+  if (zenz_warmup_corrector_ == nullptr) {
+    zenz_warmup_corrector_ =
+        std::make_unique<ZenzLiveCorrector>(CreateZenzClient());
+  }
+  zenz_warmup_corrector_->Submit(std::move(request));
+}
+
 bool Session::ApplyZenzLiveCorrection(commands::Command* command) {
   ZenzDebugOutput("[zenz] ApplyZenzLiveCorrection called");
   command->mutable_output()->set_consumed(true);
@@ -9332,6 +9429,7 @@ bool Session::AdvancePendingZenzLiveCorrection(
                                     pending_zenz_live_.right_context)));
 
     EnsureZenzLiveCorrector()->Submit(std::move(request));
+    MarkZenzActivity(Clock::GetAbslTime());
 
     bool result = true;
     if (refresh_output_on_submit) {
@@ -10218,6 +10316,9 @@ bool Session::InsertCharacter(commands::Command* command) {
   }
 
   const commands::KeyEvent& key = command->input().key();
+
+  // Mozlumi (Build 97): wake the AI when typing starts after a pause.
+  MaybeWarmUpZenz(key);
 
   // A cancel-to-composition Zenz comparison normally treats the next inserted
   // character as continued editing and neutralizes it. A configured

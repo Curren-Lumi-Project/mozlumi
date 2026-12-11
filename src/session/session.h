@@ -697,6 +697,13 @@ class Session {
   ZenzAdoptionPolicy zenz_adoption_policy_;
   ZenzFeedbackStore zenz_feedback_store_;
   std::unique_ptr<ZenzLiveCorrector> zenz_live_corrector_;
+  // Mozlumi (Build 97): wakes the Zenz scorer when typing starts after the AI
+  // has not been used for a while (MaybeWarmUpZenz). A separate worker, so
+  // that the requests of zenz_live_corrector_ are never replaced or cleared.
+  std::unique_ptr<ZenzLiveCorrector> zenz_warmup_corrector_;
+  uint32_t zenz_warmup_generation_ = 0;
+  bool zenz_warmup_pending_ = false;
+  absl::Time zenz_warmup_issued_at_;
 
   struct PendingLiveConversionUndoState {
     std::string pending_key;
@@ -916,6 +923,11 @@ class Session {
       mozc::commands::Command* command,
       absl::string_view debug);
   ZenzLiveCorrector* EnsureZenzLiveCorrector();
+  // Mozlumi (Build 97): when the AI has not been used for a while, sends the
+  // Zenz scorer a small request at the first typed character, so that the AI
+  // candidates after Space do not pay for waking it up. Also writes the
+  // result of the last warm-up to zenz_debug.log once it is ready.
+  void MaybeWarmUpZenz(const commands::KeyEvent& key);
 
   // Mozlumi: AI candidates.
   void MaybeScheduleAiCandidates(commands::Command* command);

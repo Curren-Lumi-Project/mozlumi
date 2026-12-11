@@ -108,6 +108,10 @@ void SetZenzClientDisabledForTest(bool disabled) {
   g_zenz_client_disabled_for_test.store(disabled);
 }
 
+bool IsZenzClientDisabledForTest() {
+  return g_zenz_client_disabled_for_test.load();
+}
+
 std::unique_ptr<ZenzClient> CreateZenzClient() {
   if (g_zenz_client_disabled_for_test.load()) {
     return nullptr;
