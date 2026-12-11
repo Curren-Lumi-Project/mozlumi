@@ -29,6 +29,8 @@
 
 #include "session/zenz_segment_projection.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -326,6 +328,60 @@ TEST(ZenzSegmentProjectionTest, RejectsMismatchedFullKey) {
       ProjectZenzValueToMozcSegments(baseline, "おおさか", "Tokyo");
 
   EXPECT_FALSE(projection.success);
+}
+
+// Mozlumi (Build 98): "ここまで｜つく｜りこんで｜みた" with the AI word
+// "作り込んで" over "つく｜りこんで".
+TEST(PlanZenzAggregateMergeTest, MergesOneSpan) {
+  const std::vector<std::string> keys = {"ここまで", "つく", "りこんで",
+                                         "みた"};
+  const std::vector<ZenzAggregateSpan> spans = {{1, {"つく", "りこんで"}}};
+  std::vector<uint8_t> sizes;
+  std::vector<size_t> index;
+  ASSERT_TRUE(PlanZenzAggregateMerge(keys, spans, &sizes, &index));
+  EXPECT_EQ(sizes, (std::vector<uint8_t>{4, 6, 2}));
+  EXPECT_EQ(index, (std::vector<size_t>{0, 1, 1, 2}));
+}
+
+TEST(PlanZenzAggregateMergeTest, MergesTwoSpansAndTheWhole) {
+  const std::vector<std::string> keys = {"か", "わるのが", "い", "るか"};
+  std::vector<uint8_t> sizes;
+  std::vector<size_t> index;
+  ASSERT_TRUE(PlanZenzAggregateMerge(
+      keys, {{0, {"か", "わるのが"}}, {2, {"い", "るか"}}}, &sizes, &index));
+  EXPECT_EQ(sizes, (std::vector<uint8_t>{5, 3}));
+  EXPECT_EQ(index, (std::vector<size_t>{0, 0, 1, 1}));
+
+  ASSERT_TRUE(PlanZenzAggregateMerge(
+      keys, {{0, {"か", "わるのが", "い", "るか"}}}, &sizes, &index));
+  EXPECT_EQ(sizes, (std::vector<uint8_t>{8}));
+  EXPECT_EQ(index, (std::vector<size_t>{0, 0, 0, 0}));
+}
+
+TEST(PlanZenzAggregateMergeTest, RefusesWhatDoesNotMatch) {
+  const std::vector<std::string> keys = {"ここまで", "つく", "りこんで",
+                                         "みた"};
+  std::vector<uint8_t> sizes;
+  std::vector<size_t> index;
+  // The segments changed.
+  EXPECT_FALSE(PlanZenzAggregateMerge(keys, {{1, {"つくり", "こんで"}}},
+                                      &sizes, &index));
+  // One segment only.
+  EXPECT_FALSE(
+      PlanZenzAggregateMerge(keys, {{1, {"つく"}}}, &sizes, &index));
+  // Past the end.
+  EXPECT_FALSE(PlanZenzAggregateMerge(keys, {{3, {"みた", "よ"}}}, &sizes,
+                                      &index));
+  // Overlapping.
+  EXPECT_FALSE(PlanZenzAggregateMerge(
+      keys, {{0, {"ここまで", "つく"}}, {1, {"つく", "りこんで"}}}, &sizes,
+      &index));
+  // Out of order.
+  EXPECT_FALSE(PlanZenzAggregateMerge(
+      keys, {{2, {"りこんで", "みた"}}, {0, {"ここまで", "つく"}}}, &sizes,
+      &index));
+  // Nothing to merge.
+  EXPECT_FALSE(PlanZenzAggregateMerge(keys, {}, &sizes, &index));
 }
 
 }  // namespace

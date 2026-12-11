@@ -202,6 +202,9 @@ class EngineConverter : public EngineConverterInterface {
       absl::string_view description, int position) override;
   size_t CountUserChosenTopSegments(
       absl::Span<const ExternalSegmentCandidate> candidates) const override;
+  bool ResizeConversionSegmentsForExternal(
+      const composer::Composer& composer,
+      absl::Span<const uint8_t> new_sizes) override;
   std::vector<SentenceTypoFixForZenz> GetSentenceTypoFixesForZenz(
       std::string* typed_key) const override;
   int ReplaceSentenceTypoFixes(

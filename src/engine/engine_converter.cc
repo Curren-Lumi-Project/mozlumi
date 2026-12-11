@@ -2279,6 +2279,63 @@ size_t EngineConverter::CountUserChosenTopSegments(
   return count;
 }
 
+bool EngineConverter::ResizeConversionSegmentsForExternal(
+    const composer::Composer& composer, absl::Span<const uint8_t> new_sizes) {
+  if (!CheckState(CONVERSION) || new_sizes.empty() || segment_index_ != 0 ||
+      candidate_moved_) {
+    return false;
+  }
+  const size_t segments_size = segments_.conversion_segments_size();
+  if (new_sizes.size() >= segments_size) {
+    return false;  // Nothing is made one.
+  }
+  for (const int index : selected_candidate_indices_) {
+    if (index != 0) {
+      return false;  // The user chose a candidate.
+    }
+  }
+  size_t total = 0;
+  for (size_t i = 0; i < segments_size; ++i) {
+    total += segments_.conversion_segment(i).key_len();
+  }
+  size_t new_total = 0;
+  for (const uint8_t size : new_sizes) {
+    if (size == 0) {
+      return false;
+    }
+    new_total += size;
+  }
+  if (new_total != total) {
+    return false;
+  }
+
+  DCHECK(request_);
+  DCHECK(config_);
+  const ConversionRequest conversion_request =
+      ConversionRequestBuilder()
+          .SetComposer(composer)
+          .SetRequestView(*request_)
+          .SetConfigView(*config_)
+          .SetRequestType(ConversionRequest::CONVERSION)
+          .Build();
+  Segments backup = segments_;
+  if (!converter_->ResizeSegments(&segments_, conversion_request, 0,
+                                  new_sizes) ||
+      segments_.conversion_segments_size() != new_sizes.size()) {
+    segments_ = std::move(backup);
+    return false;
+  }
+  // Not the user's boundary edit: UserBoundaryHistoryRewriter does not learn
+  // it when the conversion is committed.
+  segments_.set_resized(false);
+
+  ResetResult();
+  UpdateCandidateList();
+  selected_candidate_indices_.assign(segments_.conversion_segments_size(), 0);
+  UpdateSelectedCandidateIndex();
+  return true;
+}
+
 bool EngineConverter::ResolveExternalConversionSegments(
     absl::string_view key, absl::string_view value,
     const commands::Context& context,
