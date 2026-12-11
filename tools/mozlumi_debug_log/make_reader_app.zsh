@@ -9,15 +9,15 @@
 #
 #   zsh make_reader_app.zsh [folder for the text]
 #
-# The text goes to the folder (default: /Volumes/San1T/Mozlumi/debug-logs), or
-# next to the log file when the folder is not there. Run this again after
+# The text goes to the folder when it is given and exists, or next to the log
+# file otherwise. Run this again after
 # decrypt.swift changes.
 
 set -euo pipefail
 
 here=${0:A:h}
 key="$HOME/.mozlumi-developer/debug_log_private_key.p256"
-out_dir="${1:-/Volumes/San1T/Mozlumi/debug-logs}"
+out_dir="${1:-}"
 app="$HOME/Applications/Mozlumiの記録を読む.app"
 lsregister=/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister
 

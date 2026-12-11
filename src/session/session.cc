@@ -159,6 +159,11 @@ std::wstring Utf8ToWideForZenzDebug(absl::string_view s) {
 }
 
 void ZenzDebugOutput(absl::string_view message) {
+  // Mozlumi (Build 96): only in the debug mode, as on macOS. Other programs
+  // of the session can read OutputDebugString.
+  if (!g_zenz_debug_log_enabled.load(std::memory_order_relaxed)) {
+    return;
+  }
   std::wstring w = Utf8ToWideForZenzDebug(message);
   w.push_back(L'\n');
   ::OutputDebugStringW(w.c_str());
@@ -3641,7 +3646,6 @@ bool Session::SendKeyConversionState(commands::Command* command) {
           ? static_cast<int>(input_key.special_key())
           : -1,
       " has_key_code=", ZenzBool(input_key.has_key_code()),
-      " key_code=", input_key.has_key_code() ? input_key.key_code() : 0,
       " has_key_string=", ZenzBool(input_key.has_key_string()),
       " key_string_bytes=",
       input_key.has_key_string() ? input_key.key_string().size() : 0,
@@ -7046,8 +7050,7 @@ void Session::HandlePendingZenzFeedbackForKeyEvent(
       " has_key_string=", ZenzBool(key.has_key_string()),
       " key_string_bytes=",
       key.has_key_string() ? key.key_string().size() : 0,
-      " has_key_code=", ZenzBool(key.has_key_code()),
-      " key_code=", key.has_key_code() ? key.key_code() : 0));
+      " has_key_code=", ZenzBool(key.has_key_code())));
 
   ConfirmPendingZenzFeedback();
 }

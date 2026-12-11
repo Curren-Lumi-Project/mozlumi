@@ -486,7 +486,11 @@ size_t AtLeastCharsLen(InputIterator first, const InputIterator last,
   size_t i = 0;
   while (first != last && i < n) {
     ++i;
-    std::advance(first, OneCharLen(first));
+    // Mozlumi (Build 96): stop at |last| even when the last character is
+    // broken (OneCharLen() is read from its first byte).
+    for (size_t len = OneCharLen(first); len > 0 && first != last; --len) {
+      ++first;
+    }
   }
   return i;
 }

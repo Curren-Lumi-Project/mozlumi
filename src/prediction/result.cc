@@ -29,6 +29,8 @@
 
 #include "prediction/result.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <tuple>
@@ -56,8 +58,11 @@ bool ValueLess(absl::string_view lhs, absl::string_view rhs) {
       // If they're different, count the number of characters first.
       auto lhs_it = lhs.begin(), rhs_it = rhs.begin();
       while (lhs_it != lhs.end() && rhs_it != rhs.end()) {
-        lhs_it += strings::OneCharLen(*lhs_it);
-        rhs_it += strings::OneCharLen(*rhs_it);
+        // Mozlumi (Build 96): a broken last character must not go past end().
+        lhs_it += std::min<ptrdiff_t>(strings::OneCharLen(*lhs_it),
+                                      lhs.end() - lhs_it);
+        rhs_it += std::min<ptrdiff_t>(strings::OneCharLen(*rhs_it),
+                                      rhs.end() - rhs_it);
       }
       if (lhs_it == lhs.end() && rhs_it == rhs.end()) {
         // Same lengths, use the codepoint order.

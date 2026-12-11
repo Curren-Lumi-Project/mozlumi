@@ -79,6 +79,9 @@ TEST(UnicodeTest, AtLeastCharsLen) {
   EXPECT_EQ(AtLeastCharsLen("Mozc", 3), 3);
   EXPECT_EQ(AtLeastCharsLen("Mozc", 4), 4);
   EXPECT_EQ(AtLeastCharsLen("Mozc", 5), 4);
+  // Mozlumi (Build 96): a broken last character must not go past the end.
+  EXPECT_EQ(AtLeastCharsLen(absl::string_view("\xE3", 1), 5), 1);
+  EXPECT_EQ(AtLeastCharsLen(absl::string_view("a\xF0\x9F", 3), 5), 2);
 }
 
 TEST(UnicodeTest, FrontChar) {

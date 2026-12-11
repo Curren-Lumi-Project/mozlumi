@@ -214,7 +214,8 @@ progress_stop() {
 # download <url> <output> <expected size or 0>: shows the progress meanwhile.
 download() {
   local url=$1 output=$2 total=$3 size fraction
-  /usr/bin/curl -fsSL --max-time 900 -o "${output}" "${url}" &
+  /usr/bin/curl -fsSL --proto '=https' --proto-redir '=https' \
+    --max-time 900 -o "${output}" "${url}" &
   CURL_PID=$!
   while kill -0 "${CURL_PID}" 2>/dev/null; do
     size=$(/usr/bin/stat -f%z "${output}" 2>/dev/null) || size=0
@@ -248,12 +249,16 @@ json_value() {
   /usr/bin/plutil -extract "$2" raw -o - "$1" 2>/dev/null
 }
 
-# "1.2.1" and "9" -> "001002001009" (comparable as a string).
+# "1.2.1" and "9" -> "000001000002000001000000009" (comparable as a string).
+# Mozlumi (Build 96): every part has a fixed width (6 digits, the build 9), so
+# that Build 1000 still sorts after Build 999 (with 3 digits it did not).
 version_key() {
   local -a parts
   parts=("${(@s:.:)1}")
   (( ${#parts} == 3 )) || return 1
-  printf '%03d%03d%03d%03d' "${parts[1]}" "${parts[2]}" "${parts[3]}" "$2"
+  [[ "${parts[1]}" == <0-999999> && "${parts[2]}" == <0-999999> && \
+     "${parts[3]}" == <0-999999> && "$2" == <0-999999999> ]] || return 1
+  printf '%06d%06d%06d%09d' "${parts[1]}" "${parts[2]}" "${parts[3]}" "$2"
 }
 
 main() {
@@ -294,7 +299,8 @@ main() {
 
   WORK_DIR=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/mozlumi-update.XXXXXXXX") || return 1
   local json="${WORK_DIR}/latest.json"
-  if ! /usr/bin/curl -fsSL --max-time 30 \
+  if ! /usr/bin/curl -fsSL --proto '=https' --proto-redir '=https' \
+      --max-time 30 \
       -H 'Accept: application/vnd.github+json' \
       -A 'Mozlumi-Updater' -o "${json}" "${API_URL}"; then
     report 'アップデートを確認できませんでした。ネットワークの接続を確認してください。'
@@ -371,7 +377,8 @@ main() {
   [[ "${pkg_size}" == <-> ]] || pkg_size=0
   progress_start
   if ! download "${pkg_url}" "${pkg}" "${pkg_size}" || \
-     ! /usr/bin/curl -fsSL --max-time 60 -o "${sha}" "${sha_url}"; then
+     ! /usr/bin/curl -fsSL --proto '=https' --proto-redir '=https' \
+       --max-time 60 -o "${sha}" "${sha_url}"; then
     dialog 'ダウンロードに失敗しました。あとでもう一度お試しください。' 'OK' >/dev/null
     return 1
   fi

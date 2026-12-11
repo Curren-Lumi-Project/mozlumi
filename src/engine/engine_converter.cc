@@ -1862,9 +1862,9 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
         break;
       }
       const SentenceTypoCandidate& c = analysis.candidates[index];
-      const bool latin = std::any_of(c.key.begin(), c.key.end(), [](char ch) {
-        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
-      });
+      // Mozlumi (Build 96): words typed in the alphabet on purpose ("ChiFi",
+      // Build 94) may stay; only romaji left after them keeps a fix out.
+      const bool latin = HasLatinAfterAlphabetWords(c.key);
       if (c.key.empty() || c.value.empty() || latin || c.key == typed_key ||
           std::any_of(sentence_typo_pool_.begin(), sentence_typo_pool_.end(),
                       [&](const SentenceTypoFixForZenz& f) {

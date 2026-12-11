@@ -470,6 +470,19 @@ TEST(UtilTest, Utf8SubString2) {
   EXPECT_TRUE(result.empty());
 }
 
+// Mozlumi (Build 96): a broken last character must not go past the end.
+TEST(UtilTest, Utf8SubStringBrokenLastChar) {
+  const absl::string_view src("\xE3", 1);
+  EXPECT_TRUE(Util::Utf8SubString(src, 1).empty());
+  EXPECT_TRUE(Util::Utf8SubString(src, 5).empty());
+  EXPECT_EQ(Util::Utf8SubString(src, 0, 5), src);
+
+  const absl::string_view src2("\xE3\x81\x82\xE3", 4);  // "あ" + a broken byte
+  EXPECT_EQ(Util::Utf8SubString(src2, 1), absl::string_view("\xE3", 1));
+  EXPECT_TRUE(Util::Utf8SubString(src2, 2).empty());
+  EXPECT_EQ(Util::Utf8SubString(src2, 0, 2), src2);
+}
+
 TEST(UtilTest, Utf8SubString3) {
   const absl::string_view src = "私の名前は中野です";
   std::string result;

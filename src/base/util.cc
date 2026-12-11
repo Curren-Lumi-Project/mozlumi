@@ -579,7 +579,8 @@ absl::string_view Util::Utf8SubString(absl::string_view src, size_t start) {
   const char* begin = src.data();
   const char* end = begin + src.size();
   for (size_t i = 0; i < start && begin < end; ++i) {
-    begin += strings::OneCharLen(begin);
+    // Mozlumi (Build 96): a broken last character must not go past the end.
+    begin += std::min<ptrdiff_t>(strings::OneCharLen(begin), end - begin);
   }
   const size_t prefix_len = begin - src.data();
   return absl::string_view(begin, src.size() - prefix_len);
@@ -592,7 +593,8 @@ absl::string_view Util::Utf8SubString(absl::string_view src, size_t start,
   const char* substr_end = src.data();
   const char* const end = src.data() + src.size();
   while (l > 0 && substr_end < end) {
-    substr_end += strings::OneCharLen(substr_end);
+    substr_end +=
+        std::min<ptrdiff_t>(strings::OneCharLen(substr_end), end - substr_end);
     --l;
   }
   return absl::string_view(src.data(), substr_end - src.data());

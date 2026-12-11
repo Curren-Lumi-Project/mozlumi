@@ -3197,7 +3197,9 @@ std::wstring GetMozcToolExecutablePath() {
     return std::wstring();
   }
 
-  constexpr wchar_t kMozcToolFileName[] = L"mozc_tool.exe";
+  // Mozlumi (Build 96): the tool is installed as mozlumi_tool.exe
+  // (kMozcTool in base/const.h, installer_oss_64bit.wxs).
+  constexpr wchar_t kMozcToolFileName[] = L"mozlumi_tool.exe";
   const size_t separator = current_executable.find_last_of(L"\\/");
   const std::wstring current_file_name =
       separator == std::wstring::npos
@@ -3214,19 +3216,19 @@ std::wstring GetMozcToolExecutablePath() {
   }
 
   if (separator == std::wstring::npos) {
-    LOG(ERROR) << "Cannot resolve mozc_tool.exe path from current executable";
+    LOG(ERROR) << "Cannot resolve mozlumi_tool.exe path from current executable";
     return std::wstring();
   }
 
   const std::wstring current_dir = current_executable.substr(0, separator);
-  const std::wstring mozc_tool = current_dir + L"\\mozc_tool.exe";
+  const std::wstring mozc_tool = current_dir + L"\\" + kMozcToolFileName;
   const DWORD attributes = ::GetFileAttributesW(mozc_tool.c_str());
   if (attributes != INVALID_FILE_ATTRIBUTES &&
       (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
     return mozc_tool;
   }
 
-  LOG(ERROR) << "mozc_tool.exe is not found next to current executable";
+  LOG(ERROR) << "mozlumi_tool.exe is not found next to current executable";
   return std::wstring();
 }
 
