@@ -175,7 +175,9 @@ bool LruStorage::Clear() {
   if (mmap_.empty() || lru_list_.empty()) {
     return true;
   }
-  const size_t offset = sizeof(value_size_) + sizeof(size_) + sizeof(seed_);
+  // Mozlumi (Build 96): the header is 12 bytes in the file. The sizes of the
+  // members (size_t) gave 20 and left the first fingerprint.
+  const size_t offset = kFileHeaderSize;
   if (offset >= mmap_.size()) {  // should not happen
     return false;
   }
