@@ -556,6 +556,16 @@ class Session {
   // Mozlumi: compares the normal conversion and the AI conversion with Zenz
   // (Config.ai_candidate_auto_first). `prepared` is set by the AI candidates
   // and the request is submitted right after them.
+  // Mozlumi (Build 98): an AI word whose reading spans several conversion
+  // segments (an aggregate of the segment projection), e.g. "作り込んで" over
+  // "付く｜離婚で". It cannot be a candidate of one segment; when the AI rank
+  // puts the AI conversion first, the spanned segments are made one.
+  struct AiAggregate {
+    ZenzAggregateSpan span;
+    std::string key;
+    std::string mozc_value;
+    std::string ai_value;
+  };
   struct PendingAiRank {
     bool prepared = false;
     bool pending = false;
@@ -574,6 +584,9 @@ class Session {
     // jobs (the segment, Zenz's own answer) follow the repeat checks. When
     // nothing is changed, the two whole conversions are not sent.
     std::vector<ZenzSameWordCheck> same_checks;
+    // Mozlumi (Build 98): the AI words over several segments. With them, the
+    // two whole conversions are sent even when no single segment changed.
+    std::vector<AiAggregate> aggregates;
     absl::Time issued_at;
     uint32_t poll_count = 0;
   };
@@ -697,6 +710,13 @@ class Session {
   ZenzAdoptionPolicy zenz_adoption_policy_;
   ZenzFeedbackStore zenz_feedback_store_;
   std::unique_ptr<ZenzLiveCorrector> zenz_live_corrector_;
+  // Mozlumi (Build 97): wakes the Zenz scorer when typing starts after the AI
+  // has not been used for a while (MaybeWarmUpZenz). A separate worker, so
+  // that the requests of zenz_live_corrector_ are never replaced or cleared.
+  std::unique_ptr<ZenzLiveCorrector> zenz_warmup_corrector_;
+  uint32_t zenz_warmup_generation_ = 0;
+  bool zenz_warmup_pending_ = false;
+  absl::Time zenz_warmup_issued_at_;
 
   struct PendingLiveConversionUndoState {
     std::string pending_key;
@@ -916,6 +936,11 @@ class Session {
       mozc::commands::Command* command,
       absl::string_view debug);
   ZenzLiveCorrector* EnsureZenzLiveCorrector();
+  // Mozlumi (Build 97): when the AI has not been used for a while, sends the
+  // Zenz scorer a small request at the first typed character, so that the AI
+  // candidates after Space do not pay for waking it up. Also writes the
+  // result of the last warm-up to zenz_debug.log once it is ready.
+  void MaybeWarmUpZenz(const commands::KeyEvent& key);
 
   // Mozlumi: AI candidates.
   void MaybeScheduleAiCandidates(commands::Command* command);
@@ -934,6 +959,19 @@ class Session {
   // Mozlumi: Zenz compares the normal conversion and the AI conversion, and
   // the AI conversion becomes the top candidate when it is clearly more likely.
   void MaybeScheduleAiRank(commands::Command* command);
+  // Mozlumi (Build 98): the segments spanned by the AI words of `aggregates`,
+  // for CountUserChosenTopSegments().
+  static std::vector<engine::ExternalSegmentCandidate> AiAggregateSegments(
+      const std::vector<AiAggregate>& aggregates);
+  // Mozlumi (Build 98): when the AI conversion is put first, makes the
+  // segments spanned by each AI word of `aggregates` one segment, updates the
+  // segment indices of `to_promote` and adds the words to it. A kana-only
+  // word kept out (IsZenzKanaOnlyAnswerKeptOut) is counted in `kana_kept`.
+  // Returns the number of the words added.
+  size_t MergeAiAggregatesForPromotion(
+      const std::vector<AiAggregate>& aggregates, double margin,
+      std::vector<engine::ExternalSegmentCandidate>* to_promote,
+      size_t* kana_kept);
   bool ApplyAiRank(commands::Command* command);
   void AttachAiRankPollCallback(commands::Command* command) const;
   void ClearAiRank();

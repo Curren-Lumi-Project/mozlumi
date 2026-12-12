@@ -434,4 +434,56 @@ ZenzSegmentProjection ProjectZenzValueToMozcSegments(
   return result;
 }
 
+bool PlanZenzAggregateMerge(const std::vector<std::string>& current_keys,
+                            const std::vector<ZenzAggregateSpan>& spans,
+                            std::vector<uint8_t>* new_sizes,
+                            std::vector<size_t>* new_index) {
+  if (new_sizes == nullptr || new_index == nullptr) {
+    return false;
+  }
+  new_sizes->clear();
+  new_index->assign(current_keys.size(), 0);
+  if (spans.empty()) {
+    return false;
+  }
+  constexpr size_t kMaxSegmentChars = 255;
+  size_t next_span = 0;
+  size_t i = 0;
+  while (i < current_keys.size()) {
+    if (next_span < spans.size() && spans[next_span].segment_index < i) {
+      return false;  // Overlapping or out of order.
+    }
+    if (next_span < spans.size() && spans[next_span].segment_index == i) {
+      const ZenzAggregateSpan& span = spans[next_span];
+      const size_t count = span.segment_keys.size();
+      if (count < 2 || count > current_keys.size() - i) {
+        return false;
+      }
+      size_t chars = 0;
+      for (size_t k = 0; k < count; ++k) {
+        if (current_keys[i + k] != span.segment_keys[k]) {
+          return false;
+        }
+        chars += Util::CharsLen(current_keys[i + k]);
+        (*new_index)[i + k] = new_sizes->size();
+      }
+      if (chars == 0 || chars > kMaxSegmentChars) {
+        return false;
+      }
+      new_sizes->push_back(static_cast<uint8_t>(chars));
+      i += count;
+      ++next_span;
+      continue;
+    }
+    const size_t chars = Util::CharsLen(current_keys[i]);
+    if (chars == 0 || chars > kMaxSegmentChars) {
+      return false;
+    }
+    (*new_index)[i] = new_sizes->size();
+    new_sizes->push_back(static_cast<uint8_t>(chars));
+    ++i;
+  }
+  return next_span == spans.size();
+}
+
 }  // namespace mozc::session

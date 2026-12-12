@@ -128,5 +128,13 @@ void ZenzLiveCorrector::WorkerLoop() {
   }
 }
 
+bool ShouldWarmUpZenz(absl::Time now, absl::Time last_activity,
+                      absl::Duration idle) {
+  if (now < last_activity) {
+    return true;
+  }
+  return now - last_activity >= idle;
+}
+
 }  // namespace session
 }  // namespace mozc

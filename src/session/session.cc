@@ -140,6 +140,29 @@ void MozcLeftContextDebugOutput(absl::string_view message) {
 // from the config of the sessions.
 std::atomic<bool> g_zenz_debug_log_enabled{false};
 
+// Mozlumi (Build 97): when this process last sent the Zenz scorer a request
+// (Unix time in milliseconds, 0 = never). Shared by all the sessions, since
+// they share the scorer.
+std::atomic<int64_t> g_zenz_last_activity_unix_msec{0};
+
+// Mozlumi (Build 97): the warm-up (Session::MaybeWarmUpZenz) is sent when the
+// AI has not been used for this long. The first AI request after about a
+// minute was slow (1.3.6 Build 95/96, 2026-12-10/11); 30 s leaves room.
+constexpr absl::Duration kZenzWarmUpIdle = absl::Seconds(30);
+// The result of a warm-up is written to zenz_debug.log only within this time.
+constexpr absl::Duration kZenzWarmUpLogWindow = absl::Seconds(10);
+
+void MarkZenzActivity(absl::Time now) {
+  g_zenz_last_activity_unix_msec.store(absl::ToUnixMillis(now),
+                                       std::memory_order_relaxed);
+}
+
+absl::Time LastZenzActivity() {
+  const int64_t msec =
+      g_zenz_last_activity_unix_msec.load(std::memory_order_relaxed);
+  return msec == 0 ? absl::InfinitePast() : absl::FromUnixMillis(msec);
+}
+
 #if defined(_WIN32)
 std::wstring Utf8ToWideForZenzDebug(absl::string_view s) {
   if (s.empty()) {
@@ -8117,6 +8140,7 @@ void Session::MaybeScheduleAiCandidates(commands::Command* command) {
       ZenzRedactedTextStats("context", assembled_context.left.prompt_context)));
 
   EnsureZenzLiveCorrector()->Submit(std::move(request));
+  MarkZenzActivity(Clock::GetAbslTime());
   AttachAiCandidatesPollCallback(command);
 }
 
@@ -8309,6 +8333,8 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
   size_t segment_index = 0;
   size_t aggregates = 0;
   size_t changed_segments = 0;
+  // Mozlumi (Build 98): the changed aggregates, for the AI rank.
+  std::vector<AiAggregate> ai_aggregates;
   for (const ZenzProjectedSegment& segment : projection.segments) {
     rank_parts.push_back(
         {segment_index, segment.key, segment.mozc_value,
@@ -8316,6 +8342,16 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
          segment.boundary_known && segment.changed &&
              !segment.zenz_value.empty()});
     if (!segment.boundary_known) {
+      if (segment.changed && !segment.zenz_value.empty() &&
+          segment.baseline_keys.size() >= 2) {
+        AiAggregate aggregate;
+        aggregate.span.segment_index = segment_index;
+        aggregate.span.segment_keys = segment.baseline_keys;
+        aggregate.key = segment.key;
+        aggregate.mozc_value = segment.mozc_value;
+        aggregate.ai_value = segment.zenz_value;
+        ai_aggregates.push_back(std::move(aggregate));
+      }
       segment_index += std::max<size_t>(1, segment.baseline_keys.size());
       ++aggregates;
       continue;
@@ -8367,6 +8403,7 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
       pending_ai_rank_.ai_value = prefix.value;
       pending_ai_rank_.changed = std::move(changed_candidates);
       pending_ai_rank_.parts = std::move(rank_parts);
+      pending_ai_rank_.aggregates = ai_aggregates;
     }
   }
   // Mozlumi (Build 60): when the AI changes nothing that can be put first (it
@@ -8381,15 +8418,90 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
     pending_ai_rank_.ai_value = prefix.value;
     pending_ai_rank_.changed.clear();
     pending_ai_rank_.parts = std::move(rank_parts);
+    pending_ai_rank_.aggregates = ai_aggregates;
   }
   ZenzDebugOutput(absl::StrCat(
       "[ai-candidates] result agrees=", ZenzBool(agrees_with_mozc),
       " segments=", candidates.size(), " changed=", changed_segments,
       " applied=", inserted, " first=", ZenzBool(ai_first),
-      " skipped_aggregates=", aggregates, " ",
+      " skipped_aggregates=", aggregates,
+      " mergeable=", ai_aggregates.size(), " ",
       ZenzRedactedTextStats("value", prefix.value)));
   Output(command);
   return true;
+}
+
+std::vector<engine::ExternalSegmentCandidate> Session::AiAggregateSegments(
+    const std::vector<AiAggregate>& aggregates) {
+  std::vector<engine::ExternalSegmentCandidate> segments;
+  for (const AiAggregate& aggregate : aggregates) {
+    for (size_t k = 0; k < aggregate.span.segment_keys.size(); ++k) {
+      segments.push_back({aggregate.span.segment_index + k,
+                          aggregate.span.segment_keys[k], ""});
+    }
+  }
+  return segments;
+}
+
+size_t Session::MergeAiAggregatesForPromotion(
+    const std::vector<AiAggregate>& aggregates, const double margin,
+    std::vector<engine::ExternalSegmentCandidate>* to_promote,
+    size_t* kana_kept) {
+  // A kana-only word that would not be put first does not change the
+  // segments either.
+  std::vector<const AiAggregate*> usable;
+  for (const AiAggregate& aggregate : aggregates) {
+    if (IsZenzKanaOnlyAnswerKeptOut(aggregate.key, aggregate.mozc_value,
+                                    aggregate.ai_value, margin)) {
+      ++*kana_kept;
+      continue;
+    }
+    usable.push_back(&aggregate);
+  }
+  if (usable.empty()) {
+    return 0;
+  }
+  std::vector<ZenzAggregateSpan> spans;
+  spans.reserve(usable.size());
+  for (const AiAggregate* aggregate : usable) {
+    spans.push_back(aggregate->span);
+  }
+  std::vector<std::string> current_keys;
+  std::vector<uint8_t> new_sizes;
+  std::vector<size_t> new_index;
+  if (!context_->converter().GetConversionSegmentKeys(&current_keys) ||
+      !PlanZenzAggregateMerge(current_keys, spans, &new_sizes, &new_index)) {
+    ZenzDebugOutput("[ai-rank] merge skipped reason=segments_changed");
+    return 0;
+  }
+  if (!context_->mutable_converter()->ResizeConversionSegmentsForExternal(
+          context_->composer(), new_sizes)) {
+    ZenzDebugOutput("[ai-rank] merge skipped reason=not_resized");
+    return 0;
+  }
+
+  // The old segments now inside a merged segment lose their own items.
+  std::vector<bool> inside(current_keys.size(), false);
+  for (const ZenzAggregateSpan& span : spans) {
+    for (size_t k = 0; k < span.segment_keys.size(); ++k) {
+      inside[span.segment_index + k] = true;
+    }
+  }
+  std::vector<engine::ExternalSegmentCandidate> remapped;
+  for (const engine::ExternalSegmentCandidate& item : *to_promote) {
+    if (item.segment_index >= new_index.size() || inside[item.segment_index]) {
+      continue;
+    }
+    engine::ExternalSegmentCandidate moved = item;
+    moved.segment_index = new_index[item.segment_index];
+    remapped.push_back(std::move(moved));
+  }
+  for (const AiAggregate* aggregate : usable) {
+    remapped.push_back({new_index[aggregate->span.segment_index],
+                        aggregate->key, aggregate->ai_value});
+  }
+  *to_promote = std::move(remapped);
+  return usable.size();
 }
 
 void Session::ClearTypoZenz() { pending_typo_zenz_ = PendingTypoZenz(); }
@@ -8462,6 +8574,13 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
   // Mozlumi: the AI does not replace a word the user chose (learned or user
   // dictionary). Then the AI conversion is only offered as the 2nd candidate,
   // and the rank is not needed.
+  // Mozlumi (Build 98): an AI word over a segment the user chose is not put
+  // first either; the rest is judged as before.
+  if (!prepared.aggregates.empty() &&
+      context_->converter().CountUserChosenTopSegments(
+          AiAggregateSegments(prepared.aggregates)) > 0) {
+    prepared.aggregates.clear();
+  }
   const size_t user_kept =
       context_->converter().CountUserChosenTopSegments(prepared.changed);
   if (user_kept > 0) {
@@ -8501,7 +8620,7 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
   const std::string reading = absl::StrCat(
       prompt_builder.HiraganaToKatakana(prepared.key), kOutputBegin);
   std::vector<std::string> forced;
-  if (!prepared.changed.empty()) {
+  if (!prepared.changed.empty() || !prepared.aggregates.empty()) {
     forced.push_back(absl::StrCat(reading, prepared.mozc_value));
     forced.push_back(absl::StrCat(reading, prepared.ai_value));
   }
@@ -8592,12 +8711,14 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
   ZenzDebugOutput(absl::StrCat(
       "[ai-rank] submit generation=", request.generation,
       " changed=", pending_ai_rank_.changed.size(),
+      " aggregates=", pending_ai_rank_.aggregates.size(),
       " repeat_checks=", pending_ai_rank_.repeat_checks.size(),
       " same_checks=", pending_ai_rank_.same_checks.size(),
       " context_reason=", assembled_context.left.reason,
       " context_source=",
       (zenz_context_from_recent_commit ? "recent_commit" : "app")));
   EnsureZenzLiveCorrector()->Submit(std::move(request));
+  MarkZenzActivity(Clock::GetAbslTime());
   AttachAiRankPollCallback(command);
 }
 
@@ -8633,7 +8754,8 @@ bool Session::ApplyAiRank(commands::Command* command) {
   const size_t repeat_checks = pending.repeat_checks.size();
   const size_t same_checks = pending.same_checks.size();
   // The two whole conversions are sent only when the AI changes a segment.
-  const bool has_whole = !pending.changed.empty();
+  const bool has_whole =
+      !pending.changed.empty() || !pending.aggregates.empty();
   const size_t repeat_base = has_whole ? 2 : 0;
   const size_t same_base = repeat_base + 3 * repeat_checks;
   if (!response->ok || response->timeout ||
@@ -8821,6 +8943,16 @@ bool Session::ApplyAiRank(commands::Command* command) {
             return false;
           }),
       to_promote.end());
+  // Mozlumi (Build 98): an AI word whose reading spans several segments goes
+  // first too: the spanned segments are made one.
+  size_t merged = 0;
+  if (promote && user_kept == 0 && !pending.aggregates.empty() &&
+      !rank_config.ai_candidate_first() &&
+      context_->converter().CountUserChosenTopSegments(
+          AiAggregateSegments(pending.aggregates)) == 0) {
+    merged = MergeAiAggregatesForPromotion(pending.aggregates, margin,
+                                           &to_promote, &kana_kept);
+  }
   size_t promoted = 0;
   if (!to_promote.empty() && !rank_config.ai_candidate_first()) {
     promoted = context_->mutable_converter()->InsertExternalSegmentCandidates(
@@ -8845,6 +8977,7 @@ bool Session::ApplyAiRank(commands::Command* command) {
       same_checks > 0 ? absl::StrCat(" same_margins=", same_margins)
                       : std::string(),
       " kana_kept=", kana_kept,
+      " aggregates=", pending.aggregates.size(), " merged=", merged,
       " mozc_tail_chars=",
       has_whole ? Util::CharsLen(results[0].value) : size_t{0},
       " ai_tail_chars=",
@@ -9156,6 +9289,7 @@ void Session::MaybeScheduleTypoZenz(commands::Command* command) {
       " context_reason=", assembled_context.left.reason,
       " context_source=", (zenz_context_from_recent_commit ? "recent_commit" : "app")));
   EnsureZenzLiveCorrector()->Submit(std::move(request));
+  MarkZenzActivity(Clock::GetAbslTime());
   AttachTypoZenzPollCallback(command);
 }
 
@@ -9269,6 +9403,77 @@ ZenzLiveCorrector* Session::EnsureZenzLiveCorrector() {
   return zenz_live_corrector_.get();
 }
 
+void Session::MaybeWarmUpZenz(const commands::KeyEvent& key) {
+  const absl::Time now = Clock::GetAbslTime();
+
+  // The result of the last warm-up, for zenz_debug.log only.
+  if (zenz_warmup_pending_ && zenz_warmup_corrector_ != nullptr) {
+    std::optional<ZenzLiveResponse> response =
+        zenz_warmup_corrector_->TakeResult(zenz_warmup_generation_);
+    if (response.has_value()) {
+      zenz_warmup_pending_ = false;
+      ZenzDebugOutput(absl::StrCat(
+          "[ai-warmup] result generation=", response->generation,
+          " ok=", ZenzBool(response->ok),
+          " latency_ms=", absl::ToInt64Milliseconds(response->latency),
+          " debug=", ZenzSafeDebugReason(response->debug)));
+    } else if (now - zenz_warmup_issued_at_ >= kZenzWarmUpLogWindow) {
+      zenz_warmup_pending_ = false;
+      ZenzDebugOutput(absl::StrCat("[ai-warmup] result generation=",
+                                   zenz_warmup_generation_,
+                                   " unknown reason=not_seen_in_time"));
+    }
+  }
+
+  const config::Config& config = context_->GetConfig();
+  if (!config.use_ai_conversion() || IsZenzClientDisabledForTest() ||
+      key.input_style() == commands::KeyEvent::DIRECT_INPUT ||
+      key.mode() == commands::HALF_ASCII ||
+      key.mode() == commands::FULL_ASCII ||
+      context_->composer().GetInputFieldType() ==
+          commands::Context::PASSWORD) {
+    return;
+  }
+  const absl::Time last_activity = LastZenzActivity();
+  if (!ShouldWarmUpZenz(now, last_activity, kZenzWarmUpIdle)) {
+    return;
+  }
+  MarkZenzActivity(now);
+
+  // A fixed one-character reading without any context: the warm-up carries
+  // nothing the user typed. The same prompt options as the AI candidates.
+  constexpr absl::string_view kWarmUpKey = "あ";
+  ZenzPromptOptions prompt_options;
+  prompt_options.profile = config.zenz_live_correction_profile();
+  prompt_options.topic = config.zenz_live_correction_topic();
+  prompt_options.style = config.zenz_live_correction_style();
+  prompt_options.settings = config.zenz_live_correction_settings();
+  ZenzPromptBuilder prompt_builder;
+
+  ZenzLiveRequest request;
+  request.generation = ++zenz_warmup_generation_;
+  request.key = std::string(kWarmUpKey);
+  request.prompt = prompt_builder.Build(kWarmUpKey, prompt_options);
+  request.reading_katakana = prompt_builder.HiraganaToKatakana(kWarmUpKey);
+  request.pipe_name = config.zenz_live_correction_pipe_name();
+  request.timeout_msec = kManualZenzConversionTimeoutMsec;
+  request.max_output_chars = 1;
+  request.issued_at = now;
+
+  zenz_warmup_pending_ = true;
+  zenz_warmup_issued_at_ = now;
+  ZenzDebugOutput(absl::StrCat(
+      "[ai-warmup] submit generation=", request.generation, " idle_s=",
+      last_activity == absl::InfinitePast()
+          ? std::string("never")
+          : absl::StrCat(absl::ToInt64Seconds(now - last_activity))));
+  if (zenz_warmup_corrector_ == nullptr) {
+    zenz_warmup_corrector_ =
+        std::make_unique<ZenzLiveCorrector>(CreateZenzClient());
+  }
+  zenz_warmup_corrector_->Submit(std::move(request));
+}
+
 bool Session::ApplyZenzLiveCorrection(commands::Command* command) {
   ZenzDebugOutput("[zenz] ApplyZenzLiveCorrection called");
   command->mutable_output()->set_consumed(true);
@@ -9332,6 +9537,7 @@ bool Session::AdvancePendingZenzLiveCorrection(
                                     pending_zenz_live_.right_context)));
 
     EnsureZenzLiveCorrector()->Submit(std::move(request));
+    MarkZenzActivity(Clock::GetAbslTime());
 
     bool result = true;
     if (refresh_output_on_submit) {
@@ -10218,6 +10424,9 @@ bool Session::InsertCharacter(commands::Command* command) {
   }
 
   const commands::KeyEvent& key = command->input().key();
+
+  // Mozlumi (Build 97): wake the AI when typing starts after a pause.
+  MaybeWarmUpZenz(key);
 
   // A cancel-to-composition Zenz comparison normally treats the next inserted
   // character as continued editing and neutralizes it. A configured

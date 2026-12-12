@@ -30,6 +30,8 @@
 #ifndef MOZC_SESSION_ZENZ_SEGMENT_PROJECTION_H_
 #define MOZC_SESSION_ZENZ_SEGMENT_PROJECTION_H_
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -85,6 +87,26 @@ bool ReconcileZenzBaselineKeysForRequest(
 ZenzSegmentProjection ProjectZenzValueToMozcSegments(
     const std::vector<ZenzBaselineSegment>& baseline_segments,
     absl::string_view full_key, absl::string_view full_value);
+
+// Mozlumi (Build 98): an AI word whose reading spans several consecutive
+// conversion segments (an aggregate of ProjectZenzValueToMozcSegments()).
+struct ZenzAggregateSpan {
+  // The first spanned segment.
+  size_t segment_index = 0;
+  // The keys of the spanned segments, in order (at least two).
+  std::vector<std::string> segment_keys;
+};
+
+// Mozlumi (Build 98): plans the sizes of the conversion segments (in
+// characters of the reading) that make each span one segment and keep the
+// other segments as they are. `new_index` gets, for each current segment, its
+// index after the change. Returns false when a span does not match
+// `current_keys`, has fewer than two segments, overlaps another or is out of
+// order, or when a size does not fit in uint8_t.
+bool PlanZenzAggregateMerge(const std::vector<std::string>& current_keys,
+                            const std::vector<ZenzAggregateSpan>& spans,
+                            std::vector<uint8_t>* new_sizes,
+                            std::vector<size_t>* new_index);
 
 }  // namespace mozc::session
 

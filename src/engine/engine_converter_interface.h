@@ -360,6 +360,18 @@ class EngineConverterInterface {
     return 0;
   }
 
+  // Mozlumi (Build 98): sets the sizes (in characters of the reading) of all
+  // the current conversion segments to |new_sizes|, so that an external (AI)
+  // word whose reading spans several segments can be one segment. Only while
+  // the user has not moved the focus or a candidate, and only to make fewer
+  // segments. The new boundaries are not learned as the user's: they are not
+  // the user's boundary edit. Returns false without changing anything when it
+  // cannot.
+  virtual bool ResizeConversionSegmentsForExternal(
+      const composer::Composer& composer, absl::Span<const uint8_t> new_sizes) {
+    return false;
+  }
+
   // Fix the suggestion candidate.  True is returned if the selected
   // candidate is successfully committed.
   virtual bool CommitSuggestionByIndex(size_t index,

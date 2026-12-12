@@ -1475,6 +1475,89 @@ TEST_F(EngineConverterTest, InsertExternalSegmentCandidatesLabelsAgreement) {
   EXPECT_EQ(output.candidate_window().candidate(1).value(), "カマボコの");
 }
 
+// Mozlumi (Build 98): an AI word over two segments ("かまぼこの｜いんぼう").
+TEST_F(EngineConverterTest, ResizeConversionSegmentsForExternal) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  {
+    Segments segments;
+    SetKamaboko(&segments);
+    composer_->InsertCharacterPreedit("かまぼこのいんぼう");
+    FillT13Ns(&segments, composer_.get());
+    EXPECT_CALL(*mock_converter, StartConversion(_, _))
+        .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  }
+  ASSERT_TRUE(converter.Convert(*composer_));
+
+  // Not fewer segments, or not the whole reading: the converter is not asked.
+  static constexpr std::array<const uint8_t, 2> same_array = {5, 4};
+  EXPECT_FALSE(
+      converter.ResizeConversionSegmentsForExternal(*composer_, same_array));
+  static constexpr std::array<const uint8_t, 1> short_array = {8};
+  EXPECT_FALSE(
+      converter.ResizeConversionSegmentsForExternal(*composer_, short_array));
+
+  Segments merged;
+  {
+    Segment* segment = merged.add_segment();
+    segment->set_key("かまぼこのいんぼう");
+    for (const char* value : {"かまぼこの陰謀", "蒲鉾の陰謀"}) {
+      converter::Candidate* candidate = segment->add_candidate();
+      candidate->key = "かまぼこのいんぼう";
+      candidate->content_key = candidate->key;
+      candidate->value = value;
+      candidate->content_value = candidate->value;
+    }
+    FillT13Ns(&merged, composer_.get());
+  }
+  static constexpr std::array<const uint8_t, 1> whole_array = {9};
+  static constexpr absl::Span<const uint8_t> whole = whole_array;
+  EXPECT_CALL(*mock_converter, ResizeSegments(_, _, 0, whole))
+      .WillOnce(DoAll(SetArgPointee<0>(merged), Return(true)));
+  ASSERT_TRUE(converter.ResizeConversionSegmentsForExternal(*composer_, whole));
+  {
+    commands::Output output;
+    converter.FillOutput(*composer_, &output);
+    ASSERT_EQ(output.preedit().segment_size(), 1);
+    EXPECT_EQ(output.preedit().segment(0).value(), "かまぼこの陰謀");
+  }
+
+  // The AI word goes first in the one segment.
+  const std::vector<ExternalSegmentCandidate> ai = {
+      {0, "かまぼこのいんぼう", "蒲鉾の陰謀"}};
+  EXPECT_EQ(converter.InsertExternalSegmentCandidates(ai, "AI", 0), 1u);
+  {
+    commands::Output output;
+    converter.FillOutput(*composer_, &output);
+    ASSERT_EQ(output.preedit().segment_size(), 1);
+    EXPECT_EQ(output.preedit().segment(0).value(), "蒲鉾の陰謀");
+  }
+}
+
+// Mozlumi (Build 98): once the user has moved a candidate, the segments stay.
+TEST_F(EngineConverterTest, ResizeConversionSegmentsForExternalAfterMove) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  {
+    Segments segments;
+    SetKamaboko(&segments);
+    composer_->InsertCharacterPreedit("かまぼこのいんぼう");
+    FillT13Ns(&segments, composer_.get());
+    EXPECT_CALL(*mock_converter, StartConversion(_, _))
+        .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  }
+  ASSERT_TRUE(converter.Convert(*composer_));
+  converter.CandidateNext(*composer_);
+
+  static constexpr std::array<const uint8_t, 1> whole_array = {9};
+  EXPECT_CALL(*mock_converter, ResizeSegments(_, _, _, _)).Times(0);
+  EXPECT_FALSE(
+      converter.ResizeConversionSegmentsForExternal(*composer_, whole_array));
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  EXPECT_EQ(output.preedit().segment_size(), 2);
+}
+
 TEST_F(EngineConverterTest, InsertExternalSegmentCandidatesAtTop) {
   auto mock_converter = std::make_shared<MockConverter>();
   EngineConverter converter(mock_converter, request_, config_);

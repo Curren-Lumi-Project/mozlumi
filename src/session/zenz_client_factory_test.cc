@@ -19,12 +19,35 @@
 #endif  // TARGET_OS_OSX
 #endif  // __APPLE__
 
+#include "absl/time/time.h"
 #include "session/zenz_live_corrector.h"
 #include "testing/gunit.h"
 
 namespace mozc {
 namespace session {
 namespace {
+
+// Mozlumi (Build 97): the AI warm-up.
+TEST(ZenzWarmUpTest, WakesAfterIdle) {
+  const absl::Time now = absl::FromUnixSeconds(1765400000);
+  const absl::Duration idle = absl::Seconds(30);
+  EXPECT_TRUE(ShouldWarmUpZenz(now, absl::InfinitePast(), idle));
+  EXPECT_TRUE(ShouldWarmUpZenz(now, now - absl::Seconds(30), idle));
+  EXPECT_TRUE(ShouldWarmUpZenz(now, now - absl::Minutes(5), idle));
+  EXPECT_FALSE(ShouldWarmUpZenz(now, now - absl::Seconds(29), idle));
+  EXPECT_FALSE(ShouldWarmUpZenz(now, now, idle));
+  // The clock went back.
+  EXPECT_TRUE(ShouldWarmUpZenz(now, now + absl::Seconds(5), idle));
+}
+
+TEST(ZenzClientFactoryTest, DisabledForTest) {
+  EXPECT_FALSE(IsZenzClientDisabledForTest());
+  SetZenzClientDisabledForTest(true);
+  EXPECT_TRUE(IsZenzClientDisabledForTest());
+  EXPECT_EQ(CreateZenzClient(), nullptr);
+  SetZenzClientDisabledForTest(false);
+  EXPECT_FALSE(IsZenzClientDisabledForTest());
+}
 
 TEST(ZenzClientFactoryTest, CreatesCurrentPlatformClient) {
   std::unique_ptr<ZenzClient> client = CreateZenzClient();
