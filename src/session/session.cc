@@ -8776,7 +8776,10 @@ bool Session::ApplyAiRank(commands::Command* command) {
       has_whole ? (results[1].forced_logprob + results[1].value_logprob) -
                       (results[0].forced_logprob + results[0].value_logprob)
                 : 0.0;
-  const double promote_margin = AiRankPromoteMargin(context_->GetConfig());
+  // Mozlumi (Build 99): a short reading (3 characters or fewer) needs 0.5
+  // more (ZenzRankPromoteMargin()). "threshold=" in the log is this value.
+  const double promote_margin = ZenzRankPromoteMargin(
+      AiRankPromoteMargin(context_->GetConfig()), pending.key);
   const bool promote = has_whole && margin >= promote_margin;
   // Mozlumi: checked again here, right before the change: the AI does not
   // replace a word the user chose (learned or user dictionary). The whole

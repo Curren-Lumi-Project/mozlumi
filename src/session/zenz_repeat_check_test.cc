@@ -221,6 +221,20 @@ TEST(ZenzRepeatCheckTest, KanaOnlyAnswerKeptOut) {
   EXPECT_FALSE(IsZenzKanaOnlyAnswerKeptOut("さんねん", "三年", "3年", 0.0));
 }
 
+TEST(ZenzRepeatCheckTest, RankPromoteMarginOfShortReading) {
+  // Readings of 1 to 3 characters need 0.5 more.
+  EXPECT_DOUBLE_EQ(ZenzRankPromoteMargin(0.5, "き"), 1.0);
+  EXPECT_DOUBLE_EQ(ZenzRankPromoteMargin(0.5, "はし"), 1.0);
+  EXPECT_DOUBLE_EQ(ZenzRankPromoteMargin(0.5, "かんじ"), 1.0);
+  // The settings keep their difference (strong 0.3, weak 1.5).
+  EXPECT_DOUBLE_EQ(ZenzRankPromoteMargin(0.3, "はし"), 0.8);
+  EXPECT_DOUBLE_EQ(ZenzRankPromoteMargin(1.5, "はし"), 2.0);
+  // Longer readings, and no reading, are not changed.
+  EXPECT_DOUBLE_EQ(ZenzRankPromoteMargin(0.5, "かんじを"), 0.5);
+  EXPECT_DOUBLE_EQ(ZenzRankPromoteMargin(0.5, "きょうはいいてんき"), 0.5);
+  EXPECT_DOUBLE_EQ(ZenzRankPromoteMargin(0.5, ""), 0.5);
+}
+
 }  // namespace
 }  // namespace session
 }  // namespace mozc

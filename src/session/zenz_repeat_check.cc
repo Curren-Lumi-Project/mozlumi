@@ -183,5 +183,13 @@ bool IsZenzKanaOnlyAnswerKeptOut(absl::string_view key,
   return ai_value != key || margin < kZenzKanaReadingPromoteMargin;
 }
 
+double ZenzRankPromoteMargin(double base_margin, absl::string_view key) {
+  const size_t chars = Util::CharsLen(key);
+  if (chars == 0 || chars > kZenzShortReadingChars) {
+    return base_margin;
+  }
+  return base_margin + kZenzShortReadingExtraMargin;
+}
+
 }  // namespace session
 }  // namespace mozc
