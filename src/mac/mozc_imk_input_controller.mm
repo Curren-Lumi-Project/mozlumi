@@ -499,7 +499,7 @@ bool IsLowSurrogate(unichar value) {
   return value >= 0xDC00 && value <= 0xDFFF;
 }
 
-NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
+NSString *TrimIncompleteSurrogateEdges(NSString *text) {
   if (text == nil) {
     return nil;
   }
@@ -969,13 +969,22 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
     if ([composedString_ length] == 0 && replacementRange_.location == NSNotFound) {
       NSRange selectedRange = [sender selectedRange];
       const mozc::commands::DeletionRange &deletion_range = output->deletion_range();
-      if (selectedRange.location != NSNotFound || selectedRange.length != NSNotFound ||
-          selectedRange.location + deletion_range.offset() > 0) {
-        // The offset is a negative value.  See protocol/commands.proto for
-        // the details.
-        selectedRange.location += deletion_range.offset();
-        selectedRange.length += deletion_range.length();
-        replacementRange_ = selectedRange;
+      // NSRange is measured in UTF-16 units. Older servers only supply the
+      // code point range. Never mix units or wrap an invalid selection.
+      const bool utf16 = deletion_range.has_utf16_offset();
+      const int64_t back = -static_cast<int64_t>(
+          utf16 ? deletion_range.utf16_offset() : deletion_range.offset());
+      const int64_t length =
+          utf16 ? deletion_range.utf16_length() : deletion_range.length();
+      if (utf16 == deletion_range.has_utf16_length() &&
+          selectedRange.location != NSNotFound && selectedRange.length != NSNotFound &&
+          back >= 0 && back <= length && length > 0 &&
+          static_cast<NSUInteger>(back) <= selectedRange.location &&
+          selectedRange.length <= NSNotFound - selectedRange.location &&
+          static_cast<NSUInteger>(length - back) <=
+              NSNotFound - NSMaxRange(selectedRange)) {
+        replacementRange_ = NSMakeRange(selectedRange.location - back,
+                                        selectedRange.length + length);
       }
     } else {
       // We have to consider the case that there is already
@@ -1577,13 +1586,15 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
 }
 
 - (BOOL)fillSurroundingContext:(mozc::commands::Context *)context client:(id<IMKTextInput>)client {
+  context->clear_preceding_text();
   NSInteger totalLength = [client length];
-  if (totalLength == 0 || totalLength == NSNotFound ||
+  if (totalLength <= 0 || totalLength == NSNotFound ||
       totalLength > kGenericSurroundingTextClientLengthLimit) {
     return false;
   }
   NSRange selectedRange = [client selectedRange];
-  if (selectedRange.location == NSNotFound || selectedRange.length == NSNotFound) {
+  if (selectedRange.location > static_cast<NSUInteger>(totalLength) ||
+      selectedRange.length > static_cast<NSUInteger>(totalLength) - selectedRange.location) {
     return false;
   }
   NSRange precedingRange = NSMakeRange(0, selectedRange.location);
@@ -1591,12 +1602,19 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
     precedingRange =
         NSMakeRange(selectedRange.location - kMaxSurroundingLength, kMaxSurroundingLength);
   }
-  NSString *precedingString = [[client attributedSubstringFromRange:precedingRange] string];
-  if (precedingString) {
-    context->set_preceding_text([precedingString UTF8String]);
-    DLOG(INFO) << "preceding_text: \"" << context->preceding_text() << "\"";
+  @try {
+    NSString *text = TrimIncompleteSurrogateEdges(
+        [[client attributedSubstringFromRange:precedingRange] string]);
+    const char *utf8 = text == nil ? nullptr : [text UTF8String];
+    if (utf8 == nullptr) {
+      return false;
+    }
+    context->set_preceding_text(utf8, [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
+    return true;
+  } @catch (NSException *) {
+    // The document may have changed between querying its length and reading.
+    return false;
   }
-  return true;
 }
 
 - (BOOL)fillZenzSurroundingContext:(mozc::commands::Context *)context
@@ -1650,7 +1668,7 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
                            static_cast<NSUInteger>(range.location),
                            static_cast<NSUInteger>(range.length))]
                   string];
-          nativeText = TrimIncompleteZenzSurrogateEdges(nativeText);
+          nativeText = TrimIncompleteSurrogateEdges(nativeText);
           const char *utf8 =
               nativeText == nil ? nullptr : [nativeText UTF8String];
           if (utf8 == nullptr) {
@@ -1681,7 +1699,7 @@ NSString *TrimIncompleteZenzSurrogateEdges(NSString *text) {
                          static_cast<NSUInteger>(range.location),
                          static_cast<NSUInteger>(range.length))]
                 string];
-        nativeText = TrimIncompleteZenzSurrogateEdges(nativeText);
+        nativeText = TrimIncompleteSurrogateEdges(nativeText);
         const char *utf8 =
             nativeText == nil ? nullptr : [nativeText UTF8String];
         if (utf8 == nullptr) {

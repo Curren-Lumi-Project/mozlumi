@@ -226,6 +226,19 @@ TEST(ConversionRequestTest, IncognitoModeTest) {
   }
 }
 
+TEST(ConversionRequestTest, PasswordFieldUsesReadOnlyHistory) {
+  config::Config config;
+  config.set_history_learning_level(config::Config::DEFAULT_HISTORY);
+  commands::Context field;
+  field.set_input_field_type(commands::Context::PASSWORD);
+  const auto request = ConversionRequestBuilder()
+                           .SetConfigView(config)
+                           .SetContextView(field)
+                           .Build();
+  EXPECT_EQ(request.config().history_learning_level(), config::Config::READ_ONLY);
+  EXPECT_EQ(config.history_learning_level(), config::Config::DEFAULT_HISTORY);
+}
+
 TEST(ConversionRequestTest, PrivateInputUsesReadOnlyMozcHistory) {
   config::Config config;
   config.set_history_learning_level(config::Config::DEFAULT_HISTORY);

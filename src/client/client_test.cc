@@ -257,6 +257,17 @@ TEST_F(ClientTest, ConnectionError) {
   EXPECT_FALSE(client_->SendCommand(command, &output));
 }
 
+TEST_F(ClientTest, ClearHistoryPropagatesServerFailure) {
+  ASSERT_TRUE(SetupConnection(123));
+  commands::Output reply;
+  reply.set_error_code(commands::Output::SESSION_FAILURE);
+  SetMockOutput(reply);
+  EXPECT_FALSE(client_->ClearUserHistory());
+  reply.set_error_code(commands::Output::SESSION_SUCCESS);
+  SetMockOutput(reply);
+  EXPECT_TRUE(client_->ClearUserHistory());
+}
+
 TEST_F(ClientTest, SendKey) {
   const int mock_id = 123;
   EXPECT_TRUE(SetupConnection(mock_id));

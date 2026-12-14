@@ -47,6 +47,7 @@
 #include "composer/table.h"
 #include "engine/engine_converter_interface.h"
 #include "engine/engine_interface.h"
+#include "prediction/typo_learning_undo.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "session/ime_context.h"
@@ -745,6 +746,8 @@ class Session {
   };
 
   struct UndoEntry {
+    std::shared_ptr<prediction::TypoLearningUndo::Actions> typo_changes =
+        std::make_shared<prediction::TypoLearningUndo::Actions>();
     std::unique_ptr<ImeContext> context;
     std::optional<PendingLiveConversionUndoState> pending_live_conversion;
     bool revert_converter_on_undo = true;
@@ -1137,6 +1140,10 @@ class Session {
 
   // update preferences only affecting this session.
   void UpdatePreferences(mozc::commands::Command* command);
+  void ApplyInputPrivacy(commands::Input* input);
+  // A desktop key can temporarily override SWITCH_INPUT_FIELD_TYPE.
+  commands::Context::InputFieldType explicit_field_type_ =
+      commands::Context::NORMAL;
 
   // Modify input of SendKey, TestSendKey, and SendCommand.
   void TransformInput(mozc::commands::Input* input);

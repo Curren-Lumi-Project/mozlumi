@@ -41,6 +41,8 @@
 #include <string>
 #include <string_view>
 
+#include "prediction/typo_learning_undo.h"
+
 namespace mozc {
 namespace prediction {
 
@@ -83,7 +85,7 @@ class TypoHabitStore {
 
   // Mozlumi (Build 69): forgets everything learned, also in the file. Called
   // when the user clears the learning ("学習履歴のクリア").
-  void Clear();
+  bool Clear();
 
  private:
   struct Recent {
@@ -93,10 +95,11 @@ class TypoHabitStore {
   };
 
   void LoadLocked();
-  void SaveLocked() const;
+  bool SaveLocked() const;
 
-  const std::string path_;
+  std::string path_;
   mutable std::mutex mutex_;
+  TypoLearningUndo undo_;
   std::map<std::string, int, std::less<>> counts_;
   std::deque<Recent> recent_;
 };

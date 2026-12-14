@@ -425,6 +425,31 @@ TEST_F(SessionHandlerTest, ShutdownTest) {
   }
 }
 
+TEST_F(SessionHandlerTest, PasswordPreflightDoesNotRequestSurroundingText) {
+  SessionHandler handler(CreateMockDataEngine());
+  uint64_t id = 0;
+  ASSERT_TRUE(CreateSession(handler, &id));
+  commands::Command command;
+  auto* input = command.mutable_input();
+  input->set_type(commands::Input::TEST_SEND_KEY);
+  input->set_id(id);
+  input->mutable_key()->set_key_code('a');
+  input->mutable_context()->set_input_field_type(commands::Context::PASSWORD);
+  ASSERT_TRUE(handler.EvalCommand(&command));
+  EXPECT_FALSE(command.output().has_zenz_preceding_text_request_length());
+  EXPECT_FALSE(command.output().has_zenz_following_text_request_length());
+}
+
+TEST_F(SessionHandlerTest, ClearHistoryReportsStoreFailure) {
+  auto engine = std::make_unique<MockEngine>();
+  EXPECT_CALL(*engine, ClearUserHistory()).WillOnce(Return(false));
+  SessionHandler handler(std::move(engine));
+  commands::Command command;
+  command.mutable_input()->set_type(commands::Input::CLEAR_USER_HISTORY);
+  ASSERT_TRUE(handler.EvalCommand(&command));
+  EXPECT_EQ(command.output().error_code(), commands::Output::SESSION_FAILURE);
+}
+
 TEST_F(SessionHandlerTest, ClearHistoryTest) {
   SessionHandler handler(CreateMockDataEngine());
 

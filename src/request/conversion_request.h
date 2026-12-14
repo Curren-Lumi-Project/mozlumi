@@ -287,7 +287,9 @@ class ConversionRequestBuilder {
     // existing user history and user dictionary reads, but prevent this input
     // from creating new Mozc history. Keep the policy request-local so the
     // shared Config is never mutated.
-    if (request_.context().is_private_input() &&
+    if ((request_.context().is_private_input() ||
+         request_.context().input_field_type() == commands::Context::PASSWORD ||
+         request_.composer().GetInputFieldType() == commands::Context::PASSWORD) &&
         request_.config().history_learning_level() ==
             config::Config::DEFAULT_HISTORY) {
       config::Config private_config = TrimConfig(request_.config());

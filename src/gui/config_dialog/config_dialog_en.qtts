@@ -4,6 +4,10 @@
 <context>
     <name>ConfigDialog</name>
     <message>
+        <source>Could not clear all learning history. Please try again.</source>
+        <translation>Could not clear all learning history. Please try again.</translation>
+    </message>
+    <message>
         <location filename="config_dialog.ui" line="0"/>
         <source>Zenz による絵文字変換を抑制する</source>
         <translation>Suppress emoji conversion by Zenz</translation>

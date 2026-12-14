@@ -1431,6 +1431,11 @@ message DeletionRange {
   // This may be defined in future (when positive offset becomes
   // supported?).
   optional int32 length = 2;
+
+  // Optional equivalent range in UTF-16 units for clients using NSRange.
+  // The original fields remain in Unicode code points on all platforms.
+  optional int32 utf16_offset = 3;
+  optional int32 utf16_length = 4;
 }
 
 // Next ID: 33

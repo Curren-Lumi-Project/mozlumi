@@ -6,6 +6,7 @@
 #include <fstream>
 #include <optional>
 #include <sstream>
+#include <memory>
 #include <string>
 
 #include "base/file/temp_dir.h"
@@ -22,6 +23,25 @@ std::string ReadFile(const std::string& path) {
   std::stringstream ss;
   ss << in.rdbuf();
   return ss.str();
+}
+
+TEST(TypoSelfFixStoreTest, UndoRetypeWholeAndFeedback) {
+  TypoSelfFixStore store("");
+  ASSERT_TRUE(store.Learn("issunn", "issyunn"));
+  auto changes = std::make_shared<TypoLearningUndo::Actions>();
+  {
+    TypoLearningUndo::Capture capture(changes);
+    store.Feedback("issunn", false);
+    ASSERT_TRUE(store.LearnWhole("sunkai", "sinkai"));
+    ASSERT_TRUE(store.Learn("issunn", "issyunn"));
+    store.Feedback("issunn", true);
+  }
+  ASSERT_TRUE(store.FindWholeFix("sunkai").has_value());
+  TypoLearningUndo::Revert(*changes);
+  EXPECT_FALSE(store.FindWholeFix("sunkai").has_value());
+  const auto fixes = store.FindFixes("issunn", 2);
+  ASSERT_EQ(fixes.size(), 1);
+  EXPECT_EQ(fixes[0].count, 1);
 }
 
 TEST(TypoSelfFixStoreTest, ExtractPattern) {
@@ -301,6 +321,12 @@ TEST(TypoSelfFixStoreTest, SavesUnderNonAsciiDirectory) {
   }
   TypoSelfFixStore store(path);
   EXPECT_EQ(store.FindFixes("sorehaissunnnokotodesita", 2).size(), 1);
+}
+
+TEST(TypoSelfFixStoreTest, ClearReportsFailedWrite) {
+  TempDirectory temp = testing::MakeTempDirectoryOrDie();
+  TypoSelfFixStore store(FileUtil::JoinPath(temp.path(), "missing/data.tsv"));
+  EXPECT_FALSE(store.Clear());
 }
 
 }  // namespace

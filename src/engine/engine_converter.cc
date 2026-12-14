@@ -1420,6 +1420,7 @@ bool CanLearnTypos(const config::Config& config,
   return CanUseLearnedTypos(config, request) &&
          config.history_learning_level() == config::Config::DEFAULT_HISTORY &&
          !context.is_private_input() &&
+         context.input_field_type() != commands::Context::PASSWORD &&
          composer.GetInputFieldType() != commands::Context::PASSWORD;
 }
 

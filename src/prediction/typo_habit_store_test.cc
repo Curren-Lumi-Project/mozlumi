@@ -29,10 +29,12 @@
 
 #include "prediction/typo_habit_store.h"
 
+#include <memory>
 #include <string>
 
 #include "base/file/temp_dir.h"
 #include "base/file_util.h"
+#include "base/system_util.h"
 #include "testing/gunit.h"
 #include "testing/mozctest.h"
 
@@ -75,6 +77,30 @@ TEST(TypoHabitStoreTest, IgnoresInvalidPatterns) {
   EXPECT_TRUE(store.LearnCommitted("abc", "あいう"));
   EXPECT_EQ(store.Count("bad"), 0);
   EXPECT_EQ(store.Count("s:zz"), 1);
+}
+
+TEST(TypoHabitStoreTest, UndoRestoresPriorCountAndCannotUndoClear) {
+  TempDirectory temp = testing::MakeTempDirectoryOrDie();
+  const auto path = FileUtil::JoinPath(temp.path(), "habits.tsv");
+  TypoHabitStore store(path);
+  store.Remember("sunkai", "しんかい", "s:iu");
+  ASSERT_TRUE(store.LearnCommitted("sunkai", "しんかい"));
+  auto changes = std::make_shared<TypoLearningUndo::Actions>();
+  {
+    TypoLearningUndo::Capture capture(changes);
+    ASSERT_TRUE(store.LearnCommitted("sunkai", "しんかい"));
+  }
+  EXPECT_EQ(store.Count("s:iu"), 2);
+  TypoLearningUndo::Revert(*changes);
+  EXPECT_EQ(store.Count("s:iu"), 1);
+  EXPECT_EQ(TypoHabitStore(path).Count("s:iu"), 1);
+  {
+    TypoLearningUndo::Capture capture(changes);
+    ASSERT_TRUE(store.LearnCommitted("sunkai", "しんかい"));
+  }
+  ASSERT_TRUE(store.Clear());
+  TypoLearningUndo::Revert(*changes);
+  EXPECT_EQ(TypoHabitStore(path).Count("s:iu"), 0);
 }
 
 TEST(TypoHabitStoreTest, SavesAndLoads) {
@@ -127,6 +153,27 @@ TEST(TypoHabitStoreTest, ClearForgetsEverything) {
   }
   TypoHabitStore loaded(path);
   EXPECT_EQ(loaded.Count("s:iu"), 0);
+}
+
+class TypoProfileTest : public testing::TestWithTempUserProfile {};
+
+TEST_F(TypoProfileTest, ClearTargetsOnlyCurrentProfile) {
+  const auto original = SystemUtil::GetUserProfileDirectory();
+  auto* store = TypoHabitStore::Get();
+  store->Remember("sunkai", "しんかい", "s:iu");
+  ASSERT_TRUE(store->LearnCommitted("sunkai", "しんかい"));
+  TempDirectory other = testing::MakeTempDirectoryOrDie();
+  SystemUtil::SetUserProfileDirectory(other.path());
+  EXPECT_EQ(TypoHabitStore::Get()->Count("s:iu"), 0);
+  EXPECT_TRUE(TypoHabitStore::Get()->Clear());
+  SystemUtil::SetUserProfileDirectory(original);
+  EXPECT_EQ(TypoHabitStore::Get()->Count("s:iu"), 1);
+}
+
+TEST(TypoHabitStoreTest, ClearReportsFailedWrite) {
+  TempDirectory temp = testing::MakeTempDirectoryOrDie();
+  TypoHabitStore store(FileUtil::JoinPath(temp.path(), "missing/data.tsv"));
+  EXPECT_FALSE(store.Clear());
 }
 
 }  // namespace

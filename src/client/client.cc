@@ -547,7 +547,12 @@ bool Client::SetConfig(const config::Config &config) {
 }
 
 bool Client::ClearUserHistory() {
-  return CallCommand(commands::Input::CLEAR_USER_HISTORY);
+  commands::Input input;
+  InitInput(&input);
+  input.set_type(commands::Input::CLEAR_USER_HISTORY);
+  commands::Output output;
+  return Call(input, &output) &&
+         output.error_code() == commands::Output::SESSION_SUCCESS;
 }
 
 bool Client::ClearUserPrediction() {

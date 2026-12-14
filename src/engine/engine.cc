@@ -148,9 +148,10 @@ bool Engine::ClearUserHistory() {
   }
   // Mozlumi (Build 69): the learning of the typing correction (the typo
   // habits and the fixes the user typed again) is cleared too.
-  prediction::TypoHabitStore::Get()->Clear();
-  prediction::TypoSelfFixStore::Get()->Clear();
-  return true;
+  // Attempt both stores even if the first write fails.
+  const bool habits = prediction::TypoHabitStore::Get()->Clear();
+  const bool fixes = prediction::TypoSelfFixStore::Get()->Clear();
+  return habits && fixes;
 }
 
 bool Engine::ClearUserPrediction() {

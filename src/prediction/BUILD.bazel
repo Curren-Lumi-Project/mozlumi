@@ -1002,11 +1002,18 @@ mozc_cc_test(
 )
 
 mozc_cc_library(
+    name = "typo_learning_undo",
+    hdrs = ["typo_learning_undo.h"],
+    visibility = ["//session:__pkg__"],
+)
+
+mozc_cc_library(
     name = "typo_habit_store",
     srcs = ["typo_habit_store.cc"],
     hdrs = ["typo_habit_store.h"],
     visibility = ["//engine:__pkg__"],
     deps = [
+        ":typo_learning_undo",
         "//base:file_stream",
         "//base:file_util",
         "//base:system_util",
@@ -1022,6 +1029,7 @@ mozc_cc_test(
     deps = [
         ":typo_habit_store",
         "//base:file_util",
+        "//base:system_util",
         "//base/file:temp_dir",
         "//testing:gunit",
         "//testing:gunit_main",
@@ -1038,6 +1046,7 @@ mozc_cc_library(
         "//session:__pkg__",
     ],
     deps = [
+        ":typo_learning_undo",
         "//base:file_stream",
         "//base:file_util",
         "//base:hash",
