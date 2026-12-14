@@ -95,6 +95,23 @@ inline const std::string& ConversionStatusHint(ConversionDisplayStatus status,
   return output.ai_candidate_hint();
 }
 
+// Mozlumi (1.3.7 Build 101): whether the badge shows the typo fix itself
+// ("補正：..."), for the debug log of the session (only true or false is
+// logged): the badge is turned on and shows text, the typo badge is the one
+// shown (not an AI badge or a misreading badge), and it has the fix.
+inline bool ConversionStatusShowsTypoFix(const commands::Output& output,
+                                         const config::Config& config) {
+  if (!config.show_conversion_status_indicator()) return false;
+  const auto& style = config.conversion_status_indicator_style();
+  if (style.label() != config::Config::CONVERSION_STATUS_FULL_LABEL ||
+      style.shape() == config::Config::CONVERSION_STATUS_CIRCLE) {
+    return false;
+  }
+  const ConversionDisplayStatus status = ResolveConversionDisplayStatus(output);
+  return status == ConversionDisplayStatus::kTypoCandidate &&
+         !ConversionStatusHint(status, output).empty();
+}
+
 inline uint32_t ConversionStatusColor(
     ConversionDisplayStatus status,
     const config::Config::ConversionStatusIndicatorStyle& style) {

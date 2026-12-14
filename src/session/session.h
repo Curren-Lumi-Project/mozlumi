@@ -612,7 +612,12 @@ class Session {
     absl::Time converted_at;
     // Build 100: the readings of the typo fixes offered for the conversion,
     // to log whether the input typed again is one of them (no text logged).
+    // Build 101: all the fixes offered while it was converted, also those
+    // gone later (until Build 100 the list was replaced by the current one,
+    // empty after the segments were resized).
     std::vector<std::string> offered_fix_keys;
+    // Build 101: the badge showed a fix ("補正：...").
+    bool badge_shown = false;
   };
   std::vector<SelfFixConvertedInput> self_fix_converted_raws_;
   // Mozlumi (1.3.6 Build 81): used only in test builds made with

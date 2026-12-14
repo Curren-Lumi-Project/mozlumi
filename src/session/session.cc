@@ -61,6 +61,7 @@
 #include "prediction/typo_self_fix_store.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
+#include "renderer/conversion_status_indicator.h"
 #include "session/ime_context.h"
 #include "session/key_event_transformer.h"
 #include "session/keymap.h"
@@ -9029,7 +9030,8 @@ void Session::UpdateSelfFixLearning(const commands::Command& command,
           // The text itself is not logged. Build 100: whether typo fixes were
           // offered for the converted input, and whether the reading
           // committed now is one of them (the user typed again a fix that
-          // was already in the candidates).
+          // was already in the candidates). Build 101: whether the badge
+          // showed a fix.
           const bool offered = !it->offered_fix_keys.empty();
           const bool same_as_offered =
               offered && std::find(it->offered_fix_keys.begin(),
@@ -9038,6 +9040,7 @@ void Session::UpdateSelfFixLearning(const commands::Command& command,
                              it->offered_fix_keys.end();
           ZenzDebugOutput(absl::StrCat(
               "[typo-self-fix] learned fixes_offered=", ZenzBool(offered),
+              " badge_shown=", ZenzBool(it->badge_shown),
               " same_as_offered=", ZenzBool(same_as_offered)));
           break;
         }
@@ -9058,11 +9061,25 @@ void Session::UpdateSelfFixLearning(const commands::Command& command,
       }
     }
     // Build 100: the typo fixes in the candidates now (Zenz can replace them
-    // after the conversion).
+    // after the conversion). Build 101: added to those offered before, which
+    // are kept; and whether the badge shows a fix now.
     if (!self_fix_converted_raws_.empty() &&
         self_fix_converted_raws_.back().raw == raw) {
-      self_fix_converted_raws_.back().offered_fix_keys =
-          context_->converter().GetOfferedTypingCorrectionKeys();
+      constexpr size_t kMaxOfferedFixKeys = 16;
+      SelfFixConvertedInput& entry = self_fix_converted_raws_.back();
+      for (std::string& key :
+           context_->converter().GetOfferedTypingCorrectionKeys()) {
+        if (entry.offered_fix_keys.size() < kMaxOfferedFixKeys &&
+            std::find(entry.offered_fix_keys.begin(),
+                      entry.offered_fix_keys.end(),
+                      key) == entry.offered_fix_keys.end()) {
+          entry.offered_fix_keys.push_back(std::move(key));
+        }
+      }
+      if (renderer::ConversionStatusShowsTypoFix(command.output(),
+                                                 context_->GetConfig())) {
+        entry.badge_shown = true;
+      }
     }
   }
 }

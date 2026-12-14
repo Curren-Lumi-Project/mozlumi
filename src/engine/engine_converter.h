@@ -405,10 +405,15 @@ class EngineConverter : public EngineConverterInterface {
   void GetPreedit(size_t index, size_t size, std::string* preedit) const;
   // Gets conversion from segment(index) to segment(index + size).
   void GetConversion(size_t index, size_t size, std::string* conversion) const;
-  // Mozlumi (1.3.6 Build 100): the typo fix shown on the conversion status
+  // Mozlumi (1.3.7 Build 100): the typo fix shown on the conversion status
   // badge (Output.typing_correction_hint). Empty while a fix is the selected
   // candidate.
   std::string GetTypingCorrectionHint() const;
+  // Mozlumi (1.3.7 Build 101): a typo fix of the whole conversion in the top
+  // segment, and whether one is a candidate now (typing_correction_offered_
+  // stays after the fixes are gone, e.g. after the segments are resized).
+  bool IsOfferedTypingCorrection(const converter::Candidate& candidate) const;
+  bool HasOfferedTypingCorrection() const;
   // Gets consumed size of the preedit characters.
   // c.f. CommitSuggestionInternal
   size_t GetConsumedPreeditSize(size_t index, size_t size) const;

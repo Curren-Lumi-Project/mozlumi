@@ -1552,7 +1552,7 @@ message Output {
   // conversion status badge shows it ("もしかしたら：..."); the candidate list
   // keeps Mozc's "<もしかして: ...>" description.
   optional string mozlumi_misreading_correction = 5004;
-  // Mozlumi (1.3.6 Build 100): the typo fix offered in the candidates
+  // Mozlumi (1.3.7 Build 100): the typo fix offered in the candidates
   // (typing_correction_available), shown on the conversion status badge
   // ("補正：..."). Empty while a fix is the selected candidate. Short, display
   // only.

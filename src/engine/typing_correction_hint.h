@@ -9,7 +9,7 @@
 namespace mozc {
 namespace engine {
 
-// Mozlumi (1.3.6 Build 100): the text shown on the purple conversion status
+// Mozlumi (1.3.7 Build 100): the text shown on the purple conversion status
 // badge ("補正：…") when a typo fix is offered in the candidates. Until Build 99
 // the badge said only "補正あり", and the user often typed the input again
 // instead of choosing the fix that was already in the list (44 of the 115

@@ -1090,11 +1090,17 @@ TEST_F(EngineConverterTest, AddsTypingCorrectionCandidatesOnConversion) {
     commands::Output output;
     converter.FillOutput(*composer_, &output);
     EXPECT_EQ(output.preedit().segment(0).value(), "寸会");
+    // Build 101: the word fix has the badge too.
+    EXPECT_TRUE(output.typing_correction_available());
+    EXPECT_EQ(output.typing_correction_hint(), "深海");
   }
+  EXPECT_EQ(converter.GetOfferedTypingCorrectionKeys(),
+            std::vector<std::string>({"しんかい"}));
   converter.CandidateNext(*composer_);
   commands::Output output;
   converter.FillOutput(*composer_, &output);
   EXPECT_EQ(output.preedit().segment(0).value(), "深海");
+  EXPECT_FALSE(output.has_typing_correction_hint());
   ASSERT_TRUE(output.has_candidate_window());
   EXPECT_EQ(output.candidate_window().candidate(1).value(), "深海");
   EXPECT_EQ(output.candidate_window().candidate(1).annotation().description(),
@@ -1138,6 +1144,10 @@ TEST_F(EngineConverterTest, PutsDanglingRomajiFixFirst) {
     commands::Output output;
     converter.FillOutput(*composer_, &output);
     EXPECT_EQ(output.preedit().segment(0).value(), "よくやる");
+    // Build 101: the badge shows that the conversion shown is a fix
+    // ("補正あり": the fix is not repeated on it).
+    EXPECT_TRUE(output.typing_correction_available());
+    EXPECT_FALSE(output.has_typing_correction_hint());
   }
   // The typed text is the second candidate.
   converter.CandidateNext(*composer_);
@@ -1225,6 +1235,60 @@ TEST_F(EngineConverterTest, OffersSentenceTypoFixSecond) {
   ASSERT_TRUE(output.has_candidate_window());
   EXPECT_EQ(output.candidate_window().candidate(1).annotation().description(),
             "補正");
+}
+
+// Mozlumi (1.3.7 Build 101): the badge goes when the fixes are gone after the
+// segments are resized. Until Build 100 it stayed.
+TEST_F(EngineConverterTest, NoTypoFixBadgeAfterSegmentResize) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  // "さかなをたべる" with "w" typed as the neighbor "e".
+  composer_->InsertCharacter("sakanaeotaberu");
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillRepeatedly(
+          Invoke([](const ConversionRequest& request, Segments* segments) {
+            const std::string key = request.composer().GetQueryForConversion();
+            segments->Clear();
+            Segment* segment = segments->add_segment();
+            segment->set_key(key);
+            converter::Candidate* candidate = segment->add_candidate();
+            candidate->key = key;
+            candidate->content_key = key;
+            candidate->value = key == "さかなをたべる" ? "魚を食べる" : key;
+            candidate->content_value = candidate->value;
+            candidate->cost = key == "さかなをたべる" ? 1000 : 20000;
+            return true;
+          }));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  converter.AddTypingCorrectionCandidates(*composer_,
+                                          commands::Context::default_instance());
+  {
+    commands::Output output;
+    converter.FillOutput(*composer_, &output);
+    ASSERT_TRUE(output.typing_correction_available());
+  }
+
+  Segments resized;
+  for (const absl::string_view key : {"さかなえ", "おたべる"}) {
+    Segment* segment = resized.add_segment();
+    segment->set_key(key);
+    converter::Candidate* candidate = segment->add_candidate();
+    candidate->key = std::string(key);
+    candidate->content_key = candidate->key;
+    candidate->value = candidate->key;
+    candidate->content_value = candidate->key;
+  }
+  FillT13Ns(&resized, composer_.get());
+  EXPECT_CALL(*mock_converter, ResizeSegment(_, _, _, _))
+      .WillOnce(DoAll(SetArgPointee<0>(resized), Return(true)));
+  converter.SegmentWidthShrink(*composer_);
+
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  EXPECT_EQ(output.preedit().segment_size(), 2);
+  EXPECT_FALSE(output.typing_correction_available());
+  EXPECT_FALSE(output.has_typing_correction_hint());
+  EXPECT_TRUE(converter.GetOfferedTypingCorrectionKeys().empty());
 }
 
 // Mozlumi (Build 94): input with a word typed in the alphabet ("まあChiFi" and

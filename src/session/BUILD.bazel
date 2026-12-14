@@ -369,6 +369,7 @@ mozc_cc_library(
         "//engine:stray_romaji_fix",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
+        "//renderer:conversion_status_indicator",
         "//transliteration",
         "//zenz:typo_batch",
         "//zenz:unix_socket_path",
