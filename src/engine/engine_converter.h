@@ -210,6 +210,7 @@ class EngineConverter : public EngineConverterInterface {
   int ReplaceSentenceTypoFixes(
       absl::Span<const SentenceTypoChoiceToApply> choices,
       absl::string_view raw) override;
+  std::vector<std::string> GetOfferedTypingCorrectionKeys() const override;
 
   // Fixes the suggestion candidate. Stores the number of characters in the key
   // of the committed candidate to committed_key_size.
@@ -404,6 +405,10 @@ class EngineConverter : public EngineConverterInterface {
   void GetPreedit(size_t index, size_t size, std::string* preedit) const;
   // Gets conversion from segment(index) to segment(index + size).
   void GetConversion(size_t index, size_t size, std::string* conversion) const;
+  // Mozlumi (1.3.6 Build 100): the typo fix shown on the conversion status
+  // badge (Output.typing_correction_hint). Empty while a fix is the selected
+  // candidate.
+  std::string GetTypingCorrectionHint() const;
   // Gets consumed size of the preedit characters.
   // c.f. CommitSuggestionInternal
   size_t GetConsumedPreeditSize(size_t index, size_t size) const;

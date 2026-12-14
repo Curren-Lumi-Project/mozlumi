@@ -82,11 +82,15 @@ inline bool ShouldHideConversionStatusForCandidate(
 }
 
 // Mozlumi: the text shown after the label on the badge. The correct reading
-// for a misreading entry, otherwise the differing AI words (as before).
+// for a misreading entry, the typo fix (Build 100) for a typo fix, otherwise
+// the differing AI words (as before).
 inline const std::string& ConversionStatusHint(ConversionDisplayStatus status,
                                                const commands::Output& output) {
   if (status == ConversionDisplayStatus::kMisreadingCandidate) {
     return output.mozlumi_misreading_correction();
+  }
+  if (status == ConversionDisplayStatus::kTypoCandidate) {
+    return output.typing_correction_hint();
   }
   return output.ai_candidate_hint();
 }

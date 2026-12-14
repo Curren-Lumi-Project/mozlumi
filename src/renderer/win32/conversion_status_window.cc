@@ -176,7 +176,13 @@ std::wstring StatusText(ConversionDisplayStatus state,
       if (hint.empty()) return L"AI候補あり";
       return L"AI候補\uFF1A" + hint;
     }
-    case ConversionDisplayStatus::kTypoCandidate: return L"補正あり";
+    case ConversionDisplayStatus::kTypoCandidate: {
+      // Mozlumi (Build 100): the typo fix in the candidates
+      // (ConversionStatusHint, same as the macOS badge).
+      const std::wstring fix = Utf8ToWideOrEmpty(ai_hint);
+      if (fix.empty()) return L"補正あり";
+      return L"補正\uFF1A" + fix;
+    }
     case ConversionDisplayStatus::kMisreadingCandidate: {
       // Mozlumi: the correct reading of Mozlumi's own misreading entry
       // (ConversionStatusHint, same as the macOS badge).

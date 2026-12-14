@@ -9013,8 +9013,8 @@ void Session::UpdateSelfFixLearning(const commands::Command& command,
   self_fix_converted_raws_.erase(
       std::remove_if(self_fix_converted_raws_.begin(),
                      self_fix_converted_raws_.end(),
-                     [&](const auto& entry) {
-                       return now - entry.second > kMaxFixDelay;
+                     [&](const SelfFixConvertedInput& entry) {
+                       return now - entry.converted_at > kMaxFixDelay;
                      }),
       self_fix_converted_raws_.end());
 
@@ -9024,11 +9024,21 @@ void Session::UpdateSelfFixLearning(const commands::Command& command,
         state_before == ImeContext::COMPOSITION) {
       for (auto it = self_fix_converted_raws_.rbegin();
            it != self_fix_converted_raws_.rend(); ++it) {
-        if (it->first != raw_before &&
-            prediction::TypoSelfFixStore::Get()->Learn(it->first,
-                                                       raw_before)) {
-          // The text itself is not logged.
-          ZenzDebugOutput("[typo-self-fix] learned");
+        if (it->raw != raw_before &&
+            prediction::TypoSelfFixStore::Get()->Learn(it->raw, raw_before)) {
+          // The text itself is not logged. Build 100: whether typo fixes were
+          // offered for the converted input, and whether the reading
+          // committed now is one of them (the user typed again a fix that
+          // was already in the candidates).
+          const bool offered = !it->offered_fix_keys.empty();
+          const bool same_as_offered =
+              offered && std::find(it->offered_fix_keys.begin(),
+                                   it->offered_fix_keys.end(),
+                                   output.result().key()) !=
+                             it->offered_fix_keys.end();
+          ZenzDebugOutput(absl::StrCat(
+              "[typo-self-fix] learned fixes_offered=", ZenzBool(offered),
+              " same_as_offered=", ZenzBool(same_as_offered)));
           break;
         }
       }
@@ -9037,15 +9047,22 @@ void Session::UpdateSelfFixLearning(const commands::Command& command,
     return;
   }
 
-  if (state_before != ImeContext::CONVERSION &&
-      context_->state() == ImeContext::CONVERSION) {
+  if (context_->state() == ImeContext::CONVERSION) {
     const std::string raw = context_->composer().GetRawString();
-    if (!raw.empty() && (self_fix_converted_raws_.empty() ||
-                         self_fix_converted_raws_.back().first != raw)) {
-      self_fix_converted_raws_.emplace_back(raw, now);
+    if (state_before != ImeContext::CONVERSION && !raw.empty() &&
+        (self_fix_converted_raws_.empty() ||
+         self_fix_converted_raws_.back().raw != raw)) {
+      self_fix_converted_raws_.push_back({raw, now, {}});
       if (self_fix_converted_raws_.size() > kMaxConvertedRaws) {
         self_fix_converted_raws_.erase(self_fix_converted_raws_.begin());
       }
+    }
+    // Build 100: the typo fixes in the candidates now (Zenz can replace them
+    // after the conversion).
+    if (!self_fix_converted_raws_.empty() &&
+        self_fix_converted_raws_.back().raw == raw) {
+      self_fix_converted_raws_.back().offered_fix_keys =
+          context_->converter().GetOfferedTypingCorrectionKeys();
     }
   }
 }

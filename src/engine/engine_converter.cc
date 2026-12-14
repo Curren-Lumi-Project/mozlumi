@@ -63,6 +63,7 @@
 #include "engine/engine_output.h"
 #include "engine/sentence_typo_corrector.h"
 #include "engine/stray_romaji_fix.h"
+#include "engine/typing_correction_hint.h"
 #include "protocol/candidate_window.pb.h"
 #include "prediction/roman_typo_candidates.h"
 #include "prediction/typo_habit_store.h"
@@ -3226,6 +3227,11 @@ void EngineConverter::FillOutput(const composer::Composer& composer,
     FillConversion(output->mutable_preedit());
     if (CheckState(CONVERSION) && typing_correction_offered_) {
       output->set_typing_correction_available(true);
+      // Mozlumi (Build 100): the badge shows the fix ("補正：...").
+      std::string hint = GetTypingCorrectionHint();
+      if (!hint.empty()) {
+        output->set_typing_correction_hint(std::move(hint));
+      }
     }
     // Mozlumi: one of Mozlumi's own misreading entries is a candidate. The
     // conversion status badge shows its correct reading.
@@ -3370,6 +3376,53 @@ void EngineConverter::GetConversion(const size_t index, const size_t size,
   for (size_t i = index; i < end; i += GetSegmentSpan(i)) {
     conversion->append(GetSelectedCandidateValue(i));
   }
+}
+
+std::string EngineConverter::GetTypingCorrectionHint() const {
+  DCHECK(CheckState(CONVERSION));
+  const size_t size = segments_.conversion_segments_size();
+  if (size == 0) {
+    return "";
+  }
+  // The fix is already the conversion shown.
+  if (GetSelectedCandidate(0).attributes &
+      converter::Attribute::TYPING_CORRECTION) {
+    return "";
+  }
+  std::string shown;
+  GetConversion(0, size, &shown);
+  const Segment& top_segment = segments_.conversion_segment(0);
+  for (size_t i = 0; i < top_segment.candidates_size(); ++i) {
+    const converter::Candidate& candidate = top_segment.candidate(i);
+    if (!(candidate.attributes & converter::Attribute::TYPING_CORRECTION) ||
+        candidate.effective_converted_segment_count() != size ||
+        candidate.value == shown) {
+      continue;
+    }
+    // The first fix, the best one.
+    return TypingCorrectionHint(shown, candidate.value);
+  }
+  return "";
+}
+
+std::vector<std::string> EngineConverter::GetOfferedTypingCorrectionKeys()
+    const {
+  std::vector<std::string> keys;
+  if (!CheckState(CONVERSION) || !typing_correction_offered_ ||
+      segments_.conversion_segments_size() == 0) {
+    return keys;
+  }
+  const Segment& top_segment = segments_.conversion_segment(0);
+  for (size_t i = 0; i < top_segment.candidates_size(); ++i) {
+    const converter::Candidate& candidate = top_segment.candidate(i);
+    if (!(candidate.attributes & converter::Attribute::TYPING_CORRECTION) ||
+        candidate.key.empty() ||
+        std::find(keys.begin(), keys.end(), candidate.key) != keys.end()) {
+      continue;
+    }
+    keys.push_back(candidate.key);
+  }
+  return keys;
 }
 
 void EngineConverter::UpdateResultTokens(const size_t index,

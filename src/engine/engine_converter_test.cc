@@ -1206,11 +1206,22 @@ TEST_F(EngineConverterTest, OffersSentenceTypoFixSecond) {
     converter.FillOutput(*composer_, &output);
     EXPECT_EQ(output.preedit().segment(0).value(), "さかなえおたべる");
     EXPECT_TRUE(output.typing_correction_available());
+    // Build 100: the badge shows the fix.
+    EXPECT_EQ(output.typing_correction_hint(), "魚を食べる");
+  }
+  // Build 100: the readings of the fixes, for the debug log.
+  {
+    const std::vector<std::string> keys =
+        converter.GetOfferedTypingCorrectionKeys();
+    ASSERT_FALSE(keys.empty());
+    EXPECT_EQ(keys[0], "さかなをたべる");
   }
   converter.CandidateNext(*composer_);
   commands::Output output;
   converter.FillOutput(*composer_, &output);
   EXPECT_EQ(output.preedit().segment(0).value(), "魚を食べる");
+  // Build 100: nothing more on the badge once the fix is shown.
+  EXPECT_FALSE(output.has_typing_correction_hint());
   ASSERT_TRUE(output.has_candidate_window());
   EXPECT_EQ(output.candidate_window().candidate(1).annotation().description(),
             "補正");
@@ -1379,6 +1390,14 @@ TEST_F(EngineConverterTest, ReplacesSentenceTypoFixesChosenByZenz) {
     // The conversion itself is unchanged.
     EXPECT_EQ(output.preedit().segment(0).value(), "さかなえおたべる");
     EXPECT_TRUE(output.typing_correction_available());
+    // Build 100: the badge shows Zenz's fix.
+    EXPECT_EQ(output.typing_correction_hint(), "魚をたべる");
+  }
+  {
+    const std::vector<std::string> keys =
+        converter.GetOfferedTypingCorrectionKeys();
+    ASSERT_FALSE(keys.empty());
+    EXPECT_EQ(keys[0], "さかなをたべる");
   }
   converter.CandidateNext(*composer_);
   commands::Output output;

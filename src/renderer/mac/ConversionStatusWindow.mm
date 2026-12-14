@@ -65,7 +65,16 @@ NSString* Label(ConversionDisplayStatus status,
           ? [NSString stringWithFormat:@"AI候補：%@", hint]
           : @"AI候補あり";
     }
-    case ConversionDisplayStatus::kTypoCandidate: return @"補正あり";
+    case ConversionDisplayStatus::kTypoCandidate: {
+      // Mozlumi (Build 100): the typo fix in the candidates
+      // (ConversionStatusHint), so that it can be seen without opening the
+      // list.
+      NSString* fix = ai_hint.empty()
+          ? nil : [NSString stringWithUTF8String:ai_hint.c_str()];
+      return fix.length > 0
+          ? [NSString stringWithFormat:@"補正：%@", fix]
+          : @"補正あり";
+    }
     case ConversionDisplayStatus::kMisreadingCandidate: {
       // Mozlumi: the correct reading of Mozlumi's own misreading entry
       // (ConversionStatusHint).

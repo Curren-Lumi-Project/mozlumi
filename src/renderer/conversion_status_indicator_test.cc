@@ -154,6 +154,15 @@ TEST(ConversionStatusIndicatorTest, TypoCandidateStatus) {
   EXPECT_EQ(ResolveConversionDisplayStatus(out),
             ConversionDisplayStatus::kAiCandidate);
   out.set_ai_candidate_available(false);
+  // Build 100: the badge shows the typo fix, not the AI words.
+  out.set_ai_candidate_hint("捜査つ");
+  out.set_typing_correction_hint("魚を食べる");
+  EXPECT_EQ(ResolveConversionDisplayStatus(out),
+            ConversionDisplayStatus::kTypoCandidate);
+  EXPECT_EQ(ConversionStatusHint(ConversionDisplayStatus::kTypoCandidate, out),
+            "魚を食べる");
+  EXPECT_EQ(ConversionStatusHint(ConversionDisplayStatus::kAiCandidate, out),
+            "捜査つ");
   // Kept while the candidate list is open.
   auto* candidates = out.mutable_candidate_window();
   candidates->set_category(commands::CONVERSION);
