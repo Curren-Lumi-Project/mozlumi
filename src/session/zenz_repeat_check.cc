@@ -176,11 +176,29 @@ bool IsZenzKanaOnlyAnswer(absl::string_view mozc_value,
 
 bool IsZenzKanaOnlyAnswerKeptOut(absl::string_view key,
                                  absl::string_view mozc_value,
-                                 absl::string_view ai_value, double margin) {
+                                 absl::string_view ai_value, double margin,
+                                 bool typo_fix_offered) {
   if (!IsZenzKanaOnlyAnswer(mozc_value, ai_value)) {
     return false;
   }
+  if (typo_fix_offered) {
+    return true;
+  }
   return ai_value != key || margin < kZenzKanaReadingPromoteMargin;
+}
+
+bool AreZenzChangesKanaOnly(const std::vector<ZenzRankPart>& parts) {
+  size_t changed = 0;
+  for (const ZenzRankPart& part : parts) {
+    if (!part.changed) {
+      continue;
+    }
+    if (!IsZenzKanaOnlyAnswer(part.mozc_value, part.ai_value)) {
+      return false;
+    }
+    ++changed;
+  }
+  return changed > 0;
 }
 
 double ZenzRankPromoteMargin(double base_margin, absl::string_view key) {

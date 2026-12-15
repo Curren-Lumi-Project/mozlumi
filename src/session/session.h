@@ -981,10 +981,12 @@ class Session {
   // Mozlumi (Build 98): when the AI conversion is put first, makes the
   // segments spanned by each AI word of `aggregates` one segment, updates the
   // segment indices of `to_promote` and adds the words to it. A kana-only
-  // word kept out (IsZenzKanaOnlyAnswerKeptOut) is counted in `kana_kept`.
+  // word kept out (IsZenzKanaOnlyAnswerKeptOut, with `typo_fix_offered` since
+  // 1.3.7 Build 103) is counted in `kana_kept`.
   // Returns the number of the words added.
   size_t MergeAiAggregatesForPromotion(
       const std::vector<AiAggregate>& aggregates, double margin,
+      bool typo_fix_offered,
       std::vector<engine::ExternalSegmentCandidate>* to_promote,
       size_t* kana_kept);
   bool ApplyAiRank(commands::Command* command);

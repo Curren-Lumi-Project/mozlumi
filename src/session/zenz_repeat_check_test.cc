@@ -219,6 +219,43 @@ TEST(ZenzRepeatCheckTest, KanaOnlyAnswerKeptOut) {
   EXPECT_FALSE(
       IsZenzKanaOnlyAnswerKeptOut("こうかいした", "公開した", "後悔した", 0.0));
   EXPECT_FALSE(IsZenzKanaOnlyAnswerKeptOut("さんねん", "三年", "3年", 0.0));
+  // 1.3.7 Build 103: the reading is not put first while a typo fix is a
+  // candidate, however sure the AI is.
+  EXPECT_FALSE(
+      IsZenzKanaOnlyAnswerKeptOut("すんかい", "寸会", "すんかい", 3.76));
+  EXPECT_TRUE(IsZenzKanaOnlyAnswerKeptOut("すんかい", "寸会", "すんかい", 3.76,
+                                          /*typo_fix_offered=*/true));
+  EXPECT_TRUE(IsZenzKanaOnlyAnswerKeptOut("かよって", "通って", "かよって",
+                                          13.76, /*typo_fix_offered=*/true));
+  // An answer with kanji is not kept out here, with or without a fix.
+  EXPECT_FALSE(IsZenzKanaOnlyAnswerKeptOut("こうかいした", "公開した",
+                                           "後悔した", 0.0,
+                                           /*typo_fix_offered=*/true));
+}
+
+TEST(ZenzRepeatCheckTest, ChangesKanaOnly) {
+  // "学校" -> "がっこう": no badge of its own.
+  const std::vector<ZenzRankPart> kana = {
+      {0, "がっこう", "学校", "がっこう", true}};
+  EXPECT_TRUE(AreZenzChangesKanaOnly(kana));
+  // An unchanged segment does not count.
+  const std::vector<ZenzRankPart> kana_after_unchanged = {
+      {0, "きょうは", "今日は", "今日は", false},
+      {1, "がっこう", "学校", "がっこう", true}};
+  EXPECT_TRUE(AreZenzChangesKanaOnly(kana_after_unchanged));
+  // Another changed segment with kanji keeps the badge.
+  const std::vector<ZenzRankPart> kana_and_kanji = {
+      {0, "がっこう", "学校", "がっこう", true},
+      {1, "こうかいした", "公開した", "後悔した", true}};
+  EXPECT_FALSE(AreZenzChangesKanaOnly(kana_and_kanji));
+  const std::vector<ZenzRankPart> kanji = {
+      {0, "こうかいした", "公開した", "後悔した", true}};
+  EXPECT_FALSE(AreZenzChangesKanaOnly(kanji));
+  // No change.
+  const std::vector<ZenzRankPart> unchanged = {
+      {0, "がっこう", "学校", "学校", false}};
+  EXPECT_FALSE(AreZenzChangesKanaOnly(unchanged));
+  EXPECT_FALSE(AreZenzChangesKanaOnly(std::vector<ZenzRankPart>()));
 }
 
 TEST(ZenzRepeatCheckTest, RankPromoteMarginOfShortReading) {

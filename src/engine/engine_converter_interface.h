@@ -573,8 +573,9 @@ class EngineConverterInterface {
 
   // Mozlumi (1.3.7 Build 100): the readings of the typo fixes offered in the
   // top segment of the conversion (TYPING_CORRECTION candidates), in the
-  // order of the candidates. Empty when none is offered. Used only for the
-  // debug log of the typo self-fix learning (no text is logged).
+  // order of the candidates. Empty when none is offered. Used for the debug
+  // log of the typo self-fix learning (no text is logged), and (1.3.7 Build
+  // 103) by the AI rank: the reading in kana is not put first then.
   virtual std::vector<std::string> GetOfferedTypingCorrectionKeys() const {
     return {};
   }

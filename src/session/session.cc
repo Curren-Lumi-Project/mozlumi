@@ -8459,30 +8459,37 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
   }
 
   const bool ai_first = config.ai_candidate_first();
+  // Mozlumi (1.3.7 Build 103): an AI conversion that only writes the changed
+  // segments in kana ("学校" -> "がっこう") gets no orange badge
+  // (AreZenzChangesKanaOnly()). It is still a candidate, and the AI rank may
+  // put it first ("AI").
+  const bool kana_only_changes = AreZenzChangesKanaOnly(rank_parts);
   const size_t inserted =
       candidates.empty()
           ? 0
           : context_->mutable_converter()->InsertExternalSegmentCandidates(
                 candidates, "AI", /*position=*/ai_first ? 0 : 1);
   if (inserted > 0 && changed_segments > 0 && !agrees_with_mozc) {
-    ai_candidate_badge_ =
-        ai_first ? AiCandidateBadge::kApplied : AiCandidateBadge::kAvailable;
-    // Mozlumi: show the differing words on the badge, so that they can be
-    // seen before committing.
-    constexpr size_t kMaxHintChars = 12;
-    std::string hint;
-    for (const engine::ExternalSegmentCandidate& changed :
-         changed_candidates) {
-      if (!hint.empty()) {
-        absl::StrAppend(&hint, "・");
+    if (ai_first || !kana_only_changes) {
+      ai_candidate_badge_ =
+          ai_first ? AiCandidateBadge::kApplied : AiCandidateBadge::kAvailable;
+      // Mozlumi: show the differing words on the badge, so that they can be
+      // seen before committing.
+      constexpr size_t kMaxHintChars = 12;
+      std::string hint;
+      for (const engine::ExternalSegmentCandidate& changed :
+           changed_candidates) {
+        if (!hint.empty()) {
+          absl::StrAppend(&hint, "・");
+        }
+        absl::StrAppend(&hint, changed.value);
       }
-      absl::StrAppend(&hint, changed.value);
+      if (Util::CharsLen(hint) > kMaxHintChars) {
+        hint = absl::StrCat(Util::Utf8SubString(hint, 0, kMaxHintChars - 1),
+                            "…");
+      }
+      ai_candidate_hint_ = std::move(hint);
     }
-    if (Util::CharsLen(hint) > kMaxHintChars) {
-      hint = absl::StrCat(Util::Utf8SubString(hint, 0, kMaxHintChars - 1),
-                          "…");
-    }
-    ai_candidate_hint_ = std::move(hint);
     // Mozlumi: Zenz compares the two conversions next, and the AI conversion
     // may become the top candidate (ai_candidate_auto_first).
     if (!ai_first && config.ai_candidate_auto_first()) {
@@ -8514,7 +8521,8 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
       " segments=", candidates.size(), " changed=", changed_segments,
       " applied=", inserted, " first=", ZenzBool(ai_first),
       " skipped_aggregates=", aggregates,
-      " mergeable=", ai_aggregates.size(), " ",
+      " mergeable=", ai_aggregates.size(),
+      " kana_only=", ZenzBool(kana_only_changes), " ",
       ZenzRedactedTextStats("value", prefix.value)));
   Output(command);
   return true;
@@ -8534,6 +8542,7 @@ std::vector<engine::ExternalSegmentCandidate> Session::AiAggregateSegments(
 
 size_t Session::MergeAiAggregatesForPromotion(
     const std::vector<AiAggregate>& aggregates, const double margin,
+    const bool typo_fix_offered,
     std::vector<engine::ExternalSegmentCandidate>* to_promote,
     size_t* kana_kept) {
   // A kana-only word that would not be put first does not change the
@@ -8541,7 +8550,8 @@ size_t Session::MergeAiAggregatesForPromotion(
   std::vector<const AiAggregate*> usable;
   for (const AiAggregate& aggregate : aggregates) {
     if (IsZenzKanaOnlyAnswerKeptOut(aggregate.key, aggregate.mozc_value,
-                                    aggregate.ai_value, margin)) {
+                                    aggregate.ai_value, margin,
+                                    typo_fix_offered)) {
       ++*kana_kept;
       continue;
     }
@@ -8875,6 +8885,12 @@ bool Session::ApplyAiRank(commands::Command* command) {
   // promotion is skipped, since the score was of the whole AI conversion.
   const size_t user_kept =
       context_->converter().CountUserChosenTopSegments(pending.changed);
+  // Mozlumi (1.3.7 Build 103): a typo fix of the whole conversion is a
+  // candidate now (offered by the normal conversion; the AI review of the
+  // fixes comes after this). Then the reading in kana is not put first
+  // (IsZenzKanaOnlyAnswerKeptOut()), and the badge shows the fix.
+  const bool typo_fix_offered =
+      !context_->converter().GetOfferedTypingCorrectionKeys().empty();
   // Mozlumi: a segment judged again (repeat check) takes the AI conversion or
   // Zenz's own answer without the other word, whichever is better, only when
   // it is better than the normal conversion by the margin; otherwise the
@@ -9017,7 +9033,8 @@ bool Session::ApplyAiRank(commands::Command* command) {
   // The other changed segments are still promoted, and the AI answer stays a
   // candidate. Build 94: unless the answer is the reading of the segment and
   // the AI is very sure ("あるの通って" -> "あるのかよって",
-  // IsZenzKanaOnlyAnswerKeptOut()).
+  // IsZenzKanaOnlyAnswerKeptOut()). 1.3.7 Build 103: and no typo fix is a
+  // candidate.
   size_t kana_kept = 0;
   to_promote.erase(
       std::remove_if(
@@ -9027,7 +9044,8 @@ bool Session::ApplyAiRank(commands::Command* command) {
               if (part.segment_index == item.segment_index &&
                   part.key == item.key &&
                   IsZenzKanaOnlyAnswerKeptOut(part.key, part.mozc_value,
-                                              item.value, margin)) {
+                                              item.value, margin,
+                                              typo_fix_offered)) {
                 ++kana_kept;
                 return true;
               }
@@ -9043,7 +9061,8 @@ bool Session::ApplyAiRank(commands::Command* command) {
       context_->converter().CountUserChosenTopSegments(
           AiAggregateSegments(pending.aggregates)) == 0) {
     merged = MergeAiAggregatesForPromotion(pending.aggregates, margin,
-                                           &to_promote, &kana_kept);
+                                           typo_fix_offered, &to_promote,
+                                           &kana_kept);
   }
   size_t promoted = 0;
   if (!to_promote.empty() && !rank_config.ai_candidate_first()) {
@@ -9069,6 +9088,7 @@ bool Session::ApplyAiRank(commands::Command* command) {
       same_checks > 0 ? absl::StrCat(" same_margins=", same_margins)
                       : std::string(),
       " kana_kept=", kana_kept,
+      " typo_offered=", ZenzBool(typo_fix_offered),
       " aggregates=", pending.aggregates.size(), " merged=", merged,
       " mozc_tail_chars=",
       has_whole ? Util::CharsLen(results[0].value) : size_t{0},
