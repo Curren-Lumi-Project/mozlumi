@@ -14,6 +14,8 @@ Mozlumi（もずるみ）は、[Mozkey](https://github.com/koyasi777/mozkey)（[
 
 ダウンロードと使い方は、カレンラボの [Mozlumi（もずるみ）ダウンロード＆使い方](https://note.curren-lumi.blog/mozlumi-download/) にまとめています。
 
+**最新版のダウンロード**: [Mac 版（PKG）](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest/download/Mozlumi_macos_universal.pkg) ／ [Windows 版（MSI）](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest/download/Mozlumi_windows_x64.msi)
+
 > **外部との通信について**: 通信するのは、アップデートの確認とダウンロード（GitHub）のときだけです。AI変換を含め、変換はすべてパソコン（Mac・Windows）の中で行い、入力した文字や学習データを外部に送ることはありません。
 
 ### 主な機能
@@ -39,7 +41,7 @@ Mozkey との違い: ライブ変換と Zenz ライブ補正は使いません�
 
 #### macOS
 
-[Releases](https://github.com/Curren-Lumi-Project/mozlumi/releases) から `Mozlumi_v…_macos_universal.pkg` をダウンロードして開いてください。
+[最新版の PKG](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest/download/Mozlumi_macos_universal.pkg) をダウンロードして開いてください。版の番号が付いた `Mozlumi_v…_macos_universal.pkg` も [最新のリリース](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest) にあります（中身は同じです）。
 
 - PKG は未署名です。初回は「システム設定」→「プライバシーとセキュリティ」から「このまま開く」で開いてください
 - 初めてインストールしたときだけ、最後にログアウトが必要です
@@ -48,7 +50,7 @@ Mozkey との違い: ライブ変換と Zenz ライブ補正は使いません�
 
 #### Windows
 
-[Releases](https://github.com/Curren-Lumi-Project/mozlumi/releases) から `Mozlumi_v…_windows_x64.msi` をダウンロードして開いてください。
+[最新版の MSI](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest/download/Mozlumi_windows_x64.msi) をダウンロードして開いてください。版の番号が付いた `Mozlumi_v…_windows_x64.msi` も [最新のリリース](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest) にあります（中身は同じです）。
 
 - MSI は未署名です。「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」で開いてください
 - インストールの途中で、管理者の確認（ユーザーアカウント制御）が出ます
@@ -106,6 +108,8 @@ Mozlumi is an unofficial Japanese input method for macOS and Windows, forked fro
 
 Download and usage guide (in Japanese): [Mozlumi on カレンラボ](https://note.curren-lumi.blog/mozlumi-download/)
 
+**Download the latest version**: [Mac (PKG)](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest/download/Mozlumi_macos_universal.pkg) / [Windows (MSI)](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest/download/Mozlumi_windows_x64.msi)
+
 > **Network access**: Mozlumi uses the network only to check for and download updates (GitHub). All conversion, including AI conversion, runs on your computer (Mac or Windows); what you type and the learning data are never sent anywhere.
 
 ### Features
@@ -131,7 +135,7 @@ Differences from Mozkey: live conversion and Zenz live correction are not used, 
 
 #### macOS
 
-Download `Mozlumi_v…_macos_universal.pkg` from [Releases](https://github.com/Curren-Lumi-Project/mozlumi/releases) and open it.
+Download [the latest PKG](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest/download/Mozlumi_macos_universal.pkg) and open it. The numbered `Mozlumi_v…_macos_universal.pkg` is also in [the latest release](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest) (the same file).
 
 - The PKG is not signed. The first time, open it with "Open Anyway" in System Settings → Privacy & Security
 - Only a first installation asks you to log out at the end
@@ -140,7 +144,7 @@ Download `Mozlumi_v…_macos_universal.pkg` from [Releases](https://github.com/C
 
 #### Windows
 
-Download `Mozlumi_v…_windows_x64.msi` from [Releases](https://github.com/Curren-Lumi-Project/mozlumi/releases) and open it.
+Download [the latest MSI](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest/download/Mozlumi_windows_x64.msi) and open it. The numbered `Mozlumi_v…_windows_x64.msi` is also in [the latest release](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest) (the same file).
 
 - The MSI is not signed. If "Windows protected your PC" appears, choose "More info" → "Run anyway"
 - The installation asks for administrator approval (User Account Control)
