@@ -873,13 +873,17 @@ ConfigDialog::ConfigDialog()
   // (enter_commit_candidate). It replaces the switch "AI の答えが出るまで、
   // 確定を少し待つ" (wait_ai_before_commit): waiting for the AI and committing
   // the candidate that was shown go opposite ways.
+  // 1.3.7 Build 105: a little space above it (it is not part of the AI
+  // candidate settings above), and the explanation of the selected choice
+  // only, aligned with the other explanations.
   QLabel *enter_commit_candidate_description_label = nullptr;
   {
     QWidget *parent = aiConversionCheckBox->parentWidget();
     auto *row = new QWidget(parent);
     row->setObjectName(QStringLiteral("enterCommitCandidateRow"));
     auto *row_layout = new QHBoxLayout(row);
-    row_layout->setContentsMargins(0, 0, 0, 0);
+    constexpr int kEnterCommitCandidateTopSpace = 8;
+    row_layout->setContentsMargins(0, kEnterCommitCandidateTopSpace, 0, 0);
     auto *label =
         new QLabel(QString::fromUtf8("Enter で確定する候補："), row);
     enter_commit_candidate_combobox_ = new QComboBox(row);
@@ -897,15 +901,14 @@ ConfigDialog::ConfigDialog()
     row_layout->addWidget(enter_commit_candidate_combobox_);
     row_layout->addStretch(1);
     InsertWidgetAfter(ai_candidate_auto_first_description_label, row);
-    auto *description = new QLabel(
-        QString::fromUtf8(
-            "AI の判定を待って確定する：変換してすぐに確定したときも、"
-            "AI の答えが候補に入り、1 番目にするかが決まるまで"
-            "（最大 0.3 秒）待ってから確定します。\n"
-            "押したときに見えていた候補で確定する：AI の答えを待たずに"
-            "確定します。AI の答えで 1 番目が入れ替わってから 0.3 秒以内に"
-            " Enter を押したときは、入れ替わる前の候補で確定します。"),
-        parent);
+    // The explanation of each choice; the one selected is shown.
+    const QString after_ai_text = QString::fromUtf8(
+        "変換してすぐに確定したときも、AI の答えが候補に入り、"
+        "1 番目にするかが決まるまで（最大 0.3 秒）待ってから確定します。");
+    const QString shown_text = QString::fromUtf8(
+        "AI の答えを待たずに確定します。AI の答えで 1 番目が入れ替わってから"
+        " 0.3 秒以内に Enter を押したときは、入れ替わる前の候補で確定します。");
+    auto *description = new QLabel(after_ai_text, parent);
     description->setObjectName(
         QStringLiteral("enterCommitCandidateDescription"));
     description->setWordWrap(true);
@@ -913,8 +916,25 @@ ConfigDialog::ConfigDialog()
     description->setSizePolicy(QSizePolicy::Expanding,
                                QSizePolicy::Preferred);
     description->setFont(ai_candidate_auto_first_description_label->font());
-    description->setContentsMargins(0, 0, 0, 2);
+    // Where the explanations of the check boxes start.
+    const QStyle *style = ai_candidate_auto_first_checkbox_->style();
+    const int indent =
+        style->pixelMetric(QStyle::PM_IndicatorWidth, nullptr,
+                           ai_candidate_auto_first_checkbox_) +
+        style->pixelMetric(QStyle::PM_CheckBoxLabelSpacing, nullptr,
+                           ai_candidate_auto_first_checkbox_);
+    description->setContentsMargins(indent, 0, 0, 2);
     InsertWidgetAfter(row, description);
+    QComboBox *combobox = enter_commit_candidate_combobox_;
+    QObject::connect(
+        combobox, QOverload<int>::of(&QComboBox::currentIndexChanged),
+        description, [combobox, description, after_ai_text, shown_text](int) {
+          description->setText(
+              combobox->currentData().toInt() ==
+                      static_cast<int>(config::Config::ENTER_COMMIT_SHOWN)
+                  ? shown_text
+                  : after_ai_text);
+        });
     enter_commit_candidate_description_label = description;
   }
 #ifdef __APPLE__
