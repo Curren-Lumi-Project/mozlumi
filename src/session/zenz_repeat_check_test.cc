@@ -272,6 +272,24 @@ TEST(ZenzRepeatCheckTest, RankPromoteMarginOfShortReading) {
   EXPECT_DOUBLE_EQ(ZenzRankPromoteMargin(0.5, ""), 0.5);
 }
 
+TEST(ZenzRepeatCheckTest, AiFirstUnseenAtCommit) {
+  // The Enter right after the AI conversion went first.
+  EXPECT_TRUE(IsAiFirstUnseenAtCommit(0, 1));
+  EXPECT_TRUE(IsAiFirstUnseenAtCommit(82, 1));
+  EXPECT_TRUE(IsAiFirstUnseenAtCommit(248, 1));
+  EXPECT_TRUE(IsAiFirstUnseenAtCommit(299, 1));
+  // Late enough to have been seen.
+  EXPECT_FALSE(IsAiFirstUnseenAtCommit(300, 1));
+  EXPECT_FALSE(IsAiFirstUnseenAtCommit(341, 1));
+  EXPECT_FALSE(IsAiFirstUnseenAtCommit(5000, 1));
+  // Another key came between (the focus moved, or a letter was typed).
+  EXPECT_FALSE(IsAiFirstUnseenAtCommit(100, 2));
+  // No key: the application committed it.
+  EXPECT_FALSE(IsAiFirstUnseenAtCommit(100, 0));
+  // The clock went back.
+  EXPECT_FALSE(IsAiFirstUnseenAtCommit(-1, 1));
+}
+
 }  // namespace
 }  // namespace session
 }  // namespace mozc

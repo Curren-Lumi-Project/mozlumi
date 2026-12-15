@@ -869,19 +869,54 @@ ConfigDialog::ConfigDialog()
     // The next setting goes under this description.
     ai_candidate_auto_first_description_label = description;
   }
-  // Mozlumi: wait a little for the AI before a commit (wait_ai_before_commit).
-  wait_ai_before_commit_checkbox_ = new QCheckBox(
-      QString::fromUtf8("AI の答えが出るまで、確定を少し待つ"),
-      aiConversionCheckBox->parentWidget());
-  wait_ai_before_commit_checkbox_->setObjectName(
-      QStringLiteral("waitAiBeforeCommitCheckBox"));
-  InsertWidgetAfter(ai_candidate_auto_first_description_label,
-                    wait_ai_before_commit_checkbox_);
-  QLabel *wait_ai_before_commit_description_label = InsertDescriptionAfter(
-      wait_ai_before_commit_checkbox_,
-      QString::fromUtf8("変換してすぐに確定したときも、AI の答えが候補に入り、"
-                        "1 番目にするかが決まるまで（最大 0.3 秒）待ってから"
-                        "確定します。"));
+  // Mozlumi (1.3.7 Build 104): the candidate Enter commits
+  // (enter_commit_candidate). It replaces the switch "AI の答えが出るまで、
+  // 確定を少し待つ" (wait_ai_before_commit): waiting for the AI and committing
+  // the candidate that was shown go opposite ways.
+  QLabel *enter_commit_candidate_description_label = nullptr;
+  {
+    QWidget *parent = aiConversionCheckBox->parentWidget();
+    auto *row = new QWidget(parent);
+    row->setObjectName(QStringLiteral("enterCommitCandidateRow"));
+    auto *row_layout = new QHBoxLayout(row);
+    row_layout->setContentsMargins(0, 0, 0, 0);
+    auto *label =
+        new QLabel(QString::fromUtf8("Enter で確定する候補："), row);
+    enter_commit_candidate_combobox_ = new QComboBox(row);
+    enter_commit_candidate_combobox_->setObjectName(
+        QStringLiteral("enterCommitCandidateComboBox"));
+    // The item data is the Config::EnterCommitCandidate value.
+    enter_commit_candidate_combobox_->addItem(
+        QString::fromUtf8("AI の判定を待って確定する"),
+        static_cast<int>(config::Config::ENTER_COMMIT_AFTER_AI));
+    enter_commit_candidate_combobox_->addItem(
+        QString::fromUtf8("押したときに見えていた候補で確定する"),
+        static_cast<int>(config::Config::ENTER_COMMIT_SHOWN));
+    label->setBuddy(enter_commit_candidate_combobox_);
+    row_layout->addWidget(label);
+    row_layout->addWidget(enter_commit_candidate_combobox_);
+    row_layout->addStretch(1);
+    InsertWidgetAfter(ai_candidate_auto_first_description_label, row);
+    auto *description = new QLabel(
+        QString::fromUtf8(
+            "AI の判定を待って確定する：変換してすぐに確定したときも、"
+            "AI の答えが候補に入り、1 番目にするかが決まるまで"
+            "（最大 0.3 秒）待ってから確定します。\n"
+            "押したときに見えていた候補で確定する：AI の答えを待たずに"
+            "確定します。AI の答えで 1 番目が入れ替わってから 0.3 秒以内に"
+            " Enter を押したときは、入れ替わる前の候補で確定します。"),
+        parent);
+    description->setObjectName(
+        QStringLiteral("enterCommitCandidateDescription"));
+    description->setWordWrap(true);
+    description->setTextFormat(Qt::PlainText);
+    description->setSizePolicy(QSizePolicy::Expanding,
+                               QSizePolicy::Preferred);
+    description->setFont(ai_candidate_auto_first_description_label->font());
+    description->setContentsMargins(0, 0, 0, 2);
+    InsertWidgetAfter(row, description);
+    enter_commit_candidate_description_label = description;
+  }
 #ifdef __APPLE__
   // Mozlumi: whether the text committed in other applications is also used
   // as the AI context (zenz_context_across_apps). macOS only: the Windows
@@ -892,7 +927,7 @@ ConfigDialog::ConfigDialog()
       aiConversionCheckBox->parentWidget());
   zenz_context_across_apps_checkbox_->setObjectName(
       QStringLiteral("zenzContextAcrossAppsCheckBox"));
-  InsertWidgetAfter(wait_ai_before_commit_description_label,
+  InsertWidgetAfter(enter_commit_candidate_description_label,
                     zenz_context_across_apps_checkbox_);
   InsertDescriptionAfter(
       zenz_context_across_apps_checkbox_,
@@ -902,7 +937,7 @@ ConfigDialog::ConfigDialog()
                         "文だけを使います。どちらも文はメモリの中だけに置き、"
                         "5 分入力がないと忘れます。"));
 #else   // __APPLE__
-  (void)wait_ai_before_commit_description_label;
+  (void)enter_commit_candidate_description_label;
 #endif  // __APPLE__
 
   // Mozlumi (1.3.6 Build 89): the parts and the strength of the typing
@@ -6641,9 +6676,18 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
     zenz_context_across_apps_checkbox_->setChecked(
         config.zenz_context_across_apps());
   }
-  if (wait_ai_before_commit_checkbox_ != nullptr) {
-    wait_ai_before_commit_checkbox_->setChecked(
-        config.wait_ai_before_commit());
+  if (enter_commit_candidate_combobox_ != nullptr) {
+    // A profile without the choice keeps the old switch
+    // (wait_ai_before_commit; off: no waiting).
+    const config::Config::EnterCommitCandidate candidate =
+        config.has_enter_commit_candidate()
+            ? config.enter_commit_candidate()
+            : (config.wait_ai_before_commit()
+                   ? config::Config::ENTER_COMMIT_AFTER_AI
+                   : config::Config::ENTER_COMMIT_SHOWN);
+    const int index = enter_commit_candidate_combobox_->findData(
+        static_cast<int>(candidate));
+    enter_commit_candidate_combobox_->setCurrentIndex(index >= 0 ? index : 0);
   }
   if (mozlumi_debug_log_checkbox_ != nullptr) {
     mozlumi_debug_log_checkbox_->setChecked(config.mozlumi_debug_log());
@@ -7096,9 +7140,16 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
     config->set_zenz_context_across_apps(
         zenz_context_across_apps_checkbox_->isChecked());
   }
-  if (wait_ai_before_commit_checkbox_ != nullptr) {
-    config->set_wait_ai_before_commit(
-        wait_ai_before_commit_checkbox_->isChecked());
+  if (enter_commit_candidate_combobox_ != nullptr) {
+    const int candidate =
+        enter_commit_candidate_combobox_->currentData().toInt();
+    if (config::Config::EnterCommitCandidate_IsValid(candidate)) {
+      config->set_enter_commit_candidate(
+          static_cast<config::Config::EnterCommitCandidate>(candidate));
+      // For older versions, which read only the switch.
+      config->set_wait_ai_before_commit(
+          candidate == config::Config::ENTER_COMMIT_AFTER_AI);
+    }
   }
   if (mozlumi_debug_log_checkbox_ != nullptr) {
     config->set_mozlumi_debug_log(mozlumi_debug_log_checkbox_->isChecked());

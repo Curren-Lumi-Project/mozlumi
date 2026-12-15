@@ -209,5 +209,9 @@ double ZenzRankPromoteMargin(double base_margin, absl::string_view key) {
   return base_margin + kZenzShortReadingExtraMargin;
 }
 
+bool IsAiFirstUnseenAtCommit(int64_t msec_since, uint32_t keys_since) {
+  return keys_since == 1 && msec_since >= 0 && msec_since < kAiFirstUnseenMsec;
+}
+
 }  // namespace session
 }  // namespace mozc

@@ -5,6 +5,7 @@
 #define MOZC_SESSION_ZENZ_REPEAT_CHECK_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -166,6 +167,18 @@ inline constexpr double kZenzShortReadingExtraMargin = 0.5;
 // raised by kZenzShortReadingExtraMargin when the reading has at most
 // kZenzShortReadingChars characters. An empty reading keeps `base_margin`.
 double ZenzRankPromoteMargin(double base_margin, absl::string_view key);
+
+// Mozlumi (1.3.7 Build 104): with "押したときに見えていた候補で確定する"
+// (Config::ENTER_COMMIT_SHOWN), an Enter that comes less than
+// kAiFirstUnseenMsec after the AI conversion went first was pressed for the
+// conversion shown before it. The AI conversion goes first 0.11-0.30 s after
+// the conversion, and on 2026-12-15 (Build 103, debug log) Enter came 0.08,
+// 0.24 and 0.25 s after it. Only when the Enter is the first key after the
+// change (`keys_since` = 1): another key in between (moving the focus,
+// typing) means what is shown has changed again, and no key means the
+// application committed it.
+inline constexpr int64_t kAiFirstUnseenMsec = 300;
+bool IsAiFirstUnseenAtCommit(int64_t msec_since, uint32_t keys_since);
 
 }  // namespace session
 }  // namespace mozc

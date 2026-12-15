@@ -786,6 +786,21 @@ message Config {
   // it a little (at most 300 ms), so that the AI conversion can become the top
   // candidate before the commit.
   optional bool wait_ai_before_commit = 5006 [default = true];
+  // Mozlumi (1.3.7 Build 104): the candidate that Enter commits, one choice
+  // that replaces wait_ai_before_commit in the settings.
+  // ENTER_COMMIT_AFTER_AI: wait for the AI (wait_ai_before_commit on).
+  // ENTER_COMMIT_SHOWN: no wait, and Enter pressed within 300 ms after the AI
+  // conversion went first commits the conversion as shown before it (the key
+  // was pressed for what was shown; the AI result comes 0.1-0.3 s after the
+  // conversion). Not set: from wait_ai_before_commit (on:
+  // ENTER_COMMIT_AFTER_AI, off: ENTER_COMMIT_SHOWN). The settings dialog
+  // writes both fields.
+  enum EnterCommitCandidate {
+    ENTER_COMMIT_AFTER_AI = 0;
+    ENTER_COMMIT_SHOWN = 1;
+  }
+  optional EnterCommitCandidate enter_commit_candidate = 5015
+      [default = ENTER_COMMIT_AFTER_AI];
   // Mozlumi: how much more likely (Zenz) the AI conversion has to be than the
   // normal conversion to become the top candidate (ai_candidate_auto_first),
   // also when a changed word is judged again. NORMAL: 1.5, STRONG: 1.0 (the
