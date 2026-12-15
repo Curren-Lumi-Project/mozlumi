@@ -28,9 +28,10 @@ Mozlumi（もずるみ）は、[Mozkey](https://github.com/koyasi777/mozkey)（[
 
 | 入力 | 補正候補の例 |
 |---|---|
-| `sunkai` | 深海 |
-| `gakkkou` | 学校 |
+| `kqisya` | 会社、記者 |
+| `denhsa` | 電車 |
 | `kkaisya` | 会社 |
+| `eega` | 映画 |
 | `syooryuukenwoutu` | 昇竜拳を打つ |
 
 誤入力補正は設定の「サジェスト」タブ、AI変換は「入力補助」タブでオン・オフできます（どちらも初期設定でオン）。
@@ -122,9 +123,10 @@ Download and usage guide (in Japanese): [Mozlumi on カレンラボ](https://not
 
 | Input | Example correction |
 |---|---|
-| `sunkai` | 深海 |
-| `gakkkou` | 学校 |
+| `kqisya` | 会社、記者 |
+| `denhsa` | 電車 |
 | `kkaisya` | 会社 |
+| `eega` | 映画 |
 | `syooryuukenwoutu` | 昇竜拳を打つ |
 
 Typing correction is on the Suggest tab of the settings, and AI conversion on the Advanced tab (「入力補助」). Both are on by default.
