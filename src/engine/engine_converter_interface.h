@@ -571,6 +571,14 @@ class EngineConverterInterface {
     return -1;
   }
 
+  // Mozlumi (1.3.7 Build 100): the readings of the typo fixes offered in the
+  // top segment of the conversion (TYPING_CORRECTION candidates), in the
+  // order of the candidates. Empty when none is offered. Used only for the
+  // debug log of the typo self-fix learning (no text is logged).
+  virtual std::vector<std::string> GetOfferedTypingCorrectionKeys() const {
+    return {};
+  }
+
   // Mozlumi (1.3.6 Build 82): called after Convert() when Enter is pressed on
   // a composition with a stray romaji letter ("だkら"). Puts up to 3 fixes of
   // the letters ("だから", as kana like the composition) first and the text as

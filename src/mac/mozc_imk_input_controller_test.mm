@@ -1835,6 +1835,39 @@ TEST_F(MozcImkInputControllerTest,
   EXPECT_EQ([mock_client_ getCounter:"attributedSubstringFromRange:"], 0);
 }
 
+TEST_F(MozcImkInputControllerTest, GenericContextTrimsPartialEmoji) {
+  commands::Context context;
+  for (NSUInteger count : {18, 19, 20}) {
+    NSString *tail = [@"" stringByPaddingToLength:count withString:@"あ" startingAtIndex:0];
+    NSString *text = [@"😀" stringByAppendingString:tail];
+    [mock_client_ setAttributedString:[[NSAttributedString alloc] initWithString:text]];
+    mock_client_.expectedRange = NSMakeRange(text.length, 0);
+    ASSERT_TRUE([controller_ fillSurroundingContext:&context client:(id)mock_client_]);
+    EXPECT_EQ(context.preceding_text(), [(count == 18 ? text : tail) UTF8String]);
+  }
+  mock_client_.expectedRange = NSMakeRange(99, 0);
+  EXPECT_FALSE([controller_ fillSurroundingContext:&context client:(id)mock_client_]);
+  EXPECT_FALSE(context.has_preceding_text());
+}
+
+TEST_F(MozcImkInputControllerTest, UndoUsesUtf16RangeWithoutReadingDocument) {
+  commands::Output output;
+  output.set_consumed(true);
+  auto* segment = output.mutable_preedit()->add_segment();
+  segment->set_annotation(commands::Preedit::Segment::HIGHLIGHT);
+  segment->set_value("あ");
+  segment->set_value_length(1);
+  auto* range = output.mutable_deletion_range();
+  range->set_offset(-2);
+  range->set_length(2);
+  range->set_utf16_offset(-3);
+  range->set_utf16_length(3);
+  mock_client_.expectedRange = NSMakeRange(5, 0);
+  [controller_ processOutput:&output client:mock_client_];
+  EXPECT_TRUE(NSEqualRanges(controller_.replacementRange, NSMakeRange(2, 3)));
+  EXPECT_EQ([mock_client_ getCounter:"attributedSubstringFromRange:"], 0);
+}
+
 TEST_F(MozcImkInputControllerTest, fillSurroundingContext) {
   [mock_client_ setAttributedString:[[NSAttributedString alloc] initWithString:@"abcde"]];
   mock_client_.expectedRange = NSMakeRange(2, 1);

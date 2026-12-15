@@ -47,6 +47,7 @@
 #include "composer/table.h"
 #include "engine/engine_converter_interface.h"
 #include "engine/engine_interface.h"
+#include "prediction/typo_learning_undo.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "session/ime_context.h"
@@ -607,7 +608,19 @@ class Session {
   mutable std::string recent_commit_snapshot_;
   // Mozlumi: romaji inputs converted before the next commit, to learn a typo
   // that the user fixes by typing again (prediction::TypoSelfFixStore).
-  std::vector<std::pair<std::string, absl::Time>> self_fix_converted_raws_;
+  struct SelfFixConvertedInput {
+    std::string raw;
+    absl::Time converted_at;
+    // Build 100: the readings of the typo fixes offered for the conversion,
+    // to log whether the input typed again is one of them (no text logged).
+    // Build 101: all the fixes offered while it was converted, also those
+    // gone later (until Build 100 the list was replaced by the current one,
+    // empty after the segments were resized).
+    std::vector<std::string> offered_fix_keys;
+    // Build 101: the badge showed a fix ("補正：...").
+    bool badge_shown = false;
+  };
+  std::vector<SelfFixConvertedInput> self_fix_converted_raws_;
   // Mozlumi (1.3.6 Build 81): used only in test builds made with
   // --define=mozlumi_typo_capture=1. Always empty in release builds.
   std::shared_ptr<TypoCaptureSession> typo_capture_;
@@ -733,6 +746,8 @@ class Session {
   };
 
   struct UndoEntry {
+    std::shared_ptr<prediction::TypoLearningUndo::Actions> typo_changes =
+        std::make_shared<prediction::TypoLearningUndo::Actions>();
     std::unique_ptr<ImeContext> context;
     std::optional<PendingLiveConversionUndoState> pending_live_conversion;
     bool revert_converter_on_undo = true;
@@ -1125,6 +1140,10 @@ class Session {
 
   // update preferences only affecting this session.
   void UpdatePreferences(mozc::commands::Command* command);
+  void ApplyInputPrivacy(commands::Input* input);
+  // A desktop key can temporarily override SWITCH_INPUT_FIELD_TYPE.
+  commands::Context::InputFieldType explicit_field_type_ =
+      commands::Context::NORMAL;
 
   // Modify input of SendKey, TestSendKey, and SendCommand.
   void TransformInput(mozc::commands::Input* input);

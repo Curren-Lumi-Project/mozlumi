@@ -82,13 +82,34 @@ inline bool ShouldHideConversionStatusForCandidate(
 }
 
 // Mozlumi: the text shown after the label on the badge. The correct reading
-// for a misreading entry, otherwise the differing AI words (as before).
+// for a misreading entry, the typo fix (Build 100) for a typo fix, otherwise
+// the differing AI words (as before).
 inline const std::string& ConversionStatusHint(ConversionDisplayStatus status,
                                                const commands::Output& output) {
   if (status == ConversionDisplayStatus::kMisreadingCandidate) {
     return output.mozlumi_misreading_correction();
   }
+  if (status == ConversionDisplayStatus::kTypoCandidate) {
+    return output.typing_correction_hint();
+  }
   return output.ai_candidate_hint();
+}
+
+// Mozlumi (1.3.7 Build 101): whether the badge shows the typo fix itself
+// ("補正：..."), for the debug log of the session (only true or false is
+// logged): the badge is turned on and shows text, the typo badge is the one
+// shown (not an AI badge or a misreading badge), and it has the fix.
+inline bool ConversionStatusShowsTypoFix(const commands::Output& output,
+                                         const config::Config& config) {
+  if (!config.show_conversion_status_indicator()) return false;
+  const auto& style = config.conversion_status_indicator_style();
+  if (style.label() != config::Config::CONVERSION_STATUS_FULL_LABEL ||
+      style.shape() == config::Config::CONVERSION_STATUS_CIRCLE) {
+    return false;
+  }
+  const ConversionDisplayStatus status = ResolveConversionDisplayStatus(output);
+  return status == ConversionDisplayStatus::kTypoCandidate &&
+         !ConversionStatusHint(status, output).empty();
 }
 
 inline uint32_t ConversionStatusColor(

@@ -61,6 +61,7 @@
 #include "prediction/typo_self_fix_store.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
+#include "renderer/conversion_status_indicator.h"
 #include "session/ime_context.h"
 #include "session/key_event_transformer.h"
 #include "session/keymap.h"
@@ -2412,6 +2413,7 @@ bool Session::SendCommand(commands::Command* command) {
   if (!command->input().has_command()) {
     return false;
   }
+  ApplyInputPrivacy(command->mutable_input());
   TransformInput(command->mutable_input());
 
   const commands::SessionCommand& session_command = command->input().command();
@@ -2627,7 +2629,19 @@ bool Session::SendCommand(commands::Command* command) {
 
   UpdateRecentCommitContext(*command, context_->state(),
                             /*from_send_key=*/false);
-  UpdateSelfFixLearning(*command, self_fix_state_before, self_fix_raw_before);
+  // Focus notifications can arrive while the old converter is still active.
+  // Do not immediately re-add its raw input to the next field's history.
+  switch (session_command.type()) {
+    case commands::SessionCommand::FORGET_RECENT_COMMIT_CONTEXT:
+    case commands::SessionCommand::SET_ZENZ_CONTEXT_APP:
+    case commands::SessionCommand::SWITCH_INPUT_FIELD_TYPE:
+    case commands::SessionCommand::RESET_CONTEXT:
+      self_fix_converted_raws_.clear();
+      break;
+    default:
+      UpdateSelfFixLearning(*command, self_fix_state_before, self_fix_raw_before);
+      break;
+  }
   // Mozlumi (Build 83): forget the input for which Enter showed stray romaji
   // fixes once it is committed or cancelled, so that the same typo typed
   // again gets the fixes again.
@@ -2780,6 +2794,7 @@ bool Session::SendKey(commands::Command* command) {
   command_sequence_waits_for_reconversion_ = false;
   UpdateTime();
   UpdatePreferences(command);
+  ApplyInputPrivacy(command->mutable_input());
   TransformInput(command->mutable_input());
   // To support indirect IME on/off by using KeyEvent::activated, use effective
   // state instead of directly using context_->state().
@@ -3879,6 +3894,56 @@ bool Session::SendKeyConversionState(commands::Command* command) {
   return ExecuteCommandSequence(command_sequence, command);
 }
 
+void Session::ApplyInputPrivacy(commands::Input* input) {
+  // TSF candidate clicks and timer callbacks may carry no Context. A stricter
+  // flag applies immediately and cannot be dropped during the composition.
+  // Do not copy surrounding text from a previous key into the command.
+  const bool composing = context_->state() == ImeContext::COMPOSITION ||
+                         context_->state() == ImeContext::CONVERSION;
+  const bool switching =
+      input->has_command() && input->command().type() ==
+                                  commands::SessionCommand::SWITCH_INPUT_FIELD_TYPE;
+  const bool inherit = composing || (input->has_command() && !switching);
+  if (switching) {
+    explicit_field_type_ = input->context().input_field_type();
+  }
+  const bool password =
+      input->context().input_field_type() == commands::Context::PASSWORD ||
+      explicit_field_type_ == commands::Context::PASSWORD ||
+      (inherit && context_->client_context().input_field_type() ==
+                      commands::Context::PASSWORD);
+  const bool protect = password || input->context().is_private_input() ||
+      (inherit && context_->client_context().is_private_input());
+  auto* client = context_->mutable_client_context();
+  // A key from a password field does not make the composition a password one
+  // (Composer::ShouldCommitHead() commits all but the last character, and
+  // nothing is converted). On macOS the key has the password field type while
+  // Secure Event Input is on anywhere in the system (e.g. Terminal's Secure
+  // Keyboard Entry), so Japanese could not be converted at all. Such input is
+  // private instead: no learning and no surrounding text. The field type
+  // switched by SWITCH_INPUT_FIELD_TYPE is set to the composer as before.
+  if (password) {
+    // This also drops surrounding text retained before a field transition.
+    client->Clear();
+    client->set_input_field_type(commands::Context::PASSWORD);
+    auto* incoming = input->mutable_context();
+    incoming->clear_preceding_text();
+    incoming->clear_following_text();
+    incoming->clear_zenz_preceding_text();
+    incoming->clear_zenz_following_text();
+    incoming->set_input_field_type(commands::Context::PASSWORD);
+  } else if (client->input_field_type() == commands::Context::PASSWORD) {
+    client->clear_input_field_type();
+  }
+  if (protect) {
+    client->set_is_private_input(true);
+    input->mutable_context()->set_is_private_input(true);
+    self_fix_converted_raws_.clear();
+  } else {
+    client->clear_is_private_input();
+  }
+}
+
 void Session::UpdatePreferences(commands::Command* command) {
   DCHECK(command);
   const config::Config& config = command->input().config();
@@ -4083,6 +4148,7 @@ bool Session::Revert(commands::Command* command) {
 }
 
 bool Session::ResetContext(commands::Command* command) {
+  self_fix_converted_raws_.clear();
   ConfirmPendingDirectCommitLearning(
       "reset_context_after_direct_commit_learning");
   ConfirmPendingZenzFeedback();
@@ -4276,25 +4342,41 @@ bool Session::Undo(commands::Command* command) {
     return DoNothing(command);
   }
 
-  // Roll back converter learning only for commit paths that actually used the
-  // converter. Pending-display Submit commits a visible string directly and
-  // therefore has no converter learning to revert.
-  if (ShouldRevertConverterOnUndo()) {
-    context_->mutable_converter()->Revert();
-  }
-
   size_t result_size = 0;
   int32_t cursor_offset = 0;
+  int32_t utf16_length = 0;
+  int32_t utf16_before_cursor = 0;
   if (context_->output().has_result()) {
     // Check the client's capability
     if (!(context_->client_capability().text_deletion() &
           commands::Capability::DELETE_PRECEDING_TEXT)) {
       return DoNothing(command);
     }
-    result_size = Util::CharsLen(context_->output().result().value());
-    cursor_offset = context_->output().result().cursor_offset();
+    const auto& result = context_->output().result();
+    const std::u32string text = Util::Utf8ToUtf32(result.value());
+    result_size = text.size();
+    cursor_offset = result.cursor_offset();
+    const int64_t before = static_cast<int64_t>(result_size) + cursor_offset;
+    if (before < 0 || before > static_cast<int64_t>(result_size) ||
+        result_size > INT32_MAX / 2) {
+      return DoNothing(command);
+    }
+    for (size_t i = 0; i < text.size(); ++i) {
+      utf16_length += text[i] > 0xffff ? 2 : 1;
+      if (i < static_cast<size_t>(before)) {
+        utf16_before_cursor = utf16_length;
+      }
+    }
   }
 
+  // Only roll back a commit that the client can actually undo.
+  if (ShouldRevertConverterOnUndo()) {
+    context_->mutable_converter()->Revert();
+  }
+  prediction::TypoLearningUndo::Revert(*undo_contexts_.back().typo_changes);
+  RecentCommitClear();
+  recent_commit_snapshot_.clear();
+  self_fix_converted_raws_.clear();
   PopUndoContext();
 
   if (result_size > 0) {
@@ -4302,6 +4384,10 @@ bool Session::Undo(commands::Command* command) {
         command->mutable_output()->mutable_deletion_range();
     range->set_offset(-(static_cast<int32_t>(result_size) + cursor_offset));
     range->set_length(result_size);
+    if (utf16_length != static_cast<int32_t>(result_size)) {
+      range->set_utf16_offset(-utf16_before_cursor);
+      range->set_utf16_length(utf16_length);
+    }
   }
 
   if (live_conversion_pending_ &&
@@ -4535,6 +4621,8 @@ bool Session::CommitCandidate(commands::Command* command) {
   command->mutable_output()->set_consumed(true);
 
   PushUndoContext();
+  prediction::TypoLearningUndo::Capture capture(
+      undo_contexts_.back().typo_changes);
 
   if (submit_passive_live_suggestion) {
     // Clicking a passive suggestion is an explicit override of the speculative
@@ -4549,6 +4637,7 @@ bool Session::CommitCandidate(commands::Command* command) {
         std::move(*passive_suggestion_context_owner);
     ClearLiveConversionState();
     context_ = std::move(suggestion_context);
+    ApplyInputPrivacy(command->mutable_input());
   }
 
   if (context_->state() & ImeContext::CONVERSION) {
@@ -8776,7 +8865,10 @@ bool Session::ApplyAiRank(commands::Command* command) {
       has_whole ? (results[1].forced_logprob + results[1].value_logprob) -
                       (results[0].forced_logprob + results[0].value_logprob)
                 : 0.0;
-  const double promote_margin = AiRankPromoteMargin(context_->GetConfig());
+  // Mozlumi (Build 99): a short reading (3 characters or fewer) needs 0.5
+  // more (ZenzRankPromoteMargin()). "threshold=" in the log is this value.
+  const double promote_margin = ZenzRankPromoteMargin(
+      AiRankPromoteMargin(context_->GetConfig()), pending.key);
   const bool promote = has_whole && margin >= promote_margin;
   // Mozlumi: checked again here, right before the change: the AI does not
   // replace a word the user chose (learned or user dictionary). The whole
@@ -9010,8 +9102,8 @@ void Session::UpdateSelfFixLearning(const commands::Command& command,
   self_fix_converted_raws_.erase(
       std::remove_if(self_fix_converted_raws_.begin(),
                      self_fix_converted_raws_.end(),
-                     [&](const auto& entry) {
-                       return now - entry.second > kMaxFixDelay;
+                     [&](const SelfFixConvertedInput& entry) {
+                       return now - entry.converted_at > kMaxFixDelay;
                      }),
       self_fix_converted_raws_.end());
 
@@ -9019,13 +9111,27 @@ void Session::UpdateSelfFixLearning(const commands::Command& command,
   if (output.has_result() && !output.result().value().empty()) {
     if (state_before == ImeContext::CONVERSION ||
         state_before == ImeContext::COMPOSITION) {
+      prediction::TypoLearningUndo::Capture capture(
+          HasUndoContext() ? undo_contexts_.back().typo_changes : nullptr);
       for (auto it = self_fix_converted_raws_.rbegin();
            it != self_fix_converted_raws_.rend(); ++it) {
-        if (it->first != raw_before &&
-            prediction::TypoSelfFixStore::Get()->Learn(it->first,
-                                                       raw_before)) {
-          // The text itself is not logged.
-          ZenzDebugOutput("[typo-self-fix] learned");
+        if (it->raw != raw_before &&
+            prediction::TypoSelfFixStore::Get()->Learn(it->raw, raw_before)) {
+          // The text itself is not logged. Build 100: whether typo fixes were
+          // offered for the converted input, and whether the reading
+          // committed now is one of them (the user typed again a fix that
+          // was already in the candidates). Build 101: whether the badge
+          // showed a fix.
+          const bool offered = !it->offered_fix_keys.empty();
+          const bool same_as_offered =
+              offered && std::find(it->offered_fix_keys.begin(),
+                                   it->offered_fix_keys.end(),
+                                   output.result().key()) !=
+                             it->offered_fix_keys.end();
+          ZenzDebugOutput(absl::StrCat(
+              "[typo-self-fix] learned fixes_offered=", ZenzBool(offered),
+              " badge_shown=", ZenzBool(it->badge_shown),
+              " same_as_offered=", ZenzBool(same_as_offered)));
           break;
         }
       }
@@ -9034,14 +9140,35 @@ void Session::UpdateSelfFixLearning(const commands::Command& command,
     return;
   }
 
-  if (state_before != ImeContext::CONVERSION &&
-      context_->state() == ImeContext::CONVERSION) {
+  if (context_->state() == ImeContext::CONVERSION) {
     const std::string raw = context_->composer().GetRawString();
-    if (!raw.empty() && (self_fix_converted_raws_.empty() ||
-                         self_fix_converted_raws_.back().first != raw)) {
-      self_fix_converted_raws_.emplace_back(raw, now);
+    if (state_before != ImeContext::CONVERSION && !raw.empty() &&
+        (self_fix_converted_raws_.empty() ||
+         self_fix_converted_raws_.back().raw != raw)) {
+      self_fix_converted_raws_.push_back({raw, now, {}});
       if (self_fix_converted_raws_.size() > kMaxConvertedRaws) {
         self_fix_converted_raws_.erase(self_fix_converted_raws_.begin());
+      }
+    }
+    // Build 100: the typo fixes in the candidates now (Zenz can replace them
+    // after the conversion). Build 101: added to those offered before, which
+    // are kept; and whether the badge shows a fix now.
+    if (!self_fix_converted_raws_.empty() &&
+        self_fix_converted_raws_.back().raw == raw) {
+      constexpr size_t kMaxOfferedFixKeys = 16;
+      SelfFixConvertedInput& entry = self_fix_converted_raws_.back();
+      for (std::string& key :
+           context_->converter().GetOfferedTypingCorrectionKeys()) {
+        if (entry.offered_fix_keys.size() < kMaxOfferedFixKeys &&
+            std::find(entry.offered_fix_keys.begin(),
+                      entry.offered_fix_keys.end(),
+                      key) == entry.offered_fix_keys.end()) {
+          entry.offered_fix_keys.push_back(std::move(key));
+        }
+      }
+      if (renderer::ConversionStatusShowsTypoFix(command.output(),
+                                                 context_->GetConfig())) {
+        entry.badge_shown = true;
       }
     }
   }
@@ -11165,6 +11292,8 @@ bool Session::CommitInternal(commands::Command* command,
   command->mutable_output()->set_consumed(true);
 
   PushUndoContext();
+  prediction::TypoLearningUndo::Capture capture(
+      undo_contexts_.back().typo_changes);
 
   if (context_->state() == ImeContext::COMPOSITION) {
     const bool mark_preedit_as_reranked =
@@ -11341,6 +11470,7 @@ bool Session::CommitFirstSuggestion(commands::Command* command) {
     auto displayed_context = std::make_unique<ImeContext>(*suggestion_context);
     ClearLiveConversionState();
     context_ = std::move(displayed_context);
+    ApplyInputPrivacy(command->mutable_input());
   }
 
   if (!context_->converter().IsActive()) {
@@ -11349,6 +11479,8 @@ bool Session::CommitFirstSuggestion(commands::Command* command) {
   command->mutable_output()->set_consumed(true);
 
   PushUndoContext();
+  prediction::TypoLearningUndo::Capture capture(
+      undo_contexts_.back().typo_changes);
 
   constexpr int kFirstIndex = 0;
   size_t committed_key_size = 0;
@@ -11377,6 +11509,8 @@ bool Session::CommitSegment(commands::Command* command) {
   command->mutable_output()->set_consumed(true);
 
   PushUndoContext();
+  prediction::TypoLearningUndo::Capture capture(
+      undo_contexts_.back().typo_changes);
 
   size_t size;
   context_->mutable_converter()->CommitFirstSegment(

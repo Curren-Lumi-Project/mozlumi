@@ -1431,6 +1431,11 @@ message DeletionRange {
   // This may be defined in future (when positive offset becomes
   // supported?).
   optional int32 length = 2;
+
+  // Optional equivalent range in UTF-16 units for clients using NSRange.
+  // The original fields remain in Unicode code points on all platforms.
+  optional int32 utf16_offset = 3;
+  optional int32 utf16_length = 4;
 }
 
 // Next ID: 33
@@ -1552,6 +1557,11 @@ message Output {
   // conversion status badge shows it ("もしかしたら：..."); the candidate list
   // keeps Mozc's "<もしかして: ...>" description.
   optional string mozlumi_misreading_correction = 5004;
+  // Mozlumi (1.3.7 Build 100): the typo fix offered in the candidates
+  // (typing_correction_available), shown on the conversion status badge
+  // ("補正：..."). Empty while a fix is the selected candidate. Short, display
+  // only.
+  optional string typing_correction_hint = 5005;
 
   // Debug-only reason string. Normal UI should not display this.
   optional string zenz_live_correction_debug = 31;

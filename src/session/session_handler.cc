@@ -263,8 +263,7 @@ bool SessionHandler::ReloadAndWait(commands::Command* command) {
 
 bool SessionHandler::ClearUserHistory(commands::Command* command) {
   MOZC_VLOG(1) << "Clearing user history";
-  engine_->ClearUserHistory();
-  return true;
+  return engine_->ClearUserHistory();
 }
 
 bool SessionHandler::ClearUserPrediction(commands::Command* command) {
@@ -477,7 +476,9 @@ bool SessionHandler::TestSendKey(commands::Command* command) {
 
   const session::ZenzContextRequest request = session::GetZenzContextRequest(
       (*session)->context().GetConfig(),
-      (*session)->context().composer().GetInputFieldType(),
+      command->input().context().input_field_type() == commands::Context::PASSWORD
+          ? commands::Context::PASSWORD
+          : (*session)->context().composer().GetInputFieldType(),
       may_snapshot_client_context);
   session::AttachZenzContextRequest(request, command->mutable_output());
 

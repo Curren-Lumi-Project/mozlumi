@@ -8431,9 +8431,8 @@ void ConfigDialog::ClearUserHistory() {
 
   if (!client_->ClearUserHistory()) {
     QMessageBox::critical(this, windowTitle(),
-                          tr("%1 Converter is not running. "
-                             "Settings were not saved.")
-                              .arg(GuiUtil::ProductName()));
+                          tr("Could not clear all learning history. "
+                             "Please try again."));
   }
 }
 

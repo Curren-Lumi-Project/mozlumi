@@ -139,6 +139,21 @@ bool IsZenzKanaOnlyAnswerKeptOut(absl::string_view key,
                                  absl::string_view mozc_value,
                                  absl::string_view ai_value, double margin);
 
+// Mozlumi (Build 99): with a reading of at most this many characters (the
+// whole conversion), the AI conversion needs kZenzShortReadingExtraMargin
+// more to go first. In zenz_debug.log of 2026-12-10 to 12-13, the user chose
+// another candidate or cancelled right after the AI conversion went first in
+// 14 of 35 such short readings (28 of 167 longer ones), and in 4 of 5 of them
+// with a margin below 1.0 (3 of 24 longer ones).
+inline constexpr size_t kZenzShortReadingChars = 3;
+inline constexpr double kZenzShortReadingExtraMargin = 0.5;
+
+// Mozlumi (Build 99): the margin the AI conversion of `key` (the reading of
+// the whole conversion) needs to go first: `base_margin` (the setting),
+// raised by kZenzShortReadingExtraMargin when the reading has at most
+// kZenzShortReadingChars characters. An empty reading keeps `base_margin`.
+double ZenzRankPromoteMargin(double base_margin, absl::string_view key);
+
 }  // namespace session
 }  // namespace mozc
 

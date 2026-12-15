@@ -137,6 +137,7 @@ class SessionTestPeer : testing::TestPeer<Session> {
 
   PEER_VARIABLE(context_);
   PEER_VARIABLE(undo_contexts_);
+  PEER_VARIABLE(self_fix_converted_raws_);
   PEER_VARIABLE(live_conversion_active_);
   PEER_VARIABLE(live_conversion_from_composition_);
   PEER_VARIABLE(manual_zenz_commit_on_next_input_);
@@ -22932,6 +22933,41 @@ TEST_F(SessionTest, FocusedSuggestionExpansionSurvivesReplacementEdgeCases) {
   }
 }
 
+TEST_F(SessionTest, PrivateCandidateClickUsesReadOnlyHistory) {
+  MockEngine engine;
+  auto converter = CreateEngineConverterMock(&engine);
+  Session session(engine);
+  InitSessionToPrecomposition(&session, *mobile_request_);
+
+  Segments suggestions;
+  Segment* segment = suggestions.add_segment();
+  segment->set_key("MO");
+  AddCandidate("MOCHA", "MOCHA", segment);
+  commands::Command command;
+  ASSERT_TRUE(SetSendKeyCommand("M", &command));
+  command.mutable_input()->mutable_context()->set_is_private_input(true);
+  ASSERT_TRUE(session.SendKey(&command));
+  EXPECT_CALL(*converter, StartPrediction(_, _))
+      .WillRepeatedly(DoAll(SetArgPointee<1>(suggestions), Return(true)));
+  ASSERT_TRUE(SendKey("O", &session, &command));
+  ASSERT_TRUE(command.output().has_candidate_window());
+
+  EXPECT_CALL(*converter, CommitSegmentValue(_, _, _))
+      .WillOnce(DoAll(SetArgPointee<0>(suggestions), Return(true)));
+  EXPECT_CALL(*converter, FinishConversion(_, _))
+      .WillOnce([](const ConversionRequest& request, Segments* segments) {
+        EXPECT_TRUE(request.context().is_private_input());
+        EXPECT_EQ(request.config().history_learning_level(),
+                  config::Config::READ_ONLY);
+        segments->Clear();
+      });
+  SetSendCommandCommand(commands::SessionCommand::SUBMIT_CANDIDATE, &command);
+  command.mutable_input()->mutable_command()->set_id(0);
+  ASSERT_FALSE(command.input().has_context());
+  ASSERT_TRUE(session.SendCommand(&command));
+  EXPECT_RESULT_AND_KEY("MOCHA", "MOCHA", command);
+}
+
 TEST_F(SessionTest, CommitCandidateSuggestion) {
   MockEngine engine;
   std::shared_ptr<MockConverter> converter = CreateEngineConverterMock(&engine);
@@ -24249,6 +24285,97 @@ TEST_F(SessionTest, PasswordWithToggleAlphabetInput) {
   EXPECT_EQ(command.output().result().value(), "g");
   EXPECT_EQ(command.output().preedit().segment_size(), 0);
   EXPECT_EQ(command.output().preedit().cursor(), 0);
+}
+
+TEST_F(SessionTest, DesktopPasswordAndPrivateFlagsSurviveCommands) {
+  for (bool password : {false, true}) {
+    MockEngine engine;
+    auto backend = CreateEngineConverterMock(&engine);
+    Session session(engine);
+    InitSessionToPrecomposition(&session);
+    commands::Command key;
+    ASSERT_TRUE(SetSendKeyCommand("a", &key));
+    auto* field = key.mutable_input()->mutable_context();
+    if (password) {
+      field->set_input_field_type(commands::Context::PASSWORD);
+      field->set_preceding_text("synthetic");
+    } else {
+      field->set_is_private_input(true);
+    }
+    ASSERT_TRUE(session.SendKey(&key));
+    ASSERT_EQ(session.context().state(), ImeContext::COMPOSITION);
+    // The composition is not a password one: on macOS the password field type
+    // comes with every key while Secure Event Input is on anywhere.
+    EXPECT_EQ(session.context().composer().GetInputFieldType(),
+              commands::Context::NORMAL);
+    EXPECT_EQ(session.context().client_context().input_field_type() ==
+                  commands::Context::PASSWORD,
+              password);
+    EXPECT_FALSE(session.context().client_context().has_preceding_text());
+    commands::Command next;
+    ASSERT_TRUE(SetSendKeyCommand("b", &next));
+    *next.mutable_input()->mutable_context() = key.input().context();
+    ASSERT_TRUE(session.SendKey(&next));
+    EXPECT_FALSE(next.output().has_result());
+    EXPECT_EQ(session.context().state(), ImeContext::COMPOSITION);
+    commands::Command callback;
+    SetSendCommandCommand(commands::SessionCommand::GET_STATUS, &callback);
+    ASSERT_TRUE(session.SendCommand(&callback));
+    EXPECT_TRUE(callback.input().context().is_private_input());
+    EXPECT_EQ(callback.input().context().input_field_type() ==
+                  commands::Context::PASSWORD,
+              password);
+    EXPECT_TRUE(session.context().client_context().is_private_input());
+    commands::Command reset;
+    SetSendCommandCommand(commands::SessionCommand::RESET_CONTEXT, &reset);
+    ASSERT_TRUE(session.SendCommand(&reset));
+    commands::Command normal;
+    ASSERT_TRUE(SetSendKeyCommand("b", &normal));
+    ASSERT_TRUE(session.SendKey(&normal));
+    EXPECT_FALSE(session.context().client_context().is_private_input());
+    EXPECT_EQ(session.context().composer().GetInputFieldType(), commands::Context::NORMAL);
+  }
+}
+
+TEST_F(SessionTest, FocusAndResetDiscardPendingRetypes) {
+  MockEngine engine;
+  auto backend = CreateEngineConverterMock(&engine);
+  Session session(engine);
+  InitSessionToPrecomposition(&session);
+  SessionTestPeer peer(session);
+  for (auto type : {commands::SessionCommand::FORGET_RECENT_COMMIT_CONTEXT,
+                    commands::SessionCommand::RESET_CONTEXT}) {
+    peer.self_fix_converted_raws_().push_back({"sunkai", absl::Now(), {}});
+    commands::Command cmd;
+    SetSendCommandCommand(type, &cmd);
+    ASSERT_TRUE(session.SendCommand(&cmd));
+    EXPECT_TRUE(peer.self_fix_converted_raws_().empty());
+  }
+}
+
+TEST_F(SessionTest, UndoDropsRecentCommitAndCountsUtf16) {
+  MockEngine engine;
+  auto backend = CreateEngineConverterMock(&engine);
+  Session session(engine);
+  InitSessionToPrecomposition(&session);
+  SessionTestPeer peer(session);
+  commands::Capability capability;
+  capability.set_text_deletion(commands::Capability::DELETE_PRECEDING_TEXT);
+  session.set_client_capability(capability);
+  peer.PushUndoContext();
+  commands::Command commit;
+  commit.mutable_output()->mutable_result()->set_value("😀あ");
+  *peer.context_()->mutable_output() = commit.output();
+  peer.UpdateRecentCommitContext(commit, ImeContext::COMPOSITION, false);
+  ASSERT_FALSE(peer.RecentCommitGet(absl::Now()).empty());
+  commands::Command undo;
+  ASSERT_TRUE(session.Undo(&undo));
+  const auto& range = undo.output().deletion_range();
+  EXPECT_EQ(range.offset(), -2);
+  EXPECT_EQ(range.length(), 2);
+  EXPECT_EQ(range.utf16_offset(), -3);
+  EXPECT_EQ(range.utf16_length(), 3);
+  EXPECT_TRUE(peer.RecentCommitGet(absl::Now()).empty());
 }
 
 TEST_F(SessionTest, SwitchInputFieldType) {

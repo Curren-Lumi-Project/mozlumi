@@ -85,8 +85,18 @@ TypoHabitStore::TypoHabitStore(std::string path) : path_(std::move(path)) {
 }
 
 TypoHabitStore* TypoHabitStore::Get() {
-  static TypoHabitStore* const store = new TypoHabitStore(
-      FileUtil::JoinPath(SystemUtil::GetUserProfileDirectory(), kFileName));
+  const std::string path =
+      FileUtil::JoinPath(SystemUtil::GetUserProfileDirectory(), kFileName);
+  static TypoHabitStore* const store = new TypoHabitStore(path);
+  // A process can switch profiles. Never clear the previous profile's file
+  // or carry its undo records into the new one.
+  std::lock_guard<std::mutex> lock(store->mutex_);
+  if (store->path_ != path) {
+    store->undo_.Invalidate();
+    store->path_ = path;
+    store->recent_.clear();
+    store->LoadLocked();
+  }
   return store;
 }
 
@@ -145,10 +155,12 @@ bool TypoHabitStore::LearnCommitted(std::string_view raw,
       return;
     }
     auto it = counts_.find(edit);
+    if (it == counts_.end() && counts_.size() >= kMaxPatterns) {
+      return;
+    }
+    undo_.BeforeChange(mutex_, counts_, std::string(edit),
+                       [this] { SaveLocked(); });
     if (it == counts_.end()) {
-      if (counts_.size() >= kMaxPatterns) {
-        return;
-      }
       it = counts_.emplace(std::string(edit), 0).first;
     }
     it->second = std::min(kMaxCount, it->second + 1);
@@ -166,11 +178,12 @@ int TypoHabitStore::Count(std::string_view edit) const {
   return it == counts_.end() ? 0 : it->second;
 }
 
-void TypoHabitStore::Clear() {
+bool TypoHabitStore::Clear() {
   std::lock_guard<std::mutex> lock(mutex_);
+  undo_.Invalidate();
   counts_.clear();
   recent_.clear();
-  SaveLocked();
+  return SaveLocked();
 }
 
 void TypoHabitStore::LoadLocked() {
@@ -203,28 +216,31 @@ void TypoHabitStore::LoadLocked() {
   }
 }
 
-void TypoHabitStore::SaveLocked() const {
+bool TypoHabitStore::SaveLocked() const {
   if (path_.empty()) {
-    return;
+    return true;
   }
   const std::string tmp = path_ + ".tmp";
   {
     OutputFileStream out(tmp, std::ios::trunc);
     if (!out) {
-      return;
+      return false;
     }
     for (const auto& [pattern, count] : counts_) {
       out << pattern << '\t' << count << '\n';
     }
+    out.close();
     if (!out) {
-      return;
+      return false;
     }
   }
   // Mozlumi: std::rename() does not replace an existing file on Windows, so
   // only the first save survived there. AtomicRename() replaces it.
   if (absl::Status s = FileUtil::AtomicRename(tmp, path_); !s.ok()) {
     LOG(ERROR) << "AtomicRename failed: " << s;
+    return false;
   }
+  return true;
 }
 
 }  // namespace prediction

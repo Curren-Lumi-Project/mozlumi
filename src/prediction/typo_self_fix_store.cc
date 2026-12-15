@@ -128,8 +128,17 @@ TypoSelfFixStore::TypoSelfFixStore(std::string path) : path_(std::move(path)) {
 }
 
 TypoSelfFixStore* TypoSelfFixStore::Get() {
-  static TypoSelfFixStore* const store = new TypoSelfFixStore(
-      FileUtil::JoinPath(SystemUtil::GetUserProfileDirectory(), kFileName));
+  const std::string path =
+      FileUtil::JoinPath(SystemUtil::GetUserProfileDirectory(), kFileName);
+  static TypoSelfFixStore* const store = new TypoSelfFixStore(path);
+  // A process can switch profiles. Never clear the previous profile's file
+  // or carry its undo records into the new one.
+  std::lock_guard<std::mutex> lock(store->mutex_);
+  if (store->path_ != path) {
+    store->undo_.Invalidate();
+    store->path_ = path;
+    store->LoadLocked();
+  }
   return store;
 }
 
@@ -185,6 +194,7 @@ bool TypoSelfFixStore::Learn(std::string_view typed,
   }
   std::lock_guard<std::mutex> lock(mutex_);
   const uint64_t hash = HashLocked(pattern->first);
+  undo_.BeforeChange(mutex_, fixes_, hash, [this] { SaveLocked(); });
   auto it = fixes_.find(hash);
   if (it != fixes_.end() && it->second.length == pattern->first.size() &&
       it->second.edit == *edit) {
@@ -196,6 +206,8 @@ bool TypoSelfFixStore::Learn(std::string_view typed,
           fixes_.begin(), fixes_.end(), [](const auto& a, const auto& b) {
             return a.second.count < b.second.count;
           });
+      undo_.BeforeChange(mutex_, fixes_, least->first,
+                         [this] { SaveLocked(); });
       fixes_.erase(least);
     }
     fixes_[hash] = {pattern->first.size(), *edit, 1};
@@ -215,6 +227,7 @@ bool TypoSelfFixStore::LearnWhole(std::string_view typed,
   }
   std::lock_guard<std::mutex> lock(mutex_);
   const uint64_t hash = HashLocked(typed);
+  undo_.BeforeChange(mutex_, whole_fixes_, hash, [this] { SaveLocked(); });
   auto it = whole_fixes_.find(hash);
   if (it != whole_fixes_.end() && it->second.length == typed.size() &&
       it->second.edit == *edit) {
@@ -227,6 +240,8 @@ bool TypoSelfFixStore::LearnWhole(std::string_view typed,
           [](const auto& a, const auto& b) {
             return a.second.count < b.second.count;
           });
+      undo_.BeforeChange(mutex_, whole_fixes_, least->first,
+                         [this] { SaveLocked(); });
       whole_fixes_.erase(least);
     }
     whole_fixes_[hash] = {typed.size(), *edit, 1};
@@ -299,6 +314,7 @@ void TypoSelfFixStore::Feedback(std::string_view pattern, bool chosen) {
   if (it == fixes_.end() || it->second.length != pattern.size()) {
     return;
   }
+  undo_.BeforeChange(mutex_, fixes_, it->first, [this] { SaveLocked(); });
   if (chosen) {
     it->second.count = std::min(kMaxCount, it->second.count + 1);
   } else {
@@ -310,12 +326,13 @@ void TypoSelfFixStore::Feedback(std::string_view pattern, bool chosen) {
   SaveLocked();
 }
 
-void TypoSelfFixStore::Clear() {
+bool TypoSelfFixStore::Clear() {
   std::lock_guard<std::mutex> lock(mutex_);
+  undo_.Invalidate();
   fixes_.clear();
   whole_fixes_.clear();
   NewSaltLocked();
-  SaveLocked();
+  return SaveLocked();
 }
 
 void TypoSelfFixStore::LoadLocked() {
@@ -437,15 +454,15 @@ void TypoSelfFixStore::LoadLocked() {
   }
 }
 
-void TypoSelfFixStore::SaveLocked() const {
+bool TypoSelfFixStore::SaveLocked() const {
   if (path_.empty()) {
-    return;
+    return true;
   }
   const std::string tmp = path_ + ".tmp";
   {
     OutputFileStream out(tmp, std::ios::trunc);
     if (!out) {
-      return;
+      return false;
     }
     out << kSaltField << '\t' << Hex16(salt_) << '\n';
     const auto write = [&](absl::string_view field,
@@ -458,15 +475,18 @@ void TypoSelfFixStore::SaveLocked() const {
     };
     write(kPatternField, fixes_);
     write(kWholeField, whole_fixes_);
+    out.close();
     if (!out) {
-      return;
+      return false;
     }
   }
   // Mozlumi: std::rename() does not replace an existing file on Windows, so
   // only the first save survived there. AtomicRename() replaces it.
   if (absl::Status s = FileUtil::AtomicRename(tmp, path_); !s.ok()) {
     LOG(ERROR) << "AtomicRename failed: " << s;
+    return false;
   }
+  return true;
 }
 
 }  // namespace prediction

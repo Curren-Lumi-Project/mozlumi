@@ -154,6 +154,15 @@ TEST(ConversionStatusIndicatorTest, TypoCandidateStatus) {
   EXPECT_EQ(ResolveConversionDisplayStatus(out),
             ConversionDisplayStatus::kAiCandidate);
   out.set_ai_candidate_available(false);
+  // Build 100: the badge shows the typo fix, not the AI words.
+  out.set_ai_candidate_hint("捜査つ");
+  out.set_typing_correction_hint("魚を食べる");
+  EXPECT_EQ(ResolveConversionDisplayStatus(out),
+            ConversionDisplayStatus::kTypoCandidate);
+  EXPECT_EQ(ConversionStatusHint(ConversionDisplayStatus::kTypoCandidate, out),
+            "魚を食べる");
+  EXPECT_EQ(ConversionStatusHint(ConversionDisplayStatus::kAiCandidate, out),
+            "捜査つ");
   // Kept while the candidate list is open.
   auto* candidates = out.mutable_candidate_window();
   candidates->set_category(commands::CONVERSION);
@@ -165,6 +174,34 @@ TEST(ConversionStatusIndicatorTest, TypoCandidateStatus) {
   EXPECT_EQ(ConversionStatusColor(ConversionDisplayStatus::kTypoCandidate,
                                   config.conversion_status_indicator_style()),
             0x8e5cc4u);
+}
+// Mozlumi (1.3.7 Build 101): for the debug log of the session.
+TEST(ConversionStatusIndicatorTest, ShowsTypoFix) {
+  config::Config config;
+  auto out = PreeditOutput();
+  out.set_typing_correction_available(true);
+  // "補正あり": no fix on the badge.
+  EXPECT_FALSE(ConversionStatusShowsTypoFix(out, config));
+  out.set_typing_correction_hint("魚を食べる");
+  EXPECT_TRUE(ConversionStatusShowsTypoFix(out, config));
+  // An AI badge or a misreading badge is shown instead.
+  out.set_ai_candidate_available(true);
+  EXPECT_FALSE(ConversionStatusShowsTypoFix(out, config));
+  out.set_ai_candidate_available(false);
+  out.set_mozlumi_misreading_correction("そうさい");
+  EXPECT_FALSE(ConversionStatusShowsTypoFix(out, config));
+  out.clear_mozlumi_misreading_correction();
+  EXPECT_TRUE(ConversionStatusShowsTypoFix(out, config));
+  // The badge shows no text, or is turned off.
+  auto* style = config.mutable_conversion_status_indicator_style();
+  style->set_label(config::Config::CONVERSION_STATUS_SYMBOL);
+  EXPECT_FALSE(ConversionStatusShowsTypoFix(out, config));
+  style->set_label(config::Config::CONVERSION_STATUS_FULL_LABEL);
+  style->set_shape(config::Config::CONVERSION_STATUS_CIRCLE);
+  EXPECT_FALSE(ConversionStatusShowsTypoFix(out, config));
+  style->clear_shape();
+  config.set_show_conversion_status_indicator(false);
+  EXPECT_FALSE(ConversionStatusShowsTypoFix(out, config));
 }
 TEST(ConversionStatusIndicatorTest, MisreadingCandidateStatus) {
   auto out = PreeditOutput();

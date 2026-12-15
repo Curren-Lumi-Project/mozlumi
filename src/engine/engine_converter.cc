@@ -63,6 +63,7 @@
 #include "engine/engine_output.h"
 #include "engine/sentence_typo_corrector.h"
 #include "engine/stray_romaji_fix.h"
+#include "engine/typing_correction_hint.h"
 #include "protocol/candidate_window.pb.h"
 #include "prediction/roman_typo_candidates.h"
 #include "prediction/typo_habit_store.h"
@@ -1327,6 +1328,11 @@ void EngineConverter::AddTypingCorrectionCandidates(
     top_segment->insert_candidate(position++, std::move(candidate));
     ++added;
   }
+  if (added > 0) {
+    // Mozlumi (1.3.7 Build 101): the badge shows the fix ("補正：..."), as
+    // for the sentence fixes. Until Build 100 the word fixes had no badge.
+    typing_correction_offered_ = true;
+  }
   if (added > 0 && segment_index_ == 0) {
     const int focused_id = candidate_list_.focused_id();
     UpdateCandidateList();
@@ -1414,6 +1420,7 @@ bool CanLearnTypos(const config::Config& config,
   return CanUseLearnedTypos(config, request) &&
          config.history_learning_level() == config::Config::DEFAULT_HISTORY &&
          !context.is_private_input() &&
+         context.input_field_type() != commands::Context::PASSWORD &&
          composer.GetInputFieldType() != commands::Context::PASSWORD;
 }
 
@@ -1550,6 +1557,10 @@ bool EngineConverter::AddDanglingRomajiFix(const composer::Composer& composer,
   if (added == 0) {
     return false;
   }
+  // Mozlumi (1.3.7 Build 101): the badge shows that the conversion shown is
+  // a fix ("補正あり"), as for the Enter fixes. Until Build 100 it had no
+  // badge.
+  typing_correction_offered_ = true;
   if (!selected_candidate_indices_.empty()) {
     selected_candidate_indices_[0] = 0;
   }
@@ -2126,7 +2137,12 @@ int EngineConverter::ReplaceSentenceTypoFixes(
     ++position;
   }
   const int added = position - 1;
-  typing_correction_offered_ = added > 0;
+  // Mozlumi (1.3.7 Build 101): the badge follows the fixes that are still
+  // candidates (HasOfferedTypingCorrection()), so a fix of another kind (a
+  // word fix) keeps it when Zenz shows no sentence fix.
+  if (added > 0) {
+    typing_correction_offered_ = true;
+  }
   UpdateCandidateList();
   candidate_list_.MoveToId(0);
   return added;
@@ -3224,8 +3240,17 @@ void EngineConverter::FillOutput(const composer::Composer& composer,
   } else if (CheckState(PREDICTION | CONVERSION)) {
     // Conversion on Prediction or Conversion
     FillConversion(output->mutable_preedit());
-    if (CheckState(CONVERSION) && typing_correction_offered_) {
+    // Mozlumi (1.3.7 Build 101): only while a fix is still a candidate. A
+    // fix is gone after the segments are resized by the user or for the AI
+    // conversion, or after the first segment is committed; until Build 100
+    // the badge stayed then.
+    if (CheckState(CONVERSION) && HasOfferedTypingCorrection()) {
       output->set_typing_correction_available(true);
+      // Mozlumi (Build 100): the badge shows the fix ("補正：...").
+      std::string hint = GetTypingCorrectionHint();
+      if (!hint.empty()) {
+        output->set_typing_correction_hint(std::move(hint));
+      }
     }
     // Mozlumi: one of Mozlumi's own misreading entries is a candidate. The
     // conversion status badge shows its correct reading.
@@ -3370,6 +3395,70 @@ void EngineConverter::GetConversion(const size_t index, const size_t size,
   for (size_t i = index; i < end; i += GetSegmentSpan(i)) {
     conversion->append(GetSelectedCandidateValue(i));
   }
+}
+
+bool EngineConverter::IsOfferedTypingCorrection(
+    const converter::Candidate& candidate) const {
+  return (candidate.attributes & converter::Attribute::TYPING_CORRECTION) &&
+         candidate.effective_converted_segment_count() ==
+             segments_.conversion_segments_size();
+}
+
+bool EngineConverter::HasOfferedTypingCorrection() const {
+  if (!CheckState(CONVERSION) || !typing_correction_offered_ ||
+      segments_.conversion_segments_size() == 0) {
+    return false;
+  }
+  const Segment& top_segment = segments_.conversion_segment(0);
+  for (size_t i = 0; i < top_segment.candidates_size(); ++i) {
+    if (IsOfferedTypingCorrection(top_segment.candidate(i))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string EngineConverter::GetTypingCorrectionHint() const {
+  DCHECK(CheckState(CONVERSION));
+  const size_t size = segments_.conversion_segments_size();
+  if (size == 0 || segments_.conversion_segment(0).candidates_size() == 0) {
+    return "";
+  }
+  // The fix is already the conversion shown.
+  if (GetSelectedCandidate(0).attributes &
+      converter::Attribute::TYPING_CORRECTION) {
+    return "";
+  }
+  std::string shown;
+  GetConversion(0, size, &shown);
+  const Segment& top_segment = segments_.conversion_segment(0);
+  for (size_t i = 0; i < top_segment.candidates_size(); ++i) {
+    const converter::Candidate& candidate = top_segment.candidate(i);
+    if (!IsOfferedTypingCorrection(candidate) || candidate.value == shown) {
+      continue;
+    }
+    // The first fix, the best one.
+    return TypingCorrectionHint(shown, candidate.value);
+  }
+  return "";
+}
+
+std::vector<std::string> EngineConverter::GetOfferedTypingCorrectionKeys()
+    const {
+  std::vector<std::string> keys;
+  if (!HasOfferedTypingCorrection()) {
+    return keys;
+  }
+  const Segment& top_segment = segments_.conversion_segment(0);
+  for (size_t i = 0; i < top_segment.candidates_size(); ++i) {
+    const converter::Candidate& candidate = top_segment.candidate(i);
+    if (!IsOfferedTypingCorrection(candidate) || candidate.key.empty() ||
+        std::find(keys.begin(), keys.end(), candidate.key) != keys.end()) {
+      continue;
+    }
+    keys.push_back(candidate.key);
+  }
+  return keys;
 }
 
 void EngineConverter::UpdateResultTokens(const size_t index,

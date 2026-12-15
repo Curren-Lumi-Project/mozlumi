@@ -14,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include "prediction/typo_learning_undo.h"
+
 namespace mozc {
 namespace prediction {
 
@@ -103,7 +105,7 @@ class TypoSelfFixStore {
   // Mozlumi (Build 69): forgets everything learned, also in the file. Called
   // when the user clears the learning ("学習履歴のクリア"). Build 92: the salt
   // is also made again.
-  void Clear();
+  bool Clear();
 
  private:
   // Mozlumi (Build 92): `to` is `from` with `remove` bytes after the first
@@ -129,10 +131,11 @@ class TypoSelfFixStore {
   uint64_t HashLocked(std::string_view text) const;
   void NewSaltLocked();
   void LoadLocked();
-  void SaveLocked() const;
+  bool SaveLocked() const;
 
-  const std::string path_;
+  std::string path_;
   mutable std::mutex mutex_;
+  TypoLearningUndo undo_;
   uint64_t salt_ = 0;
   // hash of the wrong pattern -> the fix
   std::map<uint64_t, Entry> fixes_;
