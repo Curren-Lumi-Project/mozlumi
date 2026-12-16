@@ -249,6 +249,45 @@ json_value() {
   /usr/bin/plutil -extract "$2" raw -o - "$1" 2>/dev/null
 }
 
+# release_summary <latest.json>: Mozlumi (1.3.7 Build 106) the summary of the
+# release for the question window: the first paragraph after the title of the
+# release notes ("## Mozlumi 1.3.7（Build 102）", an empty line, then one
+# sentence), without the Markdown marks "**" and "`". Prints nothing when the
+# notes are not in that form (the paragraph is a heading, a list, a table or
+# a quote, or longer than 1000 bytes). Must match Get-ReleaseSummary in
+# win32/updater/mozlumi_update.ps1.
+release_summary() {
+  local body
+  body=$(json_value "$1" body) || return 0
+  local -a lines
+  lines=("${(@f)${body//$'\r'/}}")
+  local i=1 n=${#lines} summary=''
+  # The title.
+  while (( i <= n )) && [[ "${lines[i]}" != '## '* ]]; do
+    (( i++ ))
+  done
+  (( i++ ))
+  # Empty lines, then the paragraph up to the next empty line.
+  while (( i <= n )) && [[ -z "${lines[i]//[[:space:]]/}" ]]; do
+    (( i++ ))
+  done
+  while (( i <= n )) && [[ -n "${lines[i]//[[:space:]]/}" ]]; do
+    summary+=${lines[i]}
+    (( i++ ))
+  done
+  [[ -n "${summary}" ]] || return 0
+  case "${summary}" in
+    ('#'*|'-'*|'*'*|'|'*|'>'*) return 0 ;;
+  esac
+  summary=${summary//'**'/}
+  summary=${summary//'`'/}
+  summary=${summary//[[:cntrl:]]/}
+  local bytes
+  bytes=$(print -rn -- "${summary}" | /usr/bin/wc -c) || return 0
+  (( bytes <= 1000 )) || return 0
+  print -r -- "${summary}"
+}
+
 # "1.2.1" and "9" -> "000001000002000001000000009" (comparable as a string).
 # Mozlumi (Build 96): every part has a fixed width (6 digits, the build 9), so
 # that Build 1000 still sorts after Build 999 (with 3 digits it did not).
@@ -359,10 +398,16 @@ main() {
     return 1
   fi
 
+  # Mozlumi (1.3.7 Build 106): with the summary of the release, if any.
+  local question summary
+  question="Mozlumi ${new_label} が公開されています（今は ${current_label}）。"
+  summary=$(release_summary "${json}")
+  if [[ -n "${summary}" ]]; then
+    question+=$'\n\n'"${summary}"
+  fi
+  question+=$'\n\n''更新しますか？ ダウンロード後、管理者のパスワードを求められます。ログアウトは不要です。'
   local answer
-  answer=$(dialog "Mozlumi ${new_label} が公開されています（今は ${current_label}）。
-
-更新しますか？ ダウンロード後、管理者のパスワードを求められます。ログアウトは不要です。" \
+  answer=$(dialog "${question}" \
     'このバージョンをスキップ' 'あとで' '更新する')
   case "${answer}" in
     '更新する') ;;
