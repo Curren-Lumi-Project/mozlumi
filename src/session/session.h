@@ -595,6 +595,15 @@ class Session {
   // Mozlumi: true while FinishAiWorkBeforeCommit() applies the AI results;
   // the typo scoring is not started then (the conversion is being committed).
   bool finishing_ai_before_commit_ = false;
+  // Mozlumi (1.3.7 Build 104): the number of physical keys (SendKey()), and
+  // the conversion as shown before the AI conversion went first, when it went
+  // first, the number of keys then, and the preedit right after it went first
+  // (serialized). See RememberShownBeforeAiFirst().
+  uint32_t key_event_count_ = 0;
+  std::unique_ptr<ImeContext> shown_before_ai_first_;
+  absl::Time shown_before_ai_first_time_;
+  uint32_t shown_before_ai_first_key_count_ = 0;
+  std::string shown_after_ai_first_;
   // Mozlumi: recently committed text, Zenz's left context for applications
   // that do not provide surrounding text. Memory only. Used when the client
   // did not tell the application (zenz_context_app_ is empty); otherwise the
@@ -981,10 +990,12 @@ class Session {
   // Mozlumi (Build 98): when the AI conversion is put first, makes the
   // segments spanned by each AI word of `aggregates` one segment, updates the
   // segment indices of `to_promote` and adds the words to it. A kana-only
-  // word kept out (IsZenzKanaOnlyAnswerKeptOut) is counted in `kana_kept`.
+  // word kept out (IsZenzKanaOnlyAnswerKeptOut, with `typo_fix_offered` since
+  // 1.3.7 Build 103) is counted in `kana_kept`.
   // Returns the number of the words added.
   size_t MergeAiAggregatesForPromotion(
       const std::vector<AiAggregate>& aggregates, double margin,
+      bool typo_fix_offered,
       std::vector<engine::ExternalSegmentCandidate>* to_promote,
       size_t* kana_kept);
   bool ApplyAiRank(commands::Command* command);
@@ -992,8 +1003,16 @@ class Session {
   void ClearAiRank();
   // Mozlumi: before a conversion is committed, waits a little for the AI
   // candidates and the AI rank still working on it, and applies them
-  // (Config.wait_ai_before_commit).
+  // (Config.wait_ai_before_commit; 1.3.7 Build 104: not with
+  // Config::ENTER_COMMIT_SHOWN).
   void FinishAiWorkBeforeCommit();
+  // Mozlumi (1.3.7 Build 104): "押したときに見えていた候補で確定する"
+  // (Config::ENTER_COMMIT_SHOWN). Keeps the conversion as shown before the
+  // AI conversion goes first, and Enter right after the change
+  // (IsAiFirstUnseenAtCommit()), with the conversion not changed since,
+  // commits that one. Returns true when the conversion was put back.
+  void RememberShownBeforeAiFirst(std::unique_ptr<ImeContext> shown);
+  bool RestoreShownBeforeUnseenAiFirst();
   // Mozlumi: the client context for Zenz. When the application provided no
   // preceding text at all, recently committed text is used instead
   // (`*from_recent_commit` tells which).

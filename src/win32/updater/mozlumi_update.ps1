@@ -580,6 +580,44 @@ function Compare-Version([int[]]$A, [int[]]$B) {
   return 0
 }
 
+# Mozlumi (1.3.7 Build 106): the summary of the release for the question
+# window: the first paragraph after the title of the release notes
+# ("## Mozlumi 1.3.7（Build 102）", an empty line, then one sentence), without
+# the Markdown marks "**" and "`". Empty when the notes are not in that form
+# (the paragraph is a heading, a list, a table or a quote, or longer than 1000
+# bytes). Must match release_summary in mac/updater/mozlumi_update.zsh.
+function Get-ReleaseSummary($Release) {
+  $property = $Release.PSObject.Properties['body']
+  if ($null -eq $property -or $null -eq $property.Value) {
+    return ''
+  }
+  $lines = ([string]$property.Value).Replace("`r", '').Split("`n")
+  $i = 0
+  # The title.
+  while ($i -lt $lines.Length -and -not $lines[$i].StartsWith('## ')) {
+    $i++
+  }
+  $i++
+  # Empty lines, then the paragraph up to the next empty line.
+  while ($i -lt $lines.Length -and $lines[$i].Trim().Length -eq 0) {
+    $i++
+  }
+  $summary = ''
+  while ($i -lt $lines.Length -and $lines[$i].Trim().Length -gt 0) {
+    $summary += $lines[$i]
+    $i++
+  }
+  if ($summary.Length -eq 0 -or '#-*|>'.IndexOf($summary[0]) -ge 0) {
+    return ''
+  }
+  $summary = $summary.Replace('**', '').Replace('`', '')
+  $summary = [regex]::Replace($summary, '\p{Cc}', '')
+  if ([Text.Encoding]::UTF8.GetByteCount($summary) -gt 1000) {
+    return ''
+  }
+  return $summary
+}
+
 function Format-Label([int[]]$V) {
   return ('{0}.{1}.{2} Build {3}' -f $V[0], $V[1], $V[2], $V[3])
 }
@@ -678,7 +716,13 @@ function Invoke-Check {
       return 1
     }
 
-    $answer = Show-UpdateQuestion ("Mozlumi $newLabel が公開されています（今は $currentLabel）。`n`n" +
+    # Mozlumi (1.3.7 Build 106): with the summary of the release, if any.
+    $question = "Mozlumi $newLabel が公開されています（今は $currentLabel）。`n`n"
+    $summary = Get-ReleaseSummary $release
+    if ($summary.Length -gt 0) {
+      $question += "$summary`n`n"
+    }
+    $answer = Show-UpdateQuestion ($question +
         '更新しますか？ ダウンロードのあとで、管理者の確認が表示されます。')
     if ($answer -eq 'skip') {
       [IO.File]::WriteAllText($skipFile, $tagName)

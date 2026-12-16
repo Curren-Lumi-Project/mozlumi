@@ -131,6 +131,9 @@ QHBoxLayout *NewMessageRow(const QString &text) {
   logo->setPixmap(LogoPixmap(kLogoSize));
   logo->setAlignment(Qt::AlignTop);
   QLabel *label = new QLabel(text);
+  // Mozlumi (1.3.7 Build 106): the text can hold the summary of the release
+  // from GitHub; it is shown as it is, never as rich text.
+  label->setTextFormat(Qt::PlainText);
   label->setWordWrap(true);
   label->setFixedWidth(kTextWidth);
   label->setTextInteractionFlags(Qt::TextSelectableByMouse);

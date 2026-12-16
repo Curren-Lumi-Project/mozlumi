@@ -140,9 +140,10 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   // Mozlumi: "use the text committed in other applications as the AI
   // context" (zenz_context_across_apps). macOS only; nullptr elsewhere.
   QCheckBox *zenz_context_across_apps_checkbox_ = nullptr;
-  // Mozlumi: "wait a little for the AI before a commit"
-  // (wait_ai_before_commit).
-  QCheckBox *wait_ai_before_commit_checkbox_ = nullptr;
+  // Mozlumi (1.3.7 Build 104): "Enter で確定する候補" (enter_commit_candidate):
+  // wait for the AI, or commit the candidate that was shown. It replaces the
+  // switch "wait a little for the AI before a commit" (wait_ai_before_commit).
+  QComboBox *enter_commit_candidate_combobox_ = nullptr;
   // Mozlumi (1.3.4): "keep the logs for finding a problem" (the debug mode,
   // mozlumi_debug_log). macOS only; nullptr elsewhere.
   QCheckBox *mozlumi_debug_log_checkbox_ = nullptr;

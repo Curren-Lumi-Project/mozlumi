@@ -2789,6 +2789,9 @@ bool Session::SendKey(commands::Command* command) {
   // A new physical key always invalidates a suspended macro, including a
   // reconversion continuation that has not reached the TSF callback yet.
   ++command_sequence_generation_;
+  // Mozlumi (1.3.7 Build 104): physical keys only
+  // (RememberShownBeforeAiFirst()).
+  ++key_event_count_;
   pending_command_sequence_.clear();
   pending_command_sequence_key_.clear();
   command_sequence_waits_for_reconversion_ = false;
@@ -8278,9 +8281,34 @@ bool Session::ApplyAiCandidates(commands::Command* command) {
 constexpr int kAiWaitBeforeCommitMaxMsec = 300;
 constexpr int kAiWaitBeforeCommitStepMsec = 5;
 
+namespace {
+
+// Mozlumi (1.3.7 Build 104): "Enter で確定する候補"
+// (Config.enter_commit_candidate). True:
+// "押したときに見えていた候補で確定する". A profile without the choice keeps
+// the old switch (wait_ai_before_commit; off: no waiting).
+bool CommitsShownCandidate(const config::Config& config) {
+  if (config.has_enter_commit_candidate()) {
+    return config.enter_commit_candidate() ==
+           config::Config::ENTER_COMMIT_SHOWN;
+  }
+  return !config.wait_ai_before_commit();
+}
+
+// Mozlumi (1.3.7 Build 104): the conversion as shown (the preedit), to tell
+// whether it changed after the AI conversion went first (a candidate chosen
+// with the mouse, for example).
+std::string ShownConversion(const ImeContext& context) {
+  commands::Preedit preedit;
+  context.converter().FillPreedit(context.composer(), &preedit);
+  return preedit.SerializeAsString();
+}
+
+}  // namespace
+
 void Session::FinishAiWorkBeforeCommit() {
   if (context_->state() != ImeContext::CONVERSION ||
-      !context_->GetConfig().wait_ai_before_commit() ||
+      CommitsShownCandidate(context_->GetConfig()) ||
       zenz_live_corrector_ == nullptr ||
       (!pending_ai_candidates_.pending && !pending_ai_rank_.pending)) {
     return;
@@ -8321,6 +8349,45 @@ void Session::FinishAiWorkBeforeCommit() {
       "[ai-wait] before_commit result=", (done ? "done" : "timeout"),
       " waited_ms=",
       absl::ToInt64Milliseconds(Clock::GetAbslTime() - start)));
+}
+
+void Session::RememberShownBeforeAiFirst(std::unique_ptr<ImeContext> shown) {
+  shown_before_ai_first_ = std::move(shown);
+  shown_before_ai_first_time_ = Clock::GetAbslTime();
+  shown_before_ai_first_key_count_ = key_event_count_;
+  shown_after_ai_first_ = ShownConversion(*context_);
+}
+
+bool Session::RestoreShownBeforeUnseenAiFirst() {
+  if (shown_before_ai_first_ == nullptr) {
+    return false;
+  }
+  std::unique_ptr<ImeContext> shown = std::move(shown_before_ai_first_);
+  if (context_->state() != ImeContext::CONVERSION ||
+      shown->state() != ImeContext::CONVERSION ||
+      shown->composer().GetQueryForConversion() !=
+          context_->composer().GetQueryForConversion() ||
+      !CommitsShownCandidate(context_->GetConfig())) {
+    return false;
+  }
+  const int64_t msec_since = absl::ToInt64Milliseconds(
+      Clock::GetAbslTime() - shown_before_ai_first_time_);
+  const uint32_t keys_since =
+      key_event_count_ - shown_before_ai_first_key_count_;
+  // Changed after the AI conversion went first: what is shown now was chosen.
+  const bool changed = ShownConversion(*context_) != shown_after_ai_first_;
+  if (changed || !IsAiFirstUnseenAtCommit(msec_since, keys_since)) {
+    ZenzDebugOutput(absl::StrCat("[ai-shown] kept since_ms=", msec_since,
+                                 " keys=", keys_since,
+                                 " changed=", changed ? 1 : 0));
+    return false;
+  }
+  // The same as Undo (PopUndoContext()): the whole context is put back.
+  context_ = std::move(shown);
+  ai_candidate_badge_ = AiCandidateBadge::kNone;
+  ZenzDebugOutput(
+      absl::StrCat("[ai-shown] restored since_ms=", msec_since));
+  return true;
 }
 
 bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
@@ -8459,30 +8526,47 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
   }
 
   const bool ai_first = config.ai_candidate_first();
+  // Mozlumi (1.3.7 Build 103): an AI conversion that only writes the changed
+  // segments in kana ("学校" -> "がっこう") gets no orange badge
+  // (AreZenzChangesKanaOnly()). It is still a candidate, and the AI rank may
+  // put it first ("AI").
+  const bool kana_only_changes = AreZenzChangesKanaOnly(rank_parts);
+  // Mozlumi (1.3.7 Build 104): the conversion as shown before the AI
+  // conversion goes first (Config::ENTER_COMMIT_SHOWN).
+  std::unique_ptr<ImeContext> shown_before_ai_first;
+  if (ai_first && changed_segments > 0 && !agrees_with_mozc &&
+      CommitsShownCandidate(config)) {
+    shown_before_ai_first = std::make_unique<ImeContext>(*context_);
+  }
   const size_t inserted =
       candidates.empty()
           ? 0
           : context_->mutable_converter()->InsertExternalSegmentCandidates(
                 candidates, "AI", /*position=*/ai_first ? 0 : 1);
+  if (inserted > 0 && shown_before_ai_first != nullptr) {
+    RememberShownBeforeAiFirst(std::move(shown_before_ai_first));
+  }
   if (inserted > 0 && changed_segments > 0 && !agrees_with_mozc) {
-    ai_candidate_badge_ =
-        ai_first ? AiCandidateBadge::kApplied : AiCandidateBadge::kAvailable;
-    // Mozlumi: show the differing words on the badge, so that they can be
-    // seen before committing.
-    constexpr size_t kMaxHintChars = 12;
-    std::string hint;
-    for (const engine::ExternalSegmentCandidate& changed :
-         changed_candidates) {
-      if (!hint.empty()) {
-        absl::StrAppend(&hint, "・");
+    if (ai_first || !kana_only_changes) {
+      ai_candidate_badge_ =
+          ai_first ? AiCandidateBadge::kApplied : AiCandidateBadge::kAvailable;
+      // Mozlumi: show the differing words on the badge, so that they can be
+      // seen before committing.
+      constexpr size_t kMaxHintChars = 12;
+      std::string hint;
+      for (const engine::ExternalSegmentCandidate& changed :
+           changed_candidates) {
+        if (!hint.empty()) {
+          absl::StrAppend(&hint, "・");
+        }
+        absl::StrAppend(&hint, changed.value);
       }
-      absl::StrAppend(&hint, changed.value);
+      if (Util::CharsLen(hint) > kMaxHintChars) {
+        hint = absl::StrCat(Util::Utf8SubString(hint, 0, kMaxHintChars - 1),
+                            "…");
+      }
+      ai_candidate_hint_ = std::move(hint);
     }
-    if (Util::CharsLen(hint) > kMaxHintChars) {
-      hint = absl::StrCat(Util::Utf8SubString(hint, 0, kMaxHintChars - 1),
-                          "…");
-    }
-    ai_candidate_hint_ = std::move(hint);
     // Mozlumi: Zenz compares the two conversions next, and the AI conversion
     // may become the top candidate (ai_candidate_auto_first).
     if (!ai_first && config.ai_candidate_auto_first()) {
@@ -8514,7 +8598,8 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
       " segments=", candidates.size(), " changed=", changed_segments,
       " applied=", inserted, " first=", ZenzBool(ai_first),
       " skipped_aggregates=", aggregates,
-      " mergeable=", ai_aggregates.size(), " ",
+      " mergeable=", ai_aggregates.size(),
+      " kana_only=", ZenzBool(kana_only_changes), " ",
       ZenzRedactedTextStats("value", prefix.value)));
   Output(command);
   return true;
@@ -8534,6 +8619,7 @@ std::vector<engine::ExternalSegmentCandidate> Session::AiAggregateSegments(
 
 size_t Session::MergeAiAggregatesForPromotion(
     const std::vector<AiAggregate>& aggregates, const double margin,
+    const bool typo_fix_offered,
     std::vector<engine::ExternalSegmentCandidate>* to_promote,
     size_t* kana_kept) {
   // A kana-only word that would not be put first does not change the
@@ -8541,7 +8627,8 @@ size_t Session::MergeAiAggregatesForPromotion(
   std::vector<const AiAggregate*> usable;
   for (const AiAggregate& aggregate : aggregates) {
     if (IsZenzKanaOnlyAnswerKeptOut(aggregate.key, aggregate.mozc_value,
-                                    aggregate.ai_value, margin)) {
+                                    aggregate.ai_value, margin,
+                                    typo_fix_offered)) {
       ++*kana_kept;
       continue;
     }
@@ -8875,6 +8962,12 @@ bool Session::ApplyAiRank(commands::Command* command) {
   // promotion is skipped, since the score was of the whole AI conversion.
   const size_t user_kept =
       context_->converter().CountUserChosenTopSegments(pending.changed);
+  // Mozlumi (1.3.7 Build 103): a typo fix of the whole conversion is a
+  // candidate now (offered by the normal conversion; the AI review of the
+  // fixes comes after this). Then the reading in kana is not put first
+  // (IsZenzKanaOnlyAnswerKeptOut()), and the badge shows the fix.
+  const bool typo_fix_offered =
+      !context_->converter().GetOfferedTypingCorrectionKeys().empty();
   // Mozlumi: a segment judged again (repeat check) takes the AI conversion or
   // Zenz's own answer without the other word, whichever is better, only when
   // it is better than the normal conversion by the margin; otherwise the
@@ -9017,7 +9110,8 @@ bool Session::ApplyAiRank(commands::Command* command) {
   // The other changed segments are still promoted, and the AI answer stays a
   // candidate. Build 94: unless the answer is the reading of the segment and
   // the AI is very sure ("あるの通って" -> "あるのかよって",
-  // IsZenzKanaOnlyAnswerKeptOut()).
+  // IsZenzKanaOnlyAnswerKeptOut()). 1.3.7 Build 103: and no typo fix is a
+  // candidate.
   size_t kana_kept = 0;
   to_promote.erase(
       std::remove_if(
@@ -9027,7 +9121,8 @@ bool Session::ApplyAiRank(commands::Command* command) {
               if (part.segment_index == item.segment_index &&
                   part.key == item.key &&
                   IsZenzKanaOnlyAnswerKeptOut(part.key, part.mozc_value,
-                                              item.value, margin)) {
+                                              item.value, margin,
+                                              typo_fix_offered)) {
                 ++kana_kept;
                 return true;
               }
@@ -9035,6 +9130,14 @@ bool Session::ApplyAiRank(commands::Command* command) {
             return false;
           }),
       to_promote.end());
+  // Mozlumi (1.3.7 Build 104): the conversion as shown before the AI
+  // conversion goes first (Config::ENTER_COMMIT_SHOWN).
+  std::unique_ptr<ImeContext> shown_before_ai_first;
+  if (!rank_config.ai_candidate_first() &&
+      (!to_promote.empty() || (promote && !pending.aggregates.empty())) &&
+      CommitsShownCandidate(rank_config)) {
+    shown_before_ai_first = std::make_unique<ImeContext>(*context_);
+  }
   // Mozlumi (Build 98): an AI word whose reading spans several segments goes
   // first too: the spanned segments are made one.
   size_t merged = 0;
@@ -9043,7 +9146,8 @@ bool Session::ApplyAiRank(commands::Command* command) {
       context_->converter().CountUserChosenTopSegments(
           AiAggregateSegments(pending.aggregates)) == 0) {
     merged = MergeAiAggregatesForPromotion(pending.aggregates, margin,
-                                           &to_promote, &kana_kept);
+                                           typo_fix_offered, &to_promote,
+                                           &kana_kept);
   }
   size_t promoted = 0;
   if (!to_promote.empty() && !rank_config.ai_candidate_first()) {
@@ -9052,6 +9156,9 @@ bool Session::ApplyAiRank(commands::Command* command) {
     if (promoted > 0) {
       ai_candidate_badge_ = AiCandidateBadge::kApplied;
     }
+  }
+  if ((promoted > 0 || merged > 0) && shown_before_ai_first != nullptr) {
+    RememberShownBeforeAiFirst(std::move(shown_before_ai_first));
   }
   // Scores only: the text is not logged.
   ZenzDebugOutput(absl::StrCat(
@@ -9069,6 +9176,7 @@ bool Session::ApplyAiRank(commands::Command* command) {
       same_checks > 0 ? absl::StrCat(" same_margins=", same_margins)
                       : std::string(),
       " kana_kept=", kana_kept,
+      " typo_offered=", ZenzBool(typo_fix_offered),
       " aggregates=", pending.aggregates.size(), " merged=", merged,
       " mozc_tail_chars=",
       has_whole ? Util::CharsLen(results[0].value) : size_t{0},
@@ -11287,7 +11395,8 @@ bool Session::CommitInternal(commands::Command* command,
     return DoNothing(command);
   }
   // Mozlumi: let the AI finish on this conversion first, so that the AI
-  // conversion can become the top candidate (Config.wait_ai_before_commit).
+  // conversion can become the top candidate (Config.wait_ai_before_commit;
+  // 1.3.7 Build 104: not with Config::ENTER_COMMIT_SHOWN).
   FinishAiWorkBeforeCommit();
   command->mutable_output()->set_consumed(true);
 
@@ -11349,6 +11458,11 @@ bool Session::Commit(commands::Command* command) {
   if (MaybeOfferStrayRomajiFixOnEnter(command)) {
     return true;
   }
+
+  // Mozlumi (1.3.7 Build 104): with "押したときに見えていた候補で確定する", an
+  // Enter right after the AI conversion went first commits the conversion
+  // as shown before it.
+  RestoreShownBeforeUnseenAiFirst();
 
   return CommitInternal(command,
                         context_->GetRequest().zero_query_suggestion());
