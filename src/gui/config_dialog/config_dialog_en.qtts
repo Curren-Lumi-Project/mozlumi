@@ -789,6 +789,14 @@
         <source>管理...</source>
         <translation>Manage...</translation>
     </message>
+    <message>
+        <source>打っている途中や変換中に Option+Tab を押すと、ローカルの AI が前後の文脈をふまえて文全体を変換し直します。もう一度 Option+Tab か Space で元の変換に戻ります。ライブ変換は使いません。</source>
+        <translation>Press Option+Tab while typing or converting to have the local AI reconvert the entire sentence using the surrounding context. Press Option+Tab again or press Space to return to the original conversion. Live conversion is not used.</translation>
+    </message>
+    <message>
+        <source>短い読みではフィードバックを自動で使わない</source>
+        <translation>Do not apply AI feedback automatically to short readings</translation>
+    </message>
 </context>
 <context>
     <name>GenericTableEditorDialog</name>

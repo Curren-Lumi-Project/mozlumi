@@ -789,6 +789,14 @@
         <source>管理...</source>
         <translation>管理...</translation>
     </message>
+    <message>
+        <source>打っている途中や変換中に Option+Tab を押すと、ローカルの AI が前後の文脈をふまえて文全体を変換し直します。もう一度 Option+Tab か Space で元の変換に戻ります。ライブ変換は使いません。</source>
+        <translation>打っている途中や変換中に Option+Tab を押すと、ローカルの AI が前後の文脈をふまえて文全体を変換し直します。もう一度 Option+Tab か Space で元の変換に戻ります。ライブ変換は使いません。</translation>
+    </message>
+    <message>
+        <source>短い読みではフィードバックを自動で使わない</source>
+        <translation>短い読みではフィードバックを自動で使わない</translation>
+    </message>
 </context>
 <context>
     <name>GenericTableEditorDialog</name>

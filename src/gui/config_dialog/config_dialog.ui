@@ -1560,7 +1560,7 @@
                   <item>
                    <widget class="QCheckBox" name="aiConversionCheckBox">
                     <property name="toolTip">
-                     <string>打っている途中や変換中に Option+Tab を押すと、ローカルの AI（AI）が前後の文脈をふまえて文全体を変換し直します。もう一度 Option+Tab か Space で元の変換に戻ります。ライブ変換は使いません。</string>
+                     <string>打っている途中や変換中に Option+Tab を押すと、ローカルの AI が前後の文脈をふまえて文全体を変換し直します。もう一度 Option+Tab か Space で元の変換に戻ります。ライブ変換は使いません。</string>
                     </property>
                     <property name="text">
                      <string>AI変換を使う</string>
@@ -2026,7 +2026,7 @@
                 </item>
                 <item row="38" column="0" colspan="8">
                  <widget class="QCheckBox" name="zenzFeedbackMinKeyLengthCheckBox">
-                  <property name="text"><string>短い読みでは AI feedback を自動適用しない</string></property>
+                  <property name="text"><string>短い読みではフィードバックを自動で使わない</string></property>
                   <property name="toolTip"><string>読み全体が設定文字数未満の場合、採用・却下は記録しますが、候補順位の補正・保存済み補正の再利用・自動ブロックを行いません。明示的な手動ブロックは有効です。</string></property>
                  </widget>
                 </item>
