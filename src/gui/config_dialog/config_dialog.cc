@@ -818,6 +818,7 @@ ConfigDialog::ConfigDialog()
                         "上の設定がオンのときは使いません。"));
   // Mozlumi: how readily the AI conversion becomes the top candidate
   // (ai_auto_first_strength), right under the switch above.
+  QLabel *strength_description = nullptr;
   {
     QWidget *parent = aiConversionCheckBox->parentWidget();
     auto *row = new QWidget(parent);
@@ -863,11 +864,7 @@ ConfigDialog::ConfigDialog()
     description->setFont(ai_candidate_auto_first_description_label->font());
     description->setContentsMargins(indent, 0, 0, 2);
     InsertWidgetAfter(row, description);
-    // Used only with the switch above.
-    QObject::connect(ai_candidate_auto_first_checkbox_, &QCheckBox::toggled,
-                     row, &QWidget::setEnabled);
-    // The next setting goes under this description.
-    ai_candidate_auto_first_description_label = description;
+    strength_description = description;
   }
   // Mozlumi (1.3.7 Build 104): the candidate Enter commits
   // (enter_commit_candidate). It replaces the switch "AI の答えが出るまで、
@@ -900,7 +897,7 @@ ConfigDialog::ConfigDialog()
     row_layout->addWidget(label);
     row_layout->addWidget(enter_commit_candidate_combobox_);
     row_layout->addStretch(1);
-    InsertWidgetAfter(ai_candidate_auto_first_description_label, row);
+    InsertWidgetAfter(strength_description, row);
     // The explanation of each choice; the one selected is shown.
     const QString after_ai_text = QString::fromUtf8(
         "変換してすぐに確定したときも、AI の答えが候補に入り、"
@@ -949,16 +946,40 @@ ConfigDialog::ConfigDialog()
       QStringLiteral("zenzContextAcrossAppsCheckBox"));
   InsertWidgetAfter(enter_commit_candidate_description_label,
                     zenz_context_across_apps_checkbox_);
-  InsertDescriptionAfter(
+  QLabel *across_apps_description = InsertDescriptionAfter(
       zenz_context_across_apps_checkbox_,
       QString::fromUtf8("アプリが前の文を教えてくれないとき、AI は直前に確定した"
                         "文を前の文として使います。オンにすると、別のアプリで"
                         "確定した文も使います。オフのときは、同じアプリで確定した"
                         "文だけを使います。どちらも文はメモリの中だけに置き、"
                         "5 分入力がないと忘れます。"));
-#else   // __APPLE__
-  (void)enter_commit_candidate_description_label;
 #endif  // __APPLE__
+
+  // Keep the user's choices when AI conversion or context ranking is inactive.
+  const auto update_ai_options = [=, this] {
+    const bool ai = aiConversionCheckBox->isChecked();
+    // MaybeScheduleAiRank skips context ranking when AI always goes first.
+    const bool rank = ai && !ai_candidate_first_checkbox_->isChecked();
+    const bool strength = rank && ai_candidate_auto_first_checkbox_->isChecked();
+    ai_candidate_first_checkbox_->setEnabled(ai);
+    ai_candidate_first_description_label->setEnabled(ai);
+    ai_candidate_auto_first_checkbox_->setEnabled(rank);
+    ai_candidate_auto_first_description_label->setEnabled(rank);
+    ai_auto_first_strength_combobox_->parentWidget()->setEnabled(strength);
+    strength_description->setEnabled(strength);
+    enter_commit_candidate_combobox_->parentWidget()->setEnabled(ai);
+    enter_commit_candidate_description_label->setEnabled(ai);
+#ifdef __APPLE__
+    zenz_context_across_apps_checkbox_->setEnabled(ai);
+    across_apps_description->setEnabled(ai);
+#endif  // __APPLE__
+  };
+  for (auto *box : {aiConversionCheckBox, ai_candidate_first_checkbox_,
+                    ai_candidate_auto_first_checkbox_}) {
+    QObject::connect(box, &QCheckBox::toggled, this, update_ai_options);
+  }
+  // ConvertFromProto also emits toggled for each changed check box.
+  update_ai_options();
 
   // Mozlumi (1.3.6 Build 89): the parts and the strength of the typing
   // correction, right under its switch in the suggestion tab. They are used
@@ -6687,10 +6708,6 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
     const int index = ai_auto_first_strength_combobox_->findData(
         static_cast<int>(config.ai_auto_first_strength()));
     ai_auto_first_strength_combobox_->setCurrentIndex(index >= 0 ? index : 1);
-    if (ai_candidate_auto_first_checkbox_ != nullptr) {
-      ai_auto_first_strength_combobox_->parentWidget()->setEnabled(
-          config.ai_candidate_auto_first());
-    }
   }
   if (zenz_context_across_apps_checkbox_ != nullptr) {
     zenz_context_across_apps_checkbox_->setChecked(
