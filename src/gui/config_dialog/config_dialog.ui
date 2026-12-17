@@ -468,7 +468,7 @@
             <item row="2" column="0" colspan="2">
              <widget class="QLabel" name="zenzLearningIndependenceNoticeLabel">
               <property name="text">
-               <string>Configure and manage Zenz learning under [Advanced] -&gt; [Zenz Learning].</string>
+               <string>Configure and manage AI learning under [Advanced] -&gt; [AI Learning].</string>
               </property>
               <property name="wordWrap">
                <bool>true</bool>
@@ -1055,7 +1055,7 @@
                    <item>
                     <widget class="QLabel" name="zenzLiveCorrectionSectionLabel">
                      <property name="text">
-                      <string>Zenz ライブ補正</string>
+                      <string>AI ライブ補正</string>
                      </property>
                     </widget>
                    </item>
@@ -1096,10 +1096,10 @@
                    <item>
                     <widget class="QLabel" name="zenzConditionFieldsSectionLabel">
                      <property name="toolTip">
-                      <string>自動ライブ補正とコマンドによる未確定文字の手動 Zenz 補正で共通して使う設定です。Zenz ライブ補正がオフでも編集できます。</string>
+                      <string>自動ライブ補正とコマンドによる未確定文字の手動 AI 補正で共通して使う設定です。AI ライブ補正がオフでも編集できます。</string>
                      </property>
                      <property name="text">
-                      <string>Zenz 条件フィールド</string>
+                      <string>AI 条件フィールド</string>
                      </property>
                     </widget>
                    </item>
@@ -1140,7 +1140,7 @@
                    <item>
                     <widget class="QLabel" name="zenzFeedbackLearningSectionLabel">
                      <property name="text">
-                      <string>Zenz 学習（変換履歴）</string>
+                      <string>AI 学習（変換履歴）</string>
                      </property>
                     </widget>
                    </item>
@@ -1560,7 +1560,7 @@
                   <item>
                    <widget class="QCheckBox" name="aiConversionCheckBox">
                     <property name="toolTip">
-                     <string>打っている途中や変換中に Option+Tab を押すと、ローカルの AI（Zenz）が前後の文脈をふまえて文全体を変換し直します。もう一度 Option+Tab か Space で元の変換に戻ります。ライブ変換は使いません。</string>
+                     <string>打っている途中や変換中に Option+Tab を押すと、ローカルの AI（AI）が前後の文脈をふまえて文全体を変換し直します。もう一度 Option+Tab か Space で元の変換に戻ります。ライブ変換は使いません。</string>
                     </property>
                     <property name="text">
                      <string>AI変換を使う</string>
@@ -1570,10 +1570,10 @@
                   <item>
                    <widget class="QCheckBox" name="zenzLiveCorrectionCheckBox">
                     <property name="toolTip">
-                     <string>ライブ変換結果に対して、ローカルの Zenz モデルで文脈補正を行います。</string>
+                     <string>ライブ変換結果に対して、ローカルの AI モデルで文脈補正を行います。</string>
                     </property>
                     <property name="text">
-                     <string>Zenz ライブ補正を有効にする</string>
+                     <string>AI ライブ補正を有効にする</string>
                     </property>
                    </widget>
                   </item>
@@ -1582,17 +1582,17 @@
                 <item row="17" column="0" colspan="3">
                  <widget class="QLabel" name="zenzLiveCorrectionDelayLabel">
                   <property name="toolTip">
-                   <string>ライブ変換後、Zenz 補正を開始するまでの待ち時間です。</string>
+                   <string>ライブ変換後、AI 補正を開始するまでの待ち時間です。</string>
                   </property>
                   <property name="text">
-                   <string>Zenz 補正開始の遅延</string>
+                   <string>AI 補正開始の遅延</string>
                   </property>
                  </widget>
                 </item>
                 <item row="17" column="3" colspan="5">
                  <widget class="QSpinBox" name="zenzLiveCorrectionDelaySpinBox">
                   <property name="toolTip">
-                   <string>ライブ変換後、Zenz 補正を開始するまでの待ち時間です。0 ms にすると即時補正します。</string>
+                   <string>ライブ変換後、AI 補正を開始するまでの待ち時間です。0 ms にすると即時補正します。</string>
                   </property>
                   <property name="minimum">
                    <number>0</number>
@@ -1617,17 +1617,17 @@
                 <item row="18" column="0" colspan="3">
                  <widget class="QLabel" name="zenzLiveCorrectionMinKeyLengthLabel">
                   <property name="toolTip">
-                   <string>Zenz 補正を開始する最小文字数です。短くすると補正機会は増えますが、誤補正も増える可能性があります。</string>
+                   <string>AI 補正を開始する最小文字数です。短くすると補正機会は増えますが、誤補正も増える可能性があります。</string>
                   </property>
                   <property name="text">
-                   <string>Zenz 補正開始の最小文字数</string>
+                   <string>AI 補正開始の最小文字数</string>
                   </property>
                  </widget>
                 </item>
                 <item row="18" column="3" colspan="5">
                  <widget class="QSpinBox" name="zenzLiveCorrectionMinKeyLengthSpinBox">
                   <property name="toolTip">
-                   <string>Zenz 補正を開始する最小文字数です。</string>
+                   <string>AI 補正を開始する最小文字数です。</string>
                   </property>
                   <property name="minimum">
                    <number>2</number>
@@ -1649,27 +1649,27 @@
                 <item row="19" column="0" colspan="8">
                  <widget class="QCheckBox" name="zenzDeferLiveConversionDisplayCheckBox">
                   <property name="toolTip">
-                   <string>Zenz 補正が実行される場合、補正結果が確定するまで通常のライブ変換結果を表示しません。Zenz が採用されなかった場合は通常の変換結果を表示します。</string>
+                   <string>AI 補正が実行される場合、補正結果が確定するまで通常のライブ変換結果を表示しません。AI が採用されなかった場合は通常の変換結果を表示します。</string>
                   </property>
                   <property name="text">
-                   <string>Zenz 補正結果が返るまで通常のライブ変換結果を表示しない</string>
+                   <string>AI 補正結果が返るまで通常のライブ変換結果を表示しない</string>
                   </property>
                  </widget>
                 </item>
                 <item row="20" column="0" colspan="3">
                  <widget class="QLabel" name="zenzDeferredPresentationTimeoutLabel">
                   <property name="toolTip">
-                   <string>「通常のライブ変換結果を表示しない」が有効な場合、Zenz 補正要求の送信後、この時間以内に結果が返らなければ、その回の Zenz 補正を中止して通常のライブ変換結果を表示します。</string>
+                   <string>「通常のライブ変換結果を表示しない」が有効な場合、AI 補正要求の送信後、この時間以内に結果が返らなければ、その回の AI 補正を中止して通常のライブ変換結果を表示します。</string>
                   </property>
                   <property name="text">
-                   <string>Zenz 補正開始後の最大待機時間</string>
+                   <string>AI 補正開始後の最大待機時間</string>
                   </property>
                  </widget>
                 </item>
                 <item row="20" column="3" colspan="5">
                  <widget class="QSpinBox" name="zenzDeferredPresentationTimeoutSpinBox">
                   <property name="toolTip">
-                   <string>「通常のライブ変換結果を表示しない」が有効な場合、Zenz 補正要求の送信後、この時間以内に結果が返らなければ、その回の Zenz 補正を中止して通常のライブ変換結果を表示します。</string>
+                   <string>「通常のライブ変換結果を表示しない」が有効な場合、AI 補正要求の送信後、この時間以内に結果が返らなければ、その回の AI 補正を中止して通常のライブ変換結果を表示します。</string>
                   </property>
                   <property name="minimum">
                    <number>50</number>
@@ -1709,7 +1709,7 @@
                    <item>
                     <widget class="QLabel" name="zenzAdoptionCriteriaSectionLabel">
                      <property name="text">
-                      <string>Zenz 補正結果の採用条件</string>
+                      <string>AI 補正結果の採用条件</string>
                      </property>
                     </widget>
                    </item>
@@ -1737,7 +1737,7 @@
                   <item>
                    <widget class="QCheckBox" name="zenzStrictReadingPreservationCheckBox">
                     <property name="toolTip">
-                     <string>Zenz の最終候補を逆変換し、入力した読み全体との一致を検証します。読みが一致しない場合や確認できない場合は、通常の変換結果に戻します。正しい候補や保存済みフィードバックによる補正が採用されない場合があり、処理時間が増えることがあります。初期値はオフです。</string>
+                     <string>AI の最終候補を逆変換し、入力した読み全体との一致を検証します。読みが一致しない場合や確認できない場合は、通常の変換結果に戻します。正しい候補や保存済みフィードバックによる補正が採用されない場合があり、処理時間が増えることがあります。初期値はオフです。</string>
                     </property>
                     <property name="text">
                      <string>厳密な読み保持（実験的）</string>
@@ -1747,10 +1747,10 @@
                   <item>
                    <widget class="QCheckBox" name="zenzSuppressEmojiChangesCheckBox">
                     <property name="toolTip">
-                     <string>Zenz は入力した読みや文脈に応じて絵文字を生成することがあります。有効にすると、絵文字の追加・変更・削除を伴う Zenz の変換結果を採用せず、通常の変換結果を使用します。通常の絵文字候補の表示や手動選択には影響しません。初期値はオンです。</string>
+                     <string>AI は入力した読みや文脈に応じて絵文字を生成することがあります。有効にすると、絵文字の追加・変更・削除を伴う AI の変換結果を採用せず、通常の変換結果を使用します。通常の絵文字候補の表示や手動選択には影響しません。初期値はオンです。</string>
                     </property>
                     <property name="text">
-                     <string>Zenz による絵文字変換を抑制する</string>
+                     <string>AI による絵文字変換を抑制する</string>
                     </property>
                    </widget>
                   </item>
@@ -1762,7 +1762,7 @@
                    <string>U+EE03 profile として Zenzai v3/v3.2 のプロンプトに渡します。</string>
                   </property>
                   <property name="text">
-                   <string>Zenz profile</string>
+                   <string>AI profile</string>
                   </property>
                  </widget>
                 </item>
@@ -1785,7 +1785,7 @@
                    <string>U+EE04 topic として Zenzai v3/v3.2 のプロンプトに渡します。experimental です。</string>
                   </property>
                   <property name="text">
-                   <string>Zenz topic</string>
+                   <string>AI topic</string>
                   </property>
                  </widget>
                 </item>
@@ -1808,7 +1808,7 @@
                    <string>U+EE05 style として Zenzai v3/v3.2 のプロンプトに渡します。experimental です。</string>
                   </property>
                   <property name="text">
-                   <string>Zenz style</string>
+                   <string>AI style</string>
                   </property>
                  </widget>
                 </item>
@@ -1831,7 +1831,7 @@
                    <string>U+EE06 settings として Zenzai v3/v3.2 のプロンプトに渡します。experimental です。</string>
                   </property>
                   <property name="text">
-                   <string>Zenz settings</string>
+                   <string>AI settings</string>
                   </property>
                  </widget>
                 </item>
@@ -1854,17 +1854,17 @@
                    <string>クライアントからカーソル右側テキストが渡された場合、U+EE07 right context として Zenzai v3.2 のプロンプトに含めます。</string>
                   </property>
                   <property name="text">
-                   <string>Zenz 右文脈を使用する</string>
+                   <string>AI 右文脈を使用する</string>
                   </property>
                  </widget>
                 </item>
                 <item row="29" column="0" colspan="3">
                  <widget class="QLabel" name="zenzLiveCorrectionRightContextLengthLabel">
                   <property name="toolTip">
-                   <string>Zenz 右文脈として使う最大文字数です。</string>
+                   <string>AI 右文脈として使う最大文字数です。</string>
                   </property>
                   <property name="text">
-                   <string>Zenz 右文脈長</string>
+                   <string>AI 右文脈長</string>
                   </property>
                  </widget>
                 </item>
@@ -1896,10 +1896,10 @@
                 <item row="31" column="0" colspan="8">
                  <widget class="QCheckBox" name="zenzMozcHistoryLearningCheckBox">
                   <property name="toolTip">
-                   <string>Zenz 補正を明示的に確定した場合、通常の変換履歴へ追加学習します。Zenz feedback の記録設定とは独立しています。通常の変換履歴の学習が読み取り専用・無効の場合や、シークレット・保護入力では書き込みません。</string>
+                   <string>AI 補正を明示的に確定した場合、通常の変換履歴へ追加学習します。AI feedback の記録設定とは独立しています。通常の変換履歴の学習が読み取り専用・無効の場合や、シークレット・保護入力では書き込みません。</string>
                   </property>
                   <property name="text">
-                   <string>確定した Zenz 補正を 通常の変換履歴に追加学習する</string>
+                   <string>確定した AI 補正を 通常の変換履歴に追加学習する</string>
                   </property>
                  </widget>
                 </item>
@@ -1913,8 +1913,8 @@
                    <property name="bottomMargin"><number>6</number></property>
                    <item>
                     <widget class="QLabel" name="zenzFeedbackLearningSubsectionLabel">
-                     <property name="text"><string>Zenz 学習（補正フィードバック）</string></property>
-                     <property name="toolTip"><string>Zenz 補正の採用・却下を記録し、保存済みの評価を候補順位や自動ブロックの判定に利用します。通常の変換履歴とは別に管理されます。</string></property>
+                     <property name="text"><string>AI 学習（補正フィードバック）</string></property>
+                     <property name="toolTip"><string>AI 補正の採用・却下を記録し、保存済みの評価を候補順位や自動ブロックの判定に利用します。通常の変換履歴とは別に管理されます。</string></property>
                     </widget>
                    </item>
                    <item>
@@ -1933,10 +1933,10 @@
                 <item row="33" column="0" colspan="8">
                  <widget class="QCheckBox" name="zenzFeedbackRecordingCheckBox">
                   <property name="toolTip">
-                   <string>Zenz 補正の採用・却下をローカルの feedback データに記録します。保存済みデータを変換へ自動適用するかどうか、および 通常の変換履歴へ追加学習するかどうかとは独立しています。</string>
+                   <string>AI 補正の採用・却下をローカルの feedback データに記録します。保存済みデータを変換へ自動適用するかどうか、および 通常の変換履歴へ追加学習するかどうかとは独立しています。</string>
                   </property>
                   <property name="text">
-                   <string>Zenz 補正の採用・却下を記録する</string>
+                   <string>AI 補正の採用・却下を記録する</string>
                   </property>
                  </widget>
                 </item>
@@ -1953,10 +1953,10 @@
                 <item row="35" column="0" colspan="8">
                  <widget class="QCheckBox" name="zenzFeedbackAutoBlockCheckBox">
                   <property name="toolTip">
-                   <string>同じ読み・同じ文脈クラス・同じ Zenz 補正について、拒否回数と拒否割合の両方が設定値以上になった場合に表示を抑制します。自動ブロック中も Zenz の内部生成と最終確定との比較を続け、一致が増えて拒否割合が下がれば自動解除します。通常の候補から削除する機能ではありません。</string>
+                   <string>同じ読み・同じ文脈クラス・同じ AI 補正について、拒否回数と拒否割合の両方が設定値以上になった場合に表示を抑制します。自動ブロック中も AI の内部生成と最終確定との比較を続け、一致が増えて拒否割合が下がれば自動解除します。通常の候補から削除する機能ではありません。</string>
                   </property>
                   <property name="text">
-                   <string>Zenz 補正と異なる結果で確定した場合、その補正を自動ブロックする</string>
+                   <string>AI 補正と異なる結果で確定した場合、その補正を自動ブロックする</string>
                   </property>
                  </widget>
                 </item>
@@ -2026,7 +2026,7 @@
                 </item>
                 <item row="38" column="0" colspan="8">
                  <widget class="QCheckBox" name="zenzFeedbackMinKeyLengthCheckBox">
-                  <property name="text"><string>短い読みでは Zenz feedback を自動適用しない</string></property>
+                  <property name="text"><string>短い読みでは AI feedback を自動適用しない</string></property>
                   <property name="toolTip"><string>読み全体が設定文字数未満の場合、採用・却下は記録しますが、候補順位の補正・保存済み補正の再利用・自動ブロックを行いません。明示的な手動ブロックは有効です。</string></property>
                  </widget>
                 </item>
@@ -2053,7 +2053,7 @@
                 <item row="40" column="3" colspan="5">
                  <widget class="QPushButton" name="editZenzFeedbackButton">
                   <property name="toolTip">
-                   <string>Zenz 補正の採用・却下・手動ブロックの履歴を確認、検索、インポート、エクスポート、削除します。通常の変換履歴に追加学習した内容は管理対象外です。</string>
+                   <string>AI 補正の採用・却下・手動ブロックの履歴を確認、検索、インポート、エクスポート、削除します。通常の変換履歴に追加学習した内容は管理対象外です。</string>
                   </property>
                   <property name="text">
                    <string>管理...</string>
@@ -2490,7 +2490,7 @@
                    <item row="13" column="0" colspan="3">
                     <widget class="QLabel" name="zenzPreeditColorLabel">
                      <property name="text">
-                      <string>Zenz 補正中の文字</string>
+                      <string>AI 補正中の文字</string>
                      </property>
                     </widget>
                    </item>
@@ -3062,7 +3062,7 @@
                </sizepolicy>
               </property>
               <property name="text">
-               <string>Temporarily disable conversion personalization (including Zenz learning), history-based suggestions and user dictionary</string>
+               <string>Temporarily disable conversion personalization (including AI learning), history-based suggestions and user dictionary</string>
               </property>
               <property name="wordWrap">
                <bool>true</bool>
