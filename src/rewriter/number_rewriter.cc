@@ -667,42 +667,20 @@ bool PromoteDecodedArabicNumber(const PosMatcher& pos_matcher,
   return true;
 }
 
-// After removal of the single-digit Arabic dictionary entries, a number
-// and its suffix can form one segment. Prefer an existing reading only when
-// the surrounding words disambiguate it. Run before user history is applied.
+// Keep the numeric reading in topic contexts such as "候補は二しかない"
+// after removing the に -> 2 dictionary entry. Run before user history.
 bool PreferNumberInContext(const ConversionRequest& request, bool first,
                            const Segment* next, Segment* segment) {
-  if (request.request_type() != ConversionRequest::CONVERSION ||
+  if (!first || request.request_type() != ConversionRequest::CONVERSION ||
       segment->segment_type() != Segment::FREE ||
-      segment->candidates_size() < 2) {
+      segment->candidates_size() < 2 || segment->candidate(0).value != "にしか" ||
+      next == nullptr || next->key() != "ない") {
     return false;
   }
-  const absl::string_view top = segment->candidate(0).value;
-  std::string preferred;
-  if (first && top == "にしか" && next && next->key() == "ない") {
-    const absl::string_view left = request.context().preceding_text();
-    if (left.ends_with("には") || left.ends_with("にも") ||
-        !(left.ends_with("は") || left.ends_with("も") ||
-          left.ends_with("なら"))) {
-      return false;
-    }
-    preferred = "二しか";
-  } else if (top.ends_with("年版の") && segment->key().ends_with("ねんはんの")) {
-    // Prefer a duration for short counts, not a calendar year like 2026年版.
-    constexpr absl::string_view kSuffix = "年版の";
-    const auto count = top.substr(0, top.size() - kSuffix.size());
-    if (Util::CharsLen(count) != 1 ||
-        absl::string_view("一二三四五六七八九").find(count) ==
-            absl::string_view::npos) {
-      return false;
-    }
-    preferred = absl::StrCat(count, "年半の");
-  } else if (top.ends_with("十に") && next && next->candidates_size() > 0 &&
-             next->candidate(0).value.starts_with("重な")) {
-    // N重に重なる, as opposed to the quantity N十に.
-    preferred = absl::StrCat(
-        top.substr(0, top.size() - absl::string_view("十に").size()), "重に");
-  } else {
+  const absl::string_view left = request.context().preceding_text();
+  if (left.ends_with("には") || left.ends_with("にも") ||
+      !(left.ends_with("は") || left.ends_with("も") ||
+        left.ends_with("なら"))) {
     return false;
   }
 
@@ -712,7 +690,7 @@ bool PreferNumberInContext(const ConversionRequest& request, bool first,
                                 converter::Attribute::USER_DICTIONARY)) {
       return false;
     }
-    if (candidate.value == preferred && candidate.key == segment->key()) {
+    if (candidate.value == "二しか" && candidate.key == segment->key()) {
       segment->move_candidate(i, 0);
       return true;
     }

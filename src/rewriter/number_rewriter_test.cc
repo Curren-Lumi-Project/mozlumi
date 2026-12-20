@@ -1288,10 +1288,6 @@ TEST_F(NumberRewriterTest, PreferNumberOnlyWithSupportingContext) {
       {"残りは", "にしか", "にしか", "二しか", "ない", true},
       {"私", "にしか", "にしか", "二しか", "ない", false},
       {"候補は", "にしか", "にしか", "二しか", "できない", false},
-      {"", "よねんはんの", "四年版の", "四年半の", "", true},
-      {"", "2026ねんはんの", "2026年版の", "2026年半の", "", false},
-      {"", "さんじゅうに", "三十に", "三重に", "重なる", true},
-      {"", "さんじゅうに", "三十に", "三重に", "なる", false},
   };
   for (const auto& ex : examples) {
     SCOPED_TRACE(ex.key);
