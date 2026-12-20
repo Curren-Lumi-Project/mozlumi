@@ -31,6 +31,7 @@
 
 #include "composer/table.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <istream>  // NOLINT
@@ -46,6 +47,7 @@
 #include "absl/hash/hash.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
@@ -59,8 +61,6 @@
 namespace mozc {
 namespace composer {
 namespace {
-
-using ::mozc::composer::internal::DeleteSpecialKeys;
 
 constexpr char kDefaultPreeditTableFile[] = "system://romanji-hiragana.tsv";
 constexpr char kRomajiPreeditTableFile[] = "system://romanji-hiragana.tsv";
@@ -105,6 +105,13 @@ constexpr char kNotouchHalfwidthasciiTableFile[] =
 constexpr char k50KeysHiraganaTableFile[] = "system://50keys-hiragana.tsv";
 
 constexpr char kNewChunkPrefix[] = "\t";
+
+// Returns true if `input` contains an ASCII uppercase character, which switches
+// Table to case-sensitive mode. Registered special keys are already replaced
+// with PUA codepoints (U+F000-U+F8FF) and are unaffected by ASCII lowercasing.
+bool HasCaseSensitiveInput(const absl::string_view input) {
+  return std::any_of(input.begin(), input.end(), absl::ascii_isupper);
+}
 
 uint64_t GetCustomRomanTableFingerprint(
     const commands::Request& request, const config::Config& config) {
@@ -342,8 +349,19 @@ bool Table::IsLoopingEntry(const absl::string_view input,
     return false;
   }
 
+  // Match the case sensitivity that takes effect once `input` is registered.
+  // When `case_sensitive` is false, HasCaseSensitiveInput(input) is also false,
+  // so `input` is already invariant under absl::AsciiStrToLower.
+  const bool case_sensitive = case_sensitive_ || HasCaseSensitiveInput(input);
+
+  constexpr int kMaxLoopCount = 100;
+  constexpr size_t kMaxKeySize = 1024;
   std::string key(pending);
+  int loop_count = 0;
   do {
+    if (!case_sensitive) {
+      absl::AsciiStrToLower(&key);
+    }
     // If input is a prefix of key, it should be looping.
     // (ex. input="a", pending="abc").
     if (key.starts_with(input)) {
@@ -352,12 +370,21 @@ bool Table::IsLoopingEntry(const absl::string_view input,
 
     size_t key_length = 0;
     bool fixed = false;
-    const Entry* entry = LookUpPrefix(key, &key_length, &fixed);
+    const Entry* entry = nullptr;
+    entries_.LookUpPrefix(key, &entry, &key_length, &fixed);
     if (entry == nullptr) {
       return false;
     }
+    if (key_length == 0) {
+      // LookUpPrefix consumed no characters; the key will not make progress.
+      return true;
+    }
     DCHECK_LE(key_length, key.size());
     key = absl::StrCat(entry->pending(), key.substr(key_length));
+    if (++loop_count >= kMaxLoopCount || key.size() > kMaxKeySize) {
+      // Prevent unbounded expansion or cycles among existing rules.
+      return true;
+    }
   } while (!key.empty());
 
   return false;
@@ -372,13 +399,11 @@ const Entry* absl_nullable Table::AddRule(const absl::string_view input,
 const Entry* absl_nullable Table::AddRuleWithAttributes(
     const absl::string_view escaped_input, const absl::string_view output,
     const absl::string_view escaped_pending, const TableAttributes attributes) {
-  if (attributes & NEW_CHUNK) {
-    // TODO(komatsu): Make a new trie tree for checking the new chunk
-    // attribute rather than reusing the conversion trie.
-    const std::string additional_input =
-        absl::StrCat(kNewChunkPrefix, escaped_input);
-    AddRuleWithAttributes(additional_input, output, escaped_pending,
-                          NO_TABLE_ATTRIBUTE);
+  if (escaped_input.empty()) {
+    // An empty input would install an entry at the trie root and cause
+    // LookUpPrefix to return it with key_length == 0 for unmatched keys.
+    LOG(WARNING) << "Rule with empty input is not supported; ignored";
+    return nullptr;
   }
 
   constexpr size_t kMaxInputOrPendingSize = 300;
@@ -398,6 +423,15 @@ const Entry* absl_nullable Table::AddRuleWithAttributes(
     return nullptr;
   }
 
+  if (attributes & NEW_CHUNK) {
+    // TODO(komatsu): Make a new trie tree for checking the new chunk
+    // attribute rather than reusing the conversion trie.
+    const std::string additional_input =
+        absl::StrCat(kNewChunkPrefix, escaped_input);
+    AddRuleWithAttributes(additional_input, output, escaped_pending,
+                          NO_TABLE_ATTRIBUTE);
+  }
+
   const Entry* old_entry = nullptr;
   if (entries_.LookUp(input, &old_entry)) {
     DeleteEntry(old_entry);
@@ -408,17 +442,8 @@ const Entry* absl_nullable Table::AddRuleWithAttributes(
   entries_.AddEntry(input, entry_ptr);
   entry_set_.insert(std::move(entry));
 
-  // Check if the input has a large capital character.
-  // Invisible character is exception.
   if (!case_sensitive_) {
-    const std::string trimed_input = DeleteSpecialKeys(input);
-    for (ConstChar32Iterator iter(trimed_input); !iter.Done(); iter.Next()) {
-      const char32_t codepoint = iter.Get();
-      if ('A' <= codepoint && codepoint <= 'Z') {
-        case_sensitive_ = true;
-        break;
-      }
-    }
+    case_sensitive_ = HasCaseSensitiveInput(input);
   }
   return entry_ptr;
 }
@@ -520,9 +545,7 @@ const Entry* Table::LookUp(const absl::string_view input) const {
   if (case_sensitive_) {
     entries_.LookUp(input, &entry);
   } else {
-    std::string normalized_input(input);
-    Util::LowerString(&normalized_input);
-    entries_.LookUp(normalized_input, &entry);
+    entries_.LookUp(absl::AsciiStrToLower(input), &entry);
   }
   return entry;
 }
@@ -533,9 +556,8 @@ const Entry* Table::LookUpPrefix(const absl::string_view input,
   if (case_sensitive_) {
     entries_.LookUpPrefix(input, &entry, key_length, fixed);
   } else {
-    std::string normalized_input(input);
-    Util::LowerString(&normalized_input);
-    entries_.LookUpPrefix(normalized_input, &entry, key_length, fixed);
+    entries_.LookUpPrefix(absl::AsciiStrToLower(input), &entry, key_length,
+                          fixed);
   }
   return entry;
 }
@@ -545,9 +567,7 @@ void Table::LookUpPredictiveAll(const absl::string_view input,
   if (case_sensitive_) {
     entries_.LookUpPredictiveAll(input, results);
   } else {
-    std::string normalized_input(input);
-    Util::LowerString(&normalized_input);
-    entries_.LookUpPredictiveAll(normalized_input, results);
+    entries_.LookUpPredictiveAll(absl::AsciiStrToLower(input), results);
   }
 }
 
@@ -571,9 +591,7 @@ bool Table::HasSubRules(const absl::string_view input) const {
   if (case_sensitive_) {
     return entries_.HasSubTrie(input);
   } else {
-    std::string normalized_input(input);
-    Util::LowerString(&normalized_input);
-    return entries_.HasSubTrie(normalized_input);
+    return entries_.HasSubTrie(absl::AsciiStrToLower(input));
   }
 }
 

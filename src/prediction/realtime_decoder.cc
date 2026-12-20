@@ -103,9 +103,17 @@ bool RealtimeDecoder::PushBackTopConversionResult(
   }
 
   Result& result = result_opt.value();
-  result.SetTypesAndTokenAttributes(REALTIME | REALTIME_TOP,
-                                    dictionary::Token::NONE);
-  result.attributes |= Attribute::NO_VARIANTS_EXPANSION;
+  // Clear BEST_CANDIDATE (so the outer prediction segment's
+  // UserSegmentHistoryRewriter marks its own default candidate) and
+  // NO_EXTRA_DESCRIPTION (since ConversionSegmentsToResult does not copy
+  // candidate descriptions and the outer VariantsRewriter needs to populate
+  // them), while preserving other attributes populated by
+  // ConversionSegmentsToResult.
+  result.attributes &=
+      ~(Attribute::BEST_CANDIDATE | Attribute::NO_EXTRA_DESCRIPTION);
+  result.attributes |= Attribute::REALTIME_CONVERSION |
+                       Attribute::REALTIME_TOP |
+                       Attribute::NO_VARIANTS_EXPANSION;
 
   results->emplace_back(std::move(result));
 

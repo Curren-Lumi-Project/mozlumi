@@ -39,6 +39,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -469,6 +470,36 @@ TEST_F(EngineConverterTest,
   EXPECT_TRUE(converter.ConfirmExternalConversionLearning(revert_id));
   EXPECT_EQ(GetExternalLearningRevertHandleCount(converter), 0);
   EXPECT_FALSE(converter.ConfirmExternalConversionLearning(revert_id));
+}
+
+TEST_F(EngineConverterTest, DeleteOrSuppressCandidateUsesFocusedSubcandidate) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  converter.set_use_cascading_window(true);
+  EXPECT_CALL(*mock_converter, AddSuppressionEntry(_, _)).Times(0);
+  EXPECT_CALL(*mock_converter, DeleteCandidateFromHistory(_, _, 0)).Times(0);
+  EXPECT_FALSE(converter.DeleteOrSuppressCandidate(std::nullopt));
+
+  Segments segments;
+  SetAiueo(&segments);
+  composer_->InsertCharacterPreedit(kChars_Aiueo);
+  FillT13Ns(&segments, composer_.get());
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  EXPECT_CALL(*mock_converter, FocusSegmentValue(_, _, _))
+      .WillRepeatedly(Return(true));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  converter.CandidateNext(*composer_);
+  converter.CandidateNext(*composer_);
+  const CandidateList& list = GetCandidateList(converter);
+  ASSERT_TRUE(list.focused_candidate().HasSubcandidateList());
+  ASSERT_LT(list.focused_id(), 0);
+  EXPECT_CALL(*mock_converter,
+              DeleteCandidateFromHistory(_, 0, list.focused_id()))
+      .WillOnce(Return(false));
+  EXPECT_FALSE(converter.DeleteOrSuppressCandidate(std::nullopt));
+  EXPECT_FALSE(
+      converter.DeleteOrSuppressCandidate(std::numeric_limits<int>::min()));
 }
 
 TEST_F(EngineConverterTest, DeleteOrSuppressCandidateKeepsMeaningsSeparate) {
@@ -4421,6 +4452,49 @@ TEST_F(EngineConverterTest, DeleteCandidateFromHistory) {
   EXPECT_TRUE(converter.DeleteCandidateFromHistory(1));
   // Invalid candidate id
   EXPECT_FALSE(converter.DeleteCandidateFromHistory(-100));
+  // Invalid candidate id (including INT_MIN which must not trigger UB).
+  EXPECT_FALSE(
+      converter.DeleteCandidateFromHistory(std::numeric_limits<int>::min()));
+}
+
+TEST_F(EngineConverterTest,
+       DeleteCandidateFromHistoryMetaOnlyAndEmptySegments) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+
+  // Focused subcandidate in a segment that has meta candidates only
+  // (candidates_size() == 0) passes the negative meta candidate ID rather than
+  // placeholder ID 0.
+  Segments meta_only_segments;
+  Segment* seg = meta_only_segments.add_segment();
+  seg->set_key(kChars_Aiueo);
+  composer_->InsertCharacterPreedit(kChars_Aiueo);
+  FillT13Ns(&meta_only_segments, composer_.get());
+  ASSERT_EQ(seg->candidates_size(), 0);
+  ASSERT_GT(seg->meta_candidates_size(), 0);
+
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(meta_only_segments), Return(true)));
+  EXPECT_CALL(*mock_converter, FocusSegmentValue(_, _, _))
+      .WillRepeatedly(Return(true));
+  ASSERT_TRUE(converter.Convert(*composer_));
+
+  EXPECT_CALL(*mock_converter, DeleteCandidateFromHistory(_, 0, -1))
+      .WillOnce(Return(true));
+  EXPECT_TRUE(converter.DeleteCandidateFromHistory(std::nullopt));
+
+  converter.CandidateNext(*composer_);
+  EXPECT_CALL(*mock_converter, DeleteCandidateFromHistory(_, 0, -2))
+      .WillOnce(Return(true));
+  EXPECT_TRUE(converter.DeleteCandidateFromHistory(std::nullopt));
+
+  // If conversion segments become empty while active and candidate_list_ is
+  // still focused, DeleteCandidateFromHistory(std::nullopt) hits DFATAL in
+  // debug builds and safely returns false in release builds.
+  SetSegments(Segments(), &converter);
+  EXPECT_DEBUG_DEATH(
+      EXPECT_FALSE(converter.DeleteCandidateFromHistory(std::nullopt)),
+      "Invalid segment_index_");
 }
 
 TEST_F(EngineConverterTest, CommitHead) {

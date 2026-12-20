@@ -667,6 +667,37 @@ bool PromoteDecodedArabicNumber(const PosMatcher& pos_matcher,
   return true;
 }
 
+// Keep the numeric reading in topic contexts such as "候補は二しかない"
+// after removing the に -> 2 dictionary entry. Run before user history.
+bool PreferNumberInContext(const ConversionRequest& request, bool first,
+                           const Segment* next, Segment* segment) {
+  if (!first || request.request_type() != ConversionRequest::CONVERSION ||
+      segment->segment_type() != Segment::FREE ||
+      segment->candidates_size() < 2 || segment->candidate(0).value != "にしか" ||
+      next == nullptr || next->key() != "ない") {
+    return false;
+  }
+  const absl::string_view left = request.context().preceding_text();
+  if (left.ends_with("には") || left.ends_with("にも") ||
+      !(left.ends_with("は") || left.ends_with("も") ||
+        left.ends_with("なら"))) {
+    return false;
+  }
+
+  for (size_t i = 0; i < segment->candidates_size(); ++i) {
+    const converter::Candidate& candidate = segment->candidate(i);
+    if (candidate.attributes & (converter::Attribute::NO_MODIFICATION |
+                                converter::Attribute::USER_DICTIONARY)) {
+      return false;
+    }
+    if (candidate.value == "二しか" && candidate.key == segment->key()) {
+      segment->move_candidate(i, 0);
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 NumberRewriter::NumberRewriter(absl::string_view counter_suffix_data,
@@ -787,6 +818,9 @@ bool NumberRewriter::Rewrite(const ConversionRequest& request,
         HasAsciiCounterSuffixCandidate(pos_matcher_, *next);
 
     modified |= RewriteOneSegment(request, segment, segments);
+    modified |= PreferNumberInContext(
+        request, it == conversion_segments.begin(),
+        next == conversion_segments.end() ? nullptr : &*next, segment);
 
     if (should_promote_decoded_number) {
       modified |= PromoteDecodedArabicNumber(pos_matcher_, segment);

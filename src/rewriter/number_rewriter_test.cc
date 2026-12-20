@@ -1274,6 +1274,53 @@ TEST_F(NumberRewriterTest, EraseExistingCandidates) {
             segments.segment(0).candidate(daiji_pos).rid);
 }
 
+TEST_F(NumberRewriterTest, PreferNumberOnlyWithSupportingContext) {
+  auto rewriter = CreateNumberRewriter();
+  struct Example {
+    const char* left;
+    const char* key;
+    const char* top;
+    const char* alternative;
+    const char* next;
+    bool promote;
+  };
+  const Example examples[] = {
+      {"残りは", "にしか", "にしか", "二しか", "ない", true},
+      {"私", "にしか", "にしか", "二しか", "ない", false},
+      {"候補は", "にしか", "にしか", "二しか", "できない", false},
+  };
+  for (const auto& ex : examples) {
+    SCOPED_TRACE(ex.key);
+    for (bool protect : {false, true}) {
+      Segments segments;
+      Segment* segment = segments.add_segment();
+      segment->set_key(ex.key);
+      for (const char* value : {ex.top, ex.alternative}) {
+        auto* cand = segment->add_candidate();
+        cand->key = cand->content_key = ex.key;
+        cand->value = cand->content_value = value;
+      }
+      if (protect) {
+        segment->mutable_candidate(0)->attributes |=
+            converter::Attribute::NO_MODIFICATION;
+      }
+      if (*ex.next) {
+        Segment* next = segments.add_segment();
+        next->set_key(ex.next);
+        auto* cand = next->add_candidate();
+        cand->key = cand->content_key = ex.next;
+        cand->value = cand->content_value = ex.next;
+      }
+      commands::Context context;
+      context.set_preceding_text(ex.left);
+      rewriter->Rewrite(ConversionRequestBuilder().SetContext(context).Build(),
+                        &segments);
+      EXPECT_EQ(segment->candidate(0).value,
+                ex.promote && !protect ? ex.alternative : ex.top);
+    }
+  }
+}
+
 // Mozlumi: "一万" with the number POS is ranked below "一万" as a common noun
 // and "一萬".  The number candidate takes the rank of the common noun, instead
 // of the common noun being erased and "一萬" becoming the top candidate.
