@@ -18,6 +18,16 @@ Mozlumi（もずるみ）は、[Mozkey](https://github.com/koyasi777/mozkey)（[
 
 > **外部との通信について**: 通信するのは、アップデートの確認とダウンロード（GitHub）のときだけです。AI変換を含め、変換はすべてパソコン（Mac・Windows）の中で行い、入力した文字や学習データを外部に送ることはありません。
 
+### Mac・Windows 版以外の Mozlumi について
+Mozlumi が配っているのは Mac 版と Windows 版で、こちらで対応しているのもこの2つです。ほかの方が Mozlumi を Linux などに組み込んで配っている場合があります。そうした版で起きた不具合は、その版を配っているところへお知らせください。
+
+#### Mozlumi を組み込んで配る方へ
+Mozlumi は 3-Clause BSD License です。組み込みや作り変えはできますが、LICENSE と THIRD_PARTY_NOTICES.md にある著作権の表示やライセンスの文は、配るものに必ず付けてください。
+そのうえで、次のことをお願いします（ライセンスの条件ではなく、お願いです）。
+- Mozlumi を使っていることを、名前とこのリポジトリへのリンクで示す
+- Mozlumi の公式の版ではないことが分かるようにする
+- その版で起きた不具合の問い合わせは、配っている方で受ける
+
 ### 主な機能
 
 - **ローマ字の誤入力補正**: 隣のキーを押した、キーが入れ替わった、余分に押した・抜けた、長音を「oo」「ee」と打った、といった打ち間違いを推測して、直した候補を出します。Space で変換したときは、文全体を直した候補を「補正」の印付きで 2 番目以降に加えます（1 番目の変換は変わりません）
@@ -112,6 +122,16 @@ Download and usage guide (in Japanese): [Mozlumi on カレンラボ](https://not
 **Download the latest version**: [Mac (PKG)](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest/download/Mozlumi_macos_universal.pkg) / [Windows (MSI)](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest/download/Mozlumi_windows_x64.msi)
 
 > **Network access**: Mozlumi uses the network only to check for and download updates (GitHub). All conversion, including AI conversion, runs on your computer (Mac or Windows); what you type and the learning data are never sent anywhere.
+
+### Mozlumi outside Mac and Windows
+Mozlumi is distributed for Mac and Windows only, and these are the only versions supported here. Others may bundle Mozlumi into Linux or other systems and distribute it. If you run into a problem with such a version, please report it to whoever distributes that version.
+
+#### For those who bundle and distribute Mozlumi
+Mozlumi is licensed under the 3-Clause BSD License. You may bundle and modify it, but you must include the copyright notices and license texts in LICENSE and THIRD_PARTY_NOTICES.md with anything you distribute.
+We also ask the following (these are requests, not license conditions):
+- Show that you use Mozlumi, with its name and a link to this repository
+- Make it clear that your version is not an official Mozlumi release
+- Handle bug reports for your version yourself
 
 ### Features
 
