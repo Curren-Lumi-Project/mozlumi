@@ -34,6 +34,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -5497,6 +5498,177 @@ TEST_F(ConverterTest,
     const Segment& seg0 = segments.conversion_segment(0);
     EXPECT_TRUE(FindCandidateByValue("教", seg0));
   }
+}
+
+TEST_F(ConverterTest, DeleteCandidateFromHistoryBoundsCheck) {
+  std::unique_ptr<Converter> converter = CreateStubbedConverter();
+
+  Segments segments;
+  EXPECT_DEBUG_DEATH(
+      EXPECT_FALSE(converter->DeleteCandidateFromHistory(segments, 0, 0)),
+      "Invalid segment_index");
+
+  Segment* seg = segments.add_segment();
+  seg->set_key("あ");
+  EXPECT_DEBUG_DEATH(
+      EXPECT_FALSE(converter->DeleteCandidateFromHistory(segments, 0, 0)),
+      "Invalid candidate_index");
+  EXPECT_DEBUG_DEATH(
+      EXPECT_FALSE(converter->DeleteCandidateFromHistory(segments, 0, -1)),
+      "Invalid candidate_index");
+  EXPECT_DEBUG_DEATH(
+      EXPECT_FALSE(converter->DeleteCandidateFromHistory(segments, 1, 0)),
+      "Invalid segment_index");
+
+  Candidate* cand = seg->add_candidate();
+  cand->key = "あ";
+  cand->value = "亜";
+  EXPECT_DEBUG_DEATH(
+      EXPECT_FALSE(converter->DeleteCandidateFromHistory(segments, 0, 1)),
+      "Invalid candidate_index");
+  EXPECT_DEBUG_DEATH(
+      EXPECT_FALSE(converter->DeleteCandidateFromHistory(segments, 0, -1)),
+      "Invalid candidate_index");
+  EXPECT_DEBUG_DEATH(EXPECT_FALSE(converter->DeleteCandidateFromHistory(
+                         segments, 0, std::numeric_limits<int>::min())),
+                     "Invalid candidate_index");
+  EXPECT_DEBUG_DEATH(
+      EXPECT_FALSE(converter->DeleteCandidateFromHistory(segments, 1, 0)),
+      "Invalid segment_index");
+}
+
+TEST_F(ConverterTest, StartPredictionRealtimeTopPreservesAttributes) {
+  std::unique_ptr<Engine> engine = CreateEngine();
+  std::shared_ptr<const ConverterInterface> converter = engine->GetConverter();
+
+  // Mobile prediction preserves SPELLING_CORRECTION on REALTIME_TOP.
+  {
+    commands::Request request_proto;
+    request_test_util::FillMobileRequest(&request_proto);
+    composer::Composer composer(composer::Table::GetSharedDefaultTable(),
+                                request_proto,
+                                config::ConfigHandler::DefaultConfig());
+    composer.SetPreeditTextForTestOnly("あぼがど");
+
+    ConversionRequest::Options options;
+    options.request_type = ConversionRequest::PREDICTION;
+    options.use_actual_converter_for_realtime_conversion = true;
+    const ConversionRequest req = ConversionRequestBuilder()
+                                      .SetComposer(composer)
+                                      .SetRequest(request_proto)
+                                      .SetOptions(std::move(options))
+                                      .Build();
+
+    Segments segments;
+    ASSERT_TRUE(converter->StartPrediction(req, &segments));
+    ASSERT_EQ(segments.conversion_segments_size(), 1);
+    const Segment& seg = segments.conversion_segment(0);
+    ASSERT_GT(seg.candidates_size(), 0);
+    const Candidate& top = seg.candidate(0);
+    EXPECT_EQ(top.value, "アボカド");
+    EXPECT_TRUE(top.attributes & Attribute::REALTIME_TOP);
+    EXPECT_TRUE(top.attributes & Attribute::SPELLING_CORRECTION);
+  }
+
+  // Desktop prediction preserves NO_LEARNING from CalculatorRewriter on
+  // REALTIME_TOP (CalculatorRewriter only runs in CONVERSION mode on desktop).
+  {
+    composer::Composer composer;
+    composer.SetPreeditTextForTestOnly("1+2=");
+
+    ConversionRequest::Options options;
+    options.request_type = ConversionRequest::PREDICTION;
+    options.use_actual_converter_for_realtime_conversion = true;
+    const ConversionRequest req = ConversionRequestBuilder()
+                                      .SetComposer(composer)
+                                      .SetOptions(std::move(options))
+                                      .Build();
+
+    Segments segments;
+    ASSERT_TRUE(converter->StartPrediction(req, &segments));
+    ASSERT_EQ(segments.conversion_segments_size(), 1);
+    const Segment& seg = segments.conversion_segment(0);
+    ASSERT_GT(seg.candidates_size(), 0);
+    const Candidate& top = seg.candidate(0);
+    EXPECT_EQ(top.value, "3");
+    EXPECT_TRUE(top.attributes & Attribute::REALTIME_TOP);
+    EXPECT_EQ(top.attributes & Attribute::NO_LEARNING,
+              Attribute::NO_LEARNING);
+  }
+
+  // Desktop prediction clears NO_EXTRA_DESCRIPTION from nested conversion so
+  // the outer VariantsRewriter still populates the description on REALTIME_TOP.
+  {
+    composer::Composer composer;
+    composer.SetPreeditTextForTestOnly("()");
+
+    ConversionRequest::Options options;
+    options.request_type = ConversionRequest::PREDICTION;
+    options.use_actual_converter_for_realtime_conversion = true;
+    const ConversionRequest req = ConversionRequestBuilder()
+                                      .SetComposer(composer)
+                                      .SetOptions(std::move(options))
+                                      .Build();
+
+    Segments segments;
+    ASSERT_TRUE(converter->StartPrediction(req, &segments));
+    ASSERT_EQ(segments.conversion_segments_size(), 1);
+    const Segment& seg = segments.conversion_segment(0);
+    ASSERT_GT(seg.candidates_size(), 0);
+    const Candidate& top = seg.candidate(0);
+    EXPECT_TRUE(top.attributes & Attribute::REALTIME_TOP);
+    EXPECT_THAT(top.description,
+                ::testing::AnyOf(::testing::HasSubstr("[全]"),
+                                 ::testing::HasSubstr("[半]")));
+  }
+}
+
+TEST_F(ConverterTest, StartPredictionRealtimeTopPreservesUserDictionary) {
+  auto mock_user_dictionary = std::make_unique<MockUserDictionary>();
+  EXPECT_CALL(*mock_user_dictionary, LookupPredictive(_, _)).Times(AnyNumber());
+  EXPECT_CALL(*mock_user_dictionary, LookupPrefix(_, _)).Times(AnyNumber());
+  EXPECT_CALL(*mock_user_dictionary, LookupPrefix(StrEq("てすとの"), _))
+      .WillRepeatedly(InvokeCallbackWithUserDictionaryToken{"てすと", "<>!?"});
+
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<engine::Modules> modules,
+      engine::ModulesPresetBuilder()
+          .PresetUserDictionary(std::move(mock_user_dictionary))
+          .Build(std::make_unique<testing::MockDataManager>()));
+
+  Converter converter(
+      std::move(modules),
+      [](const engine::Modules& modules) {
+        return std::make_unique<ImmutableConverter>(modules);
+      },
+      [](const engine::Modules& modules, const ConverterInterface& converter,
+         const ImmutableConverterInterface& immutable_converter) {
+        return std::make_unique<prediction::Predictor>(modules, converter,
+                                                       immutable_converter);
+      },
+      [](const engine::Modules& modules) {
+        return std::make_unique<Rewriter>(modules);
+      });
+
+  composer::Composer composer;
+  composer.SetPreeditTextForTestOnly("てすとの");
+  ConversionRequest::Options options;
+  options.request_type = ConversionRequest::SUGGESTION;
+  options.use_actual_converter_for_realtime_conversion = true;
+  const ConversionRequest req = ConversionRequestBuilder()
+                                    .SetComposer(composer)
+                                    .SetOptions(std::move(options))
+                                    .Build();
+
+  Segments segments;
+  ASSERT_TRUE(converter.StartPrediction(req, &segments));
+  ASSERT_EQ(segments.conversion_segments_size(), 1);
+  const Segment& seg = segments.conversion_segment(0);
+  ASSERT_GT(seg.candidates_size(), 0);
+  const Candidate& top = seg.candidate(0);
+  EXPECT_EQ(top.value, "<>!?の");
+  EXPECT_TRUE(top.attributes & Attribute::REALTIME_TOP);
+  EXPECT_TRUE(top.attributes & Attribute::USER_DICTIONARY);
 }
 
 }  // namespace converter
