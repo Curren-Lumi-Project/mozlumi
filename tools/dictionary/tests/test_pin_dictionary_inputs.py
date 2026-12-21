@@ -89,7 +89,7 @@ def generate_jawiki_hit_dict():
         end=build.index('name = "mozcdic_ut_rich_local"')
         section=build[start:end]
         self.assertNotIn('glob(',section)
-        for name in ('mozcdic-ut-daily','dic-nico-pixiv-delta','mozcdic-ut-personal-names-daily','koyasi-syntax-guard'):
+        for name in ('mozcdic-ut-daily','mozcdic-ut-personal-names-daily','koyasi-syntax-guard'):
             self.assertIn(name+'.txt',section)
 
 if __name__=='__main__':

@@ -25,7 +25,6 @@ Current external sources used by the daily workflow:
 | Source | Used for | Upstream / license note |
 | --- | --- | --- |
 | `merge-ut-dictionaries` | merge-ut daily profile | Pinned README calls the generated dictionary `Mixed`; upstream LICENSE calls it `Combined`. The outputs combine source-specific licenses. See `src/data/installer/DICTIONARY_NOTICES.md` and `SudachiDict-LEGAL.txt` for the v1.0.0 distribution inventory. |
-| `dic-nico-intersection-pixiv` | nico/pixiv delta dictionary | Upstream states that the code is MIT licensed and that the generated dictionary data is published with no copyright claim by the upstream author. Treat redistribution as review-required because the data is derived from external web sources. |
 | `mozcdic-ut-personal-names` | personal names dictionary | Upstream is Apache License, Version 2.0. Check upstream attribution and NOTICE requirements before redistribution. |
 
 Repository policy:
@@ -48,7 +47,6 @@ src/data/dictionary_koyasi/generated/personal_names/mozcdic-ut-personal-names.tx
 src/data/dictionary_koyasi/generated/personal_names/mozcdic-ut-personal-names.txt.bz2
 src/data/dictionary_koyasi/generated/profiled/mozcdic-ut-daily.txt
 src/data/dictionary_koyasi/generated/profiled/mozcdic-ut-rich.txt
-src/data/dictionary_koyasi/generated/profiled/dic-nico-pixiv-delta.txt
 src/data/dictionary_koyasi/generated/profiled/mozcdic-ut-personal-names-daily.txt
 src/data/dictionary_koyasi/generated/profiled/koyasi-syntax-guard.txt
 ```
@@ -93,19 +91,16 @@ If external source dictionaries have already been downloaded, use:
 This script performs the following steps:
 
 1. Import merge-ut source dictionaries.
-2. Import `dic-nico-intersection-pixiv`.
-3. Import `mozcdic-ut-personal-names`.
-4. Generate the merge-ut daily profile.
-5. Convert the nico/pixiv delta dictionary.
-6. Profile the personal names dictionary.
-7. Check the daily profile.
-8. Generate the syntax guard dictionary.
-9. Switch the active local dictionary profile to `daily`.
+2. Import `mozcdic-ut-personal-names`.
+3. Generate the merge-ut daily profile.
+4. Profile the personal names dictionary.
+5. Check the daily profile.
+6. Generate the syntax guard dictionary.
+7. Switch the active local dictionary profile to `daily`.
 
 The daily local dictionary target currently consists of:
 
 ```text
-generated/profiled/dic-nico-pixiv-delta.txt
 generated/profiled/koyasi-syntax-guard.txt
 generated/profiled/mozcdic-ut-daily.txt
 generated/profiled/mozcdic-ut-personal-names-daily.txt
@@ -205,50 +200,6 @@ Use the locally generated daily dictionary:
 
 The default committed state should use `sample`, because `daily`, `rich`, and `max` dictionaries are locally generated and are not committed.
 
-## Nico/Pixiv dictionary workflow
-
-`dic-nico-intersection-pixiv` is imported as an additional delta dictionary for the daily local profile.
-
-The generated delta is compared against the generated daily dictionary and the base Mozc dictionaries. Existing key/value pairs are skipped.
-
-The nico/pixiv converter applies a tiered cost policy. Compact modern compounds such as `ママ活` are intentionally stronger than general long-tail proper nouns, while phrase-like or punctuation-heavy entries are kept weaker.
-
-Entries whose values end with decorative symbols such as `☆`, `★`, `♡`, `♪`, or `※` are rejected because they tend to be noisy candidate forms in daily conversion.
-
-### Download source dictionary
-
-```powershell
-.\tools\dictionary\import_nico_pixiv.ps1
-```
-
-### Convert to Mozc system dictionary delta
-
-```powershell
-python tools/dictionary/convert_nico_pixiv.py
-```
-
-The generated file is:
-
-```text
-src/data/dictionary_koyasi/generated/profiled/dic-nico-pixiv-delta.txt
-```
-
-This file is ignored by Git.
-
-### Build daily with Nico/Pixiv delta
-
-The recommended daily workflow already includes nico/pixiv delta conversion:
-
-```powershell
-.\tools\dictionary\prepare_daily_dictionary.ps1
-```
-
-If source dictionaries are already available locally:
-
-```powershell
-.\tools\dictionary\prepare_daily_dictionary.ps1 -SkipDownload
-```
-
 ## Personal names dictionary workflow
 
 `mozcdic-ut-personal-names` is imported as an additional weak personal-name dictionary for the daily local profile.
@@ -256,7 +207,6 @@ If source dictionaries are already available locally:
 The generated personal-name dictionary is compared against:
 
 - the generated merge-ut daily dictionary
-- the nico/pixiv delta dictionary
 - the base Mozc dictionaries
 
 Existing key/value pairs are skipped.
@@ -411,7 +361,6 @@ Locally generated enhanced dictionary for daily use.
 It currently combines:
 
 - merge-ut daily profile
-- nico/pixiv delta dictionary
 - personal names dictionary
 - syntax guard dictionary
 
@@ -445,7 +394,6 @@ dist/
 Do not commit generated profiled daily dictionary files such as:
 
 ```text
-src/data/dictionary_koyasi/generated/profiled/dic-nico-pixiv-delta.txt
 src/data/dictionary_koyasi/generated/profiled/mozcdic-ut-daily.txt
 src/data/dictionary_koyasi/generated/profiled/mozcdic-ut-personal-names-daily.txt
 src/data/dictionary_koyasi/generated/profiled/koyasi-syntax-guard.txt

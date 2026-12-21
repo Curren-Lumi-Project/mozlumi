@@ -168,7 +168,7 @@ class ImmutableConverter : public ImmutableConverterInterface {
   // Penalizes full-span dictionary proper nouns whose readings look like
   // ordinary inflected Japanese phrases.
   //
-  // Note: generated daily/nico-pixiv entries may be emitted as 名詞,一般 rather
+  // Note: generated daily entries may be emitted as 名詞,一般 rather
   // than unique nouns.  Those entries are primarily controlled by dictionary
   // generation cost policy.  This guard protects runtime lattice cases where
   // the node is actually tagged as a unique noun.
