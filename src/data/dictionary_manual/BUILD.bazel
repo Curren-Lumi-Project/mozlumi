@@ -34,6 +34,7 @@ exports_files([
     "general_override.txt",
     # Mozlumi: misreadings that are split into two segments otherwise.
     "mozlumi_misreading_words.txt",
+    "mozlumi_words.txt",
 ])
 
 filegroup(
