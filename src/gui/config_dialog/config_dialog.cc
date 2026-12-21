@@ -4003,6 +4003,75 @@ void RefreshLinuxAppearancePreviews(QObject* parent,
 }
 #endif  // !defined(_WIN32) && !defined(__APPLE__)
 
+using ConversionStatusStyle = config::Config::ConversionStatusIndicatorStyle;
+struct ConversionStatusColorControl {
+  const char* english;
+  const char* japanese;
+  const char* button_name;
+  uint32_t (ConversionStatusStyle::*get)() const;
+  void (ConversionStatusStyle::*set)(uint32_t);
+};
+
+struct ConversionStatusSample {
+  ConversionStatusColorControl color;
+  // The same no-hint name and glyph as the macOS and Windows overlays.
+  const char* name;
+  const char* glyph;
+};
+
+// Forced Zenz conversion still displays both pending and fallback states,
+// including when automatic live conversion is off.
+constexpr ConversionStatusSample kConversionStatusSamples[] = {
+    {{"Reading", "入力中", "conversionStatusReadingColorButton",
+      &ConversionStatusStyle::reading_color, &ConversionStatusStyle::set_reading_color},
+     "入力中", "あ"},
+    {{"AI promoted to first", "AIを1番目に採用", "conversionStatusZenzColorButton",
+      &ConversionStatusStyle::zenz_color, &ConversionStatusStyle::set_zenz_color},
+     "AI", "AI"},
+    {{"AI candidate available", "AI候補あり", "conversionStatusAiCandidateColorButton",
+      &ConversionStatusStyle::ai_candidate_color,
+      &ConversionStatusStyle::set_ai_candidate_color},
+     "AI候補あり", "AI!"},
+    {{"Typing correction available", "補正あり", "conversionStatusTypoCandidateColorButton",
+      &ConversionStatusStyle::typo_candidate_color,
+      &ConversionStatusStyle::set_typo_candidate_color},
+     "補正あり", "補"},
+    {{"Misreading suggestion", "もしかしたら（読み間違い）",
+      "conversionStatusMisreadingCandidateColorButton",
+      &ConversionStatusStyle::misreading_candidate_color,
+      &ConversionStatusStyle::set_misreading_candidate_color},
+     "もしかしたら", "読"},
+    {{"Mozlumi", "Mozlumi", "conversionStatusMozcColorButton",
+      &ConversionStatusStyle::mozc_color, &ConversionStatusStyle::set_mozc_color},
+     "Mozlumi", "M"},
+    {{"AI processing", "AI処理中", "conversionStatusPendingColorButton",
+      &ConversionStatusStyle::zenz_pending_color,
+      &ConversionStatusStyle::set_zenz_pending_color},
+     "AI…", "…"},
+};
+
+constexpr ConversionStatusColorControl kConversionStatusCommonColors[] = {
+    {"Text", "文字", "conversionStatusTextColorButton",
+     &ConversionStatusStyle::text_color, &ConversionStatusStyle::set_text_color},
+    {"Border", "枠線", "conversionStatusBorderColorButton",
+     &ConversionStatusStyle::border_color, &ConversionStatusStyle::set_border_color},
+};
+
+template <typename Callback>
+void ForEachConversionStatusColor(Callback visit) {
+  for (const auto& sample : kConversionStatusSamples) visit(sample.color);
+  for (const auto& color : kConversionStatusCommonColors) visit(color);
+}
+
+void SetConversionStatusColorControls(QWidget* dialog,
+                                      const ConversionStatusStyle& style) {
+  ForEachConversionStatusColor([&](const ConversionStatusColorControl& color) {
+    if (auto* button = dialog->findChild<QPushButton*>(color.button_name)) {
+      SetColorButton(button, (style.*color.get)());
+    }
+  });
+}
+
 // Presets own the entire style, except the enabled state.  Default font and
 // automatic placement are intentional parts of each preset.
 config::Config::ConversionStatusIndicatorStyle ConversionStatusPreset(int preset) {
@@ -4028,14 +4097,12 @@ config::Config::ConversionStatusIndicatorStyle ConversionStatusPreset(int preset
 bool SameConversionStatusStyle(
     const config::Config::ConversionStatusIndicatorStyle& a,
     const config::Config::ConversionStatusIndicatorStyle& b) {
-  return a.shape() == b.shape() && a.label() == b.label() &&
+  bool same_colors = true;
+  ForEachConversionStatusColor([&](const ConversionStatusColorControl& color) {
+    same_colors &= (a.*color.get)() == (b.*color.get)();
+  });
+  return same_colors && a.shape() == b.shape() && a.label() == b.label() &&
          a.placement() == b.placement() &&
-         a.mozc_color() == b.mozc_color() &&
-         a.zenz_pending_color() == b.zenz_pending_color() &&
-         a.zenz_color() == b.zenz_color() &&
-         a.reading_color() == b.reading_color() &&
-         a.text_color() == b.text_color() &&
-         a.border_color() == b.border_color() &&
          a.width() == b.width() && a.height() == b.height() &&
          a.font_size() == b.font_size() &&
          a.font_family() == b.font_family() &&
@@ -4053,7 +4120,7 @@ bool SameConversionStatusStyle(
 class ConversionStatusPreviewWidget final : public QWidget {
  public:
   explicit ConversionStatusPreviewWidget(QWidget* parent) : QWidget(parent) {
-    setFixedHeight(98);
+    setFixedHeight(kRows * kRowHeight + 12);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setAutoFillBackground(false);
   }
@@ -4063,11 +4130,6 @@ class ConversionStatusPreviewWidget final : public QWidget {
   }
 
  protected:
-  void resizeEvent(QResizeEvent* event) override {
-    QWidget::resizeEvent(event);
-    const int desired = width() < 520 ? 166 : 98;
-    if (height() != desired) setFixedHeight(desired);
-  }
   void paintEvent(QPaintEvent*) override {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
@@ -4081,21 +4143,8 @@ class ConversionStatusPreviewWidget final : public QWidget {
     p.setBrush(Qt::NoBrush);
     p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 9, 9);
 
-    // Four independent status samples.  At narrow widths, flow into two rows.
-    // Neither the host application's preedit nor ruby affects this preview.
-    const int columns = width() < 520 ? 2 : 4;
-    const int rows = 4 / columns;
-    const double cell_width = (width() - 20.0) / columns;
-    const double cell_height = (height() - 12.0) / rows;
-    const QString labels[4] = {
-        StatusUiText("Reading", "入力中"), QStringLiteral("Mozlumi"),
-        StatusUiText("AI processing", "AI処理中"),
-        StatusUiText("AI applied", "AI適用済み")};
-    const char* words[4] = {"入力中", "Mozlumi", "AI…", "AI"};
-    const char* symbols[4] = {"あ", "M", "…", "AI"};
-    const uint32_t colors[4] = {
-        style_.reading_color(), style_.mozc_color(),
-        style_.zenz_pending_color(), style_.zenz_color()};
+    const double cell_width = (width() - 20.0) / kColumns;
+    const double cell_height = kRowHeight;
     const auto shape = style_.shape();
     const auto mode = shape == config::Config::CONVERSION_STATUS_CIRCLE &&
                               style_.label() == config::Config::CONVERSION_STATUS_FULL_LABEL
@@ -4118,34 +4167,42 @@ class ConversionStatusPreviewWidget final : public QWidget {
     const double distance = style_.shadow_distance();
     const QPointF shadow_shift(std::cos(angle) * distance,
                                std::sin(angle) * distance);
-    for (int state = 0; state < 4; ++state) {
-      const int col = state % columns;
-      const int row = state / columns;
-      const QRectF cell(10.0 + col * cell_width,
+    int row = 0;
+    int col = 0;
+    for (const auto& sample : kConversionStatusSamples) {
+      const int row_columns = std::min(kColumns, kSampleCount - row * kColumns);
+      const double centered_col = col + (kColumns - row_columns) / 2.0;
+      const QRectF cell(10.0 + centered_col * cell_width,
                         6.0 + row * cell_height, cell_width, cell_height);
+      if (++col == row_columns) {
+        col = 0;
+        ++row;
+      }
       p.save();
       p.setClipRect(cell.adjusted(1, 1, -1, -1));
       QFont caption_font = font();
       caption_font.setPointSizeF(std::max(8.0, caption_font.pointSizeF() - 1.0));
       p.setFont(caption_font);
       p.setPen(palette().color(QPalette::Text));
-      p.drawText(QRectF(cell.left() + 3, cell.top() + 2, cell.width() - 6, 18),
-                 Qt::AlignHCenter | Qt::AlignVCenter, labels[state]);
+      p.drawText(QRectF(cell.left() + 4, cell.top() + 2, cell.width() - 8, 39),
+                 Qt::AlignCenter | Qt::TextWordWrap,
+                 StatusUiText(sample.color.english, sample.color.japanese));
       const QString title = mode == config::Config::CONVERSION_STATUS_COLOR_ONLY
           ? QString() : QString::fromUtf8(
-                mode == config::Config::CONVERSION_STATUS_SYMBOL ? symbols[state] : words[state]);
+                mode == config::Config::CONVERSION_STATUS_SYMBOL
+                    ? sample.glyph : sample.name);
       int w = std::clamp(static_cast<int>(style_.width()), 12, 240);
       if (shape == config::Config::CONVERSION_STATUS_CIRCLE) {
         w = h;
       } else if (!title.isEmpty()) {
         w = std::max(w, metrics.horizontalAdvance(title) + 28);
       }
-      // Scale only when a user-selected chip exceeds its cell.  This keeps
-      // four large custom labels visible instead of clipping them.
+      // The caption gets two lines at smaller widths. Scale the separate
+      // badge and its shadow to fit the remaining area.
       const double zoom = std::min({1.0,
-          (cell.width() - 14) / (w + shadow_size + std::abs(shadow_shift.x()) + 2.0),
-          (cell.height() - 30) / (h + shadow_size + std::abs(shadow_shift.y()) + 2.0)});
-      p.translate(cell.center().x(), cell.top() + cell.height() / 2 + 10);
+          (cell.width() - 14) / (w + shadow_size + 2 * std::abs(shadow_shift.x()) + 2.0),
+          (cell.height() - 45) / (h + shadow_size + 2 * std::abs(shadow_shift.y()) + 2.0)});
+      p.translate(cell.center().x(), cell.top() + (cell.height() + 41) / 2);
       p.scale(std::max(0.1, zoom), std::max(0.1, zoom));
       QRectF chip(-w / 2.0, -h / 2.0, w, h);
       const int radius = shape == config::Config::CONVERSION_STATUS_CIRCLE ||
@@ -4165,7 +4222,7 @@ class ConversionStatusPreviewWidget final : public QWidget {
       }
       p.save();
       p.setOpacity(std::clamp(style_.opacity_percent(), 20u, 100u) / 100.0);
-      const uint32_t rgb = colors[state];
+      const uint32_t rgb = (style_.*sample.color.get)();
       const QColor base((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
       QLinearGradient gradient(chip.topLeft(), chip.bottomLeft());
       gradient.setColorAt(0, base.lighter(113));
@@ -4192,7 +4249,22 @@ class ConversionStatusPreviewWidget final : public QWidget {
         }
         p.setPen(foreground);
         p.setFont(label_font);
-        p.drawText(label_rect, Qt::AlignCenter, title);
+        if (shape == config::Config::CONVERSION_STATUS_CIRCLE) {
+          // A small preview circle may be narrower than a symbol such as
+          // "AI!". Fit the entire glyph inside the circle without changing
+          // the configured font size or the real badge renderer.
+          const double text_width = std::max(1, metrics.horizontalAdvance(title));
+          const double text_height = std::max(1, metrics.height());
+          const double scale =
+              std::min({1.0, h * 0.76 / text_width, h * 0.76 / text_height});
+          p.translate(label_rect.center());
+          p.scale(scale, scale);
+          const QRectF glyph_rect(-text_width / 2, -text_height / 2,
+                                  text_width, text_height);
+          p.drawText(glyph_rect, Qt::AlignCenter | Qt::TextDontClip, title);
+        } else {
+          p.drawText(label_rect, Qt::AlignCenter, title);
+        }
       }
       p.restore();
       p.restore();
@@ -4200,7 +4272,13 @@ class ConversionStatusPreviewWidget final : public QWidget {
   }
 
  private:
-  config::Config::ConversionStatusIndicatorStyle style_;
+  static constexpr int kSampleCount = std::size(kConversionStatusSamples);
+  // Keep the height stable while the surrounding scroll area relayouts the
+  // editor. At narrower widths only the captions and badge scale change.
+  static constexpr int kColumns = 4;
+  static constexpr int kRows = (kSampleCount + kColumns - 1) / kColumns;
+  static constexpr int kRowHeight = 94;
+  ConversionStatusStyle style_;
 };
 #ifdef _WIN32
 // Keep the standard palette constants in one place: the live preview and
@@ -5380,32 +5458,33 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
   basic->setColumnStretch(3, 1);
 
   auto* colors = make_section(StatusUiText("Status colors", "状態別の色"));
-  const struct { const char* english; const char* japanese;
-                 const char* id; uint32_t rgb; } color_items[] = {
-      {"Mozc", "Mozc", "conversionStatusMozcColorButton", 0x586b85},
-      {"AI processing", "AI処理中", "conversionStatusPendingColorButton", 0x847438},
-      {"AI applied", "AI適用済み", "conversionStatusZenzColorButton", 0x338d85},
-      {"Reading", "入力中", "conversionStatusReadingColorButton", 0x747d8c},
-      {"Text", "文字", "conversionStatusTextColorButton", 0xffffff},
-      {"Border", "枠線", "conversionStatusBorderColorButton", 0x354357},
-  };
-  for (int i = 0; i < 6; ++i) {
-    const int row = i / 2;
-    const int col = (i % 2) * 2;
+  const ConversionStatusStyle default_style;
+  int color_index = 0;
+  ForEachConversionStatusColor([&](const ConversionStatusColorControl& color) {
+    // Text and border are shared by every badge. Keep their controls below
+    // the last status, together on a row of their own.
+    if (color_index == static_cast<int>(std::size(kConversionStatusSamples)) && color_index % 2) {
+      ++color_index;
+    }
+    const int row = color_index / 2;
+    const int col = (color_index % 2) * 2;
+    ++color_index;
     auto* button = new QPushButton(status_group);
-    button->setObjectName(QString::fromLatin1(color_items[i].id));
+    button->setObjectName(QString::fromLatin1(color.button_name));
     button->setFixedWidth(96);
     button->setMinimumHeight(26);
-    SetColorButton(button, color_items[i].rgb);
-    colors->addWidget(new QLabel(StatusUiText(color_items[i].english,
-                                              color_items[i].japanese),
-                                 status_group), row, col);
+    SetColorButton(button, (default_style.*color.get)());
+    auto* label = new QLabel(StatusUiText(color.english, color.japanese),
+                             status_group);
+    label->setWordWrap(true);
+    label->setBuddy(button);
+    colors->addWidget(label, row, col);
     colors->addWidget(button, row, col + 1, Qt::AlignLeft);
     QObject::connect(button, SIGNAL(clicked()), this,
                      SLOT(SelectRendererAppearanceColor()));
-  }
-  colors->setColumnStretch(1, 1);
-  colors->setColumnStretch(3, 1);
+  });
+  colors->setColumnStretch(0, 1);
+  colors->setColumnStretch(2, 1);
 
   auto* geometry = make_section(StatusUiText("Size and appearance", "サイズと外観"));
   add_spin(geometry, 0, 0, StatusUiText("Minimum width", "最小幅"),
@@ -5455,9 +5534,6 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     auto set_spin = [this](const char* id, int value) {
       if (QSpinBox* spin = FindSpinBox(this, id)) spin->setValue(value);
     };
-    auto set_color = [this](const char* id, uint32_t rgb) {
-      SetColorButton(findChild<QPushButton*>(id), rgb);
-    };
     SetComboCurrentData(FindComboBox(this, "conversionStatusShapeComboBox"),
                         static_cast<int>(style.shape()));
     SetComboCurrentData(FindComboBox(this, "conversionStatusLabelComboBox"),
@@ -5480,12 +5556,7 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     set_spin("conversionStatusOffsetXSpinBox", style.offset_x());
     set_spin("conversionStatusOffsetYSpinBox", style.offset_y());
     set_spin("conversionStatusGapSpinBox", style.gap());
-    set_color("conversionStatusMozcColorButton", style.mozc_color());
-    set_color("conversionStatusPendingColorButton", style.zenz_pending_color());
-    set_color("conversionStatusZenzColorButton", style.zenz_color());
-    set_color("conversionStatusReadingColorButton", style.reading_color());
-    set_color("conversionStatusTextColorButton", style.text_color());
-    set_color("conversionStatusBorderColorButton", style.border_color());
+    SetConversionStatusColorControls(this, style);
     UpdateConversionStatusPreview();
     EnableApplyButton();
   });
@@ -7673,18 +7744,7 @@ void ConfigDialog::ConvertRendererAppearanceFromProto(
   SetComboBoxCurrentFontNameOrAdd(
       FindComboBox(this, "conversionStatusFontComboBox"),
       QString::fromStdString(status.font_family()));
-  if (QPushButton* button = findChild<QPushButton*>("conversionStatusMozcColorButton"))
-    SetColorButton(button, status.mozc_color());
-  if (QPushButton* button = findChild<QPushButton*>("conversionStatusPendingColorButton"))
-    SetColorButton(button, status.zenz_pending_color());
-  if (QPushButton* button = findChild<QPushButton*>("conversionStatusZenzColorButton"))
-    SetColorButton(button, status.zenz_color());
-  if (QPushButton* button = findChild<QPushButton*>("conversionStatusReadingColorButton"))
-    SetColorButton(button, status.reading_color());
-  if (QPushButton* button = findChild<QPushButton*>("conversionStatusTextColorButton"))
-    SetColorButton(button, status.text_color());
-  if (QPushButton* button = findChild<QPushButton*>("conversionStatusBorderColorButton"))
-    SetColorButton(button, status.border_color());
+  SetConversionStatusColorControls(this, status);
   if (QSpinBox* spin = FindSpinBox(this, "conversionStatusWidthSpinBox"))
     spin->setValue(static_cast<int>(status.width()));
   if (QSpinBox* spin = FindSpinBox(this, "conversionStatusHeightSpinBox"))
@@ -7977,18 +8037,11 @@ void ConfigDialog::ConvertRendererAppearanceToProto(
   if (const QComboBox* font = FindComboBox(this, "conversionStatusFontComboBox")) {
     status->set_font_family(font->currentData().toString().toStdString());
   }
-  if (QPushButton* button = findChild<QPushButton*>("conversionStatusMozcColorButton"))
-    status->set_mozc_color(GetColorButtonRgb(button, status->mozc_color()));
-  if (QPushButton* button = findChild<QPushButton*>("conversionStatusPendingColorButton"))
-    status->set_zenz_pending_color(GetColorButtonRgb(button, status->zenz_pending_color()));
-  if (QPushButton* button = findChild<QPushButton*>("conversionStatusZenzColorButton"))
-    status->set_zenz_color(GetColorButtonRgb(button, status->zenz_color()));
-  if (QPushButton* button = findChild<QPushButton*>("conversionStatusReadingColorButton"))
-    status->set_reading_color(GetColorButtonRgb(button, status->reading_color()));
-  if (QPushButton* button = findChild<QPushButton*>("conversionStatusTextColorButton"))
-    status->set_text_color(GetColorButtonRgb(button, status->text_color()));
-  if (QPushButton* button = findChild<QPushButton*>("conversionStatusBorderColorButton"))
-    status->set_border_color(GetColorButtonRgb(button, status->border_color()));
+  ForEachConversionStatusColor([&](const ConversionStatusColorControl& color) {
+    if (auto* button = findChild<QPushButton*>(color.button_name)) {
+      (status->*color.set)(GetColorButtonRgb(button, (status->*color.get)()));
+    }
+  });
   if (QSpinBox* spin = FindSpinBox(this, "conversionStatusWidthSpinBox"))
     status->set_width(static_cast<uint32_t>(spin->value()));
   if (QSpinBox* spin = FindSpinBox(this, "conversionStatusHeightSpinBox"))

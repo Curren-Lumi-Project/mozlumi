@@ -1,0 +1,284 @@
+// Copyright 2026
+// Licensed under the same terms as Mozc.
+
+#include <initializer_list>
+#include <cstdint>
+#include <memory>
+
+#include <QtCore/QDir>
+#include <QtCore/QFileInfo>
+#include <QtCore/QTimer>
+#include <QtGui/QPalette>
+#include <QtWidgets/QApplication>
+#include <QtWidgets/QColorDialog>
+#include <QtWidgets/QComboBox>
+#include <QtWidgets/QDialogButtonBox>
+#include <QtWidgets/QMessageBox>
+#include <QtWidgets/QPushButton>
+#include <QtWidgets/QTabWidget>
+
+#include "client/client.h"
+#include "client/client_interface.h"
+#include "client/client_mock.h"
+#include "config/config_handler.h"
+#include "gui/config_dialog/config_dialog.h"
+#include "protocol/config.pb.h"
+#include "testing/gunit.h"
+#include "testing/mozctest.h"
+
+namespace mozc::gui {
+namespace {
+
+using Config = config::Config;
+using Style = Config::ConversionStatusIndicatorStyle;
+using config::ConfigHandler;
+
+struct SampleColor {
+  const char* button;
+  uint32_t (Style::*read)() const;
+  uint32_t default_color;
+  uint32_t test_color;
+};
+
+constexpr SampleColor kColors[] = {
+    {"conversionStatusAiCandidateColorButton", &Style::ai_candidate_color,
+     0xf39800, 0x12ab34},
+    {"conversionStatusTypoCandidateColorButton", &Style::typo_candidate_color,
+     0x8e5cc4, 0x4567ab},
+    {"conversionStatusMisreadingCandidateColorButton",
+     &Style::misreading_candidate_color, 0x3a7bd5, 0x912456},
+};
+
+// The UI uses the real config file operations in the temporary profile.
+// Only the connection to the running IME is replaced.
+class LocalConfigClientFactory : public client::ClientFactoryInterface {
+ public:
+  LocalConfigClientFactory() { client::ClientFactory::SetClientFactory(this); }
+  ~LocalConfigClientFactory() override {
+    client::ClientFactory::SetClientFactory(nullptr);
+  }
+
+  std::unique_ptr<client::ClientInterface> NewClient() override {
+    auto client = std::make_unique<::testing::NiceMock<client::ClientMock>>();
+    ON_CALL(*client, CheckVersionOrRestartServer())
+        .WillByDefault(::testing::Return(true));
+    ON_CALL(*client, GetConfig(::testing::_))
+        .WillByDefault([](Config* config) {
+          ConfigHandler::Reload();
+          *config = *ConfigHandler::GetSharedConfig();
+          return true;
+        });
+    ON_CALL(*client, SetConfig(::testing::_))
+        .WillByDefault([](const Config& config) {
+          ConfigHandler::SetConfig(config);
+          return true;
+        });
+    return client;
+  }
+};
+
+void ExpectColors(const ConfigDialog& dialog, bool defaults) {
+  for (const SampleColor& sample : kColors) {
+    SCOPED_TRACE(sample.button);
+    auto* button = dialog.findChild<QPushButton*>(sample.button);
+    ASSERT_NE(button, nullptr);
+    EXPECT_EQ(button->property("rgb").toUInt(),
+              defaults ? sample.default_color : sample.test_color);
+  }
+}
+
+void ChooseColor(ConfigDialog& dialog, const SampleColor& sample) {
+  auto* button = dialog.findChild<QPushButton*>(sample.button);
+  ASSERT_NE(button, nullptr);
+  QTimer::singleShot(0, [&] {
+    auto* picker =
+        qobject_cast<QColorDialog*>(QApplication::activeModalWidget());
+    ASSERT_NE(picker, nullptr);
+    picker->setCurrentColor(QColor::fromRgb(sample.test_color));
+    picker->accept();
+  });
+  button->click();
+  EXPECT_EQ(button->property("rgb").toUInt(), sample.test_color);
+}
+
+void Apply(ConfigDialog& dialog) {
+  auto* buttons =
+      dialog.findChild<QDialogButtonBox*>("configDialogButtonBox");
+  ASSERT_NE(buttons, nullptr);
+  auto* apply = buttons->button(QDialogButtonBox::Apply);
+  ASSERT_NE(apply, nullptr);
+  ASSERT_TRUE(apply->isEnabled());
+  apply->click();
+  EXPECT_FALSE(apply->isEnabled());
+}
+
+void CapturePreviews(ConfigDialog& dialog, const QString& output_dir) {
+  QDir output(output_dir);
+  ASSERT_TRUE(output.exists());
+  auto* appearance = dialog.findChild<QWidget*>("inputAppearanceTab");
+  auto* section =
+      dialog.findChild<QWidget*>("conversionStatusAppearanceGroupBox");
+  auto* preset = dialog.findChild<QComboBox*>("conversionStatusPresetComboBox");
+  auto* label = dialog.findChild<QComboBox*>("conversionStatusLabelComboBox");
+  auto* shape = dialog.findChild<QComboBox*>("conversionStatusShapeComboBox");
+  auto* apply =
+      dialog.findChild<QPushButton*>("conversionStatusApplyPresetButton");
+  ASSERT_NE(appearance, nullptr);
+  ASSERT_NE(section, nullptr);
+  ASSERT_NE(preset, nullptr);
+  ASSERT_NE(label, nullptr);
+  ASSERT_NE(shape, nullptr);
+  ASSERT_NE(apply, nullptr);
+  auto* tabs = qobject_cast<QTabWidget*>(appearance->parentWidget()->parentWidget());
+  ASSERT_NE(tabs, nullptr);
+  tabs->setCurrentWidget(appearance);
+  dialog.show();
+  const QPalette light = QApplication::palette();
+  for (const bool dark : {false, true}) {
+    QPalette palette = light;
+    if (dark) {
+      palette.setColor(QPalette::Window, QColor("#292c33"));
+      palette.setColor(QPalette::Base, QColor("#202329"));
+      palette.setColor(QPalette::AlternateBase, QColor("#282b32"));
+      palette.setColor(QPalette::Button, QColor("#383c45"));
+      palette.setColor(QPalette::WindowText, QColor("#edf0f5"));
+      palette.setColor(QPalette::Text, QColor("#edf0f5"));
+      palette.setColor(QPalette::ButtonText, QColor("#edf0f5"));
+    }
+    QApplication::setPalette(palette);
+    for (const int width : {600, 1040}) {
+      dialog.resize(width, 840);
+      for (int index = 0; index < 3; ++index) {
+        for (int display : std::initializer_list<int>{
+                 -1, Config::CONVERSION_STATUS_FULL_LABEL,
+                 Config::CONVERSION_STATUS_SYMBOL, Config::CONVERSION_STATUS_COLOR_ONLY}) {
+          preset->setCurrentIndex(preset->findData(index));
+          ASSERT_TRUE(apply->isEnabled());
+          apply->click();
+          if (display >= 0) {
+            // A circle in name mode intentionally draws a symbol. Also capture
+            // actual name mode on a pill using the same preset's appearance.
+            if (display == Config::CONVERSION_STATUS_FULL_LABEL &&
+                shape->currentData().toInt() == Config::CONVERSION_STATUS_CIRCLE) {
+              shape->setCurrentIndex(shape->findData(
+                  static_cast<int>(Config::CONVERSION_STATUS_PILL)));
+            }
+            label->setCurrentIndex(label->findData(display));
+          }
+          QApplication::processEvents();
+          const auto image = section->grab();
+          ASSERT_FALSE(image.isNull());
+          const QString name = QString("%1-%2-%3-preset%4-mode%5.png")
+                                   .arg(dark ? "dark" : "light")
+                                   .arg(width)
+                                   .arg(section->width())
+                                   .arg(index)
+                                   .arg(display);
+          ASSERT_TRUE(image.save(output.filePath(name)));
+        }
+      }
+    }
+  }
+  QApplication::setPalette(light);
+}
+
+using ConversionStatusConfigTest = testing::TestWithTempUserProfile;
+
+TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
+  qputenv("QT_QPA_PLATFORM", "offscreen");
+  const auto plugin = qgetenv("MOZLUMI_QT_OFFSCREEN_PLUGIN");
+  ASSERT_FALSE(plugin.isEmpty());
+  qputenv("QT_QPA_PLATFORM_PLUGIN_PATH",
+          QFileInfo(QString::fromLocal8Bit(plugin)).absolutePath().toLocal8Bit());
+  QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+  int argc = 1;
+  char program[] = "conversion_status_config_test";
+  char* argv[] = {program, nullptr};
+  QApplication app(argc, argv);
+  LocalConfigClientFactory factory;
+
+  // A file from a prior build has the existing colors and geometry, but no
+  // explicit entries for the three colors now exposed by the editor.
+  Config legacy = ConfigHandler::GetProductDefaultConfig();
+  Style* old_style = legacy.mutable_conversion_status_indicator_style();
+  old_style->set_mozc_color(0x123456);
+  old_style->set_zenz_pending_color(0x234567);
+  old_style->set_width(93);
+  old_style->set_shape(Config::CONVERSION_STATUS_CIRCLE);
+  ConfigHandler::SetConfig(legacy);
+
+  {
+    ConfigDialog dialog;
+    ASSERT_NO_FATAL_FAILURE(ExpectColors(dialog, true));
+    for (const SampleColor& sample : kColors) {
+      ASSERT_NO_FATAL_FAILURE(ChooseColor(dialog, sample));
+    }
+    ASSERT_NO_FATAL_FAILURE(Apply(dialog));
+  }
+
+  ConfigHandler::Reload();
+  const auto read = ConfigHandler::GetSharedConfig();
+  const Style& saved = read->conversion_status_indicator_style();
+  EXPECT_EQ(saved.mozc_color(), 0x123456u);
+  EXPECT_EQ(saved.zenz_pending_color(), 0x234567u);
+  EXPECT_EQ(saved.width(), 93u);
+  EXPECT_EQ(saved.shape(), Config::CONVERSION_STATUS_CIRCLE);
+  for (const auto& color : kColors) EXPECT_EQ((saved.*color.read)(), color.test_color);
+
+  ConfigDialog dialog;
+  ASSERT_NO_FATAL_FAILURE(ExpectColors(dialog, false));
+  auto* preset = dialog.findChild<QComboBox*>("conversionStatusPresetComboBox");
+  auto* apply = dialog.findChild<QPushButton*>("conversionStatusApplyPresetButton");
+  ASSERT_NE(preset, nullptr);
+  ASSERT_NE(apply, nullptr);
+  for (int value = 0; value < 3; ++value) {
+    preset->setCurrentIndex(preset->findData(value));
+    ASSERT_TRUE(apply->isEnabled());
+    apply->click();
+    EXPECT_EQ(preset->currentData().toInt(), value);
+    ASSERT_NO_FATAL_FAILURE(ExpectColors(dialog, true));
+  }
+  // Reload the persisted custom colors, then exercise the actual reset button.
+  ConfigDialog reloaded;
+  ASSERT_NO_FATAL_FAILURE(ExpectColors(reloaded, false));
+  auto* reset = reloaded.findChild<QPushButton*>("resetToDefaultsButton");
+  ASSERT_NE(reset, nullptr);
+  QTimer::singleShot(0, [] {
+    auto* message = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    ASSERT_NE(message, nullptr);
+    message->button(QMessageBox::Ok)->click();
+  });
+  reset->click();
+  ASSERT_NO_FATAL_FAILURE(ExpectColors(reloaded, true));
+  ASSERT_NO_FATAL_FAILURE(Apply(reloaded));
+  ConfigHandler::Reload();
+  const auto defaults = ConfigHandler::GetSharedConfig();
+  for (const auto& color : kColors) {
+    EXPECT_EQ((defaults->conversion_status_indicator_style().*color.read)(),
+              color.default_color);
+  }
+
+  auto* reset_preset = reloaded.findChild<QComboBox*>("conversionStatusPresetComboBox");
+  auto* reset_apply =
+      reloaded.findChild<QPushButton*>("conversionStatusApplyPresetButton");
+  ASSERT_NE(reset_preset, nullptr);
+  ASSERT_NE(reset_apply, nullptr);
+  for (const auto& color : kColors) {
+    ASSERT_EQ(reset_preset->currentData().toInt(), 0);
+    ASSERT_NO_FATAL_FAILURE(ChooseColor(reloaded, color));
+    EXPECT_EQ(reset_preset->currentData().toInt(), -1);
+    reset_preset->setCurrentIndex(reset_preset->findData(0));
+    reset_apply->click();
+    ASSERT_NO_FATAL_FAILURE(ExpectColors(reloaded, true));
+  }
+
+  if (qEnvironmentVariableIsSet("MOZLUMI_CAPTURE_STATUS")) {
+    const QDir output(qEnvironmentVariable("TEST_UNDECLARED_OUTPUTS_DIR"));
+    ASSERT_TRUE(output.mkpath("status-previews"));
+    ASSERT_NO_FATAL_FAILURE(
+        CapturePreviews(reloaded, output.filePath("status-previews")));
+  }
+}
+
+}  // namespace
+}  // namespace mozc::gui

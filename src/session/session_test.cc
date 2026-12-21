@@ -19063,6 +19063,57 @@ TEST_F(SessionTest, ManualZenzPendingNextTextCommitsVisibleMozc) {
   EXPECT_FALSE(peer.manual_zenz_commit_on_next_input_());
 }
 
+TEST_F(SessionTest, ManualZenzShowsPendingAndMozlumiFallbackWithLiveOff) {
+  MockEngine engine;
+  auto converter = CreateEngineConverterMock(&engine);
+  Session session(engine);
+  InitSessionToPrecomposition(&session);
+
+  config::Config config = config::ConfigHandler::GetProductDefaultConfig();
+  config.set_use_live_conversion(false);
+  config.set_use_zenz_live_correction(false);
+  config.set_use_ai_conversion(true);
+  config.set_session_keymap(config::Config::CUSTOM);
+  config.set_custom_keymap_table(
+      "status\tkey\tcommand\n"
+      "Composition\tOption Tab\tForceZenzLiveCorrection\n"
+      "Composition\tCtrl Tab\tForceZenzLiveCorrection\n");
+  session.SetConfig(config);
+  session.SetKeyMapManager(std::make_shared<keymap::KeyMapManager>(config));
+  SessionTestPeer peer(session);
+
+  Segments segments;
+  Segment* segment = segments.add_segment();
+  segment->set_key("あい");
+  AddCandidate("あい", "愛", segment);
+  EXPECT_CALL(*converter, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+
+  commands::Command command;
+  InsertCharacterString("あい", "ai", &session, &command);
+#if defined(__APPLE__)
+  ASSERT_TRUE(SendKey("Option Tab", &session, &command));
+#else
+  ASSERT_TRUE(SendKey("Ctrl Tab", &session, &command));
+#endif
+  EXPECT_PREEDIT("愛", command);
+  ASSERT_TRUE(command.output().live_conversion());
+  ASSERT_TRUE(command.output().zenz_live_correction_pending());
+
+  ZenzLiveResponse response;
+  response.ok = false;
+  command.Clear();
+  ASSERT_TRUE(peer.ApplyZenzLiveCorrectionResult(response, &command));
+  EXPECT_PREEDIT("愛", command);
+  EXPECT_TRUE(command.output().live_conversion());
+  EXPECT_FALSE(command.output().zenz_live_correction_pending());
+  EXPECT_FALSE(command.output().zenz_live_correction_applied());
+  EXPECT_FALSE(command.output().ai_candidate_available());
+  EXPECT_FALSE(command.output().ai_candidate_applied());
+  EXPECT_FALSE(command.output().typing_correction_available());
+  EXPECT_TRUE(command.output().mozlumi_misreading_correction().empty());
+}
+
 // A manual Zenz command is not equivalent to a live-composition origin.
 // Use physical key events for both the manual request and the later revert.
 TEST_F(SessionTest, ActualManualZenzLiveOffRevertThenPhysicalBackspace) {
