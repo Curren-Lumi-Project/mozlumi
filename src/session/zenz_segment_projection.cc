@@ -209,7 +209,8 @@ bool ReconcileZenzBaselineKeysForRequest(
 
 ZenzSegmentProjection ProjectZenzValueToMozcSegments(
     const std::vector<ZenzBaselineSegment>& baseline_segments,
-    absl::string_view full_key, absl::string_view full_value) {
+    absl::string_view full_key, absl::string_view full_value,
+    bool allow_inflected_tail) {
   const int segment_size = static_cast<int>(baseline_segments.size());
   if (segment_size <= 0 || full_key.empty() || full_value.empty()) {
     return {};
@@ -239,6 +240,26 @@ ZenzSegmentProjection ProjectZenzValueToMozcSegments(
       return {};
     }
     anchors.push_back(Anchor{i, begin, begin + value.size()});
+  }
+
+  // A final kanji inside an inflected word is not an unchanged segment.
+  // For 木|論 -> 目論ん, anchoring 論 leaves ん without a reading. Keep
+  // the changed pair as one gap; never guess an internal boundary or
+  // accept an arbitrary continuation of the sentence.
+  if (allow_inflected_tail && segment_size >= 2 && !anchors.empty() &&
+      anchors.back().index == segment_size - 1) {
+    const Anchor& last = anchors.back();
+    const int previous = anchors.size() == 1 ? -1 : anchors[anchors.size() - 2].index;
+    const auto& tail = projection_segments.back();
+    const absl::string_view suffix = full_value.substr(last.end);
+    if (previous == segment_size - 3 && !suffix.empty() &&
+        Util::CharsLen(tail.value) == 1 &&
+        Util::GetScriptType(tail.value) == Util::KANJI &&
+        CommonHiraganaEnding(tail.key, full_value) == suffix &&
+        Util::CharsLen(tail.key) > Util::CharsLen(suffix) &&
+        last.begin > (anchors.size() == 1 ? 0 : anchors[anchors.size() - 2].end)) {
+      anchors.pop_back();
+    }
   }
 
   size_t previous_anchor_end = 0;

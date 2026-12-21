@@ -320,6 +320,46 @@ TEST(ZenzSegmentProjectionTest,
   EXPECT_TRUE(projection.segments.empty());
 }
 
+TEST(ZenzSegmentProjectionTest, SpaceKeepsReadingBackedInflectionTogether) {
+  const std::vector<ZenzBaselineSegment> baseline = {
+      {"ゆくゆくは", "ゆくゆくは"}, {"せいかいしんしゅつを", "政界進出を"},
+      {"もく", "木"}, {"ろん", "論"}};
+  const auto project = [&](absl::string_view value) {
+    return ProjectZenzValueToMozcSegments(
+        baseline, "ゆくゆくはせいかいしんしゅつをもくろん", value,
+        /*allow_inflected_tail=*/true);
+  };
+  const auto result = project("ゆくゆくは政界進出を目論ん");
+  ASSERT_TRUE(result.success);
+  ASSERT_EQ(result.segments.size(), 3);
+  const auto& tail = result.segments.back();
+  EXPECT_FALSE(tail.boundary_known);
+  EXPECT_EQ(tail.key, "もくろん");
+  EXPECT_EQ(tail.zenz_value, "目論ん");
+  EXPECT_EQ(tail.baseline_keys, (std::vector<std::string>{"もく", "ろん"}));
+  EXPECT_FALSE(project("ゆくゆくは政界進出を目論む").success);
+  EXPECT_FALSE(project("ゆくゆくは政界進出を目論んだ").success);
+}
+
+TEST(ZenzSegmentProjectionTest, SpacePreservesNumbersAcrossBoundaries) {
+  const auto day = ProjectZenzValueToMozcSegments(
+      {{"、", "、"}, {"いち", "一"}, {"にちの", "日の"}},
+      "、いちにちの", "、1日の", /*allow_inflected_tail=*/true);
+  ASSERT_TRUE(day.success);
+  ASSERT_EQ(day.segments.size(), 3);
+  EXPECT_EQ(day.segments[1].zenz_value, "1");
+  const auto date = ProjectZenzValueToMozcSegments(
+      {{"にせん", "二千"}, {"ご", "五"}, {"ねん", "年"},
+       {"くがつに", "９月に"}, {"じゅうろくにちの", "十六日の"}},
+      "にせんごねんくがつにじゅうろくにちの", "2005年9月26日の",
+      /*allow_inflected_tail=*/true);
+  ASSERT_TRUE(date.success);
+  ASSERT_EQ(date.segments.size(), 3);
+  EXPECT_FALSE(date.segments[0].boundary_known);
+  EXPECT_EQ(date.segments[0].zenz_value, "2005");
+  EXPECT_EQ(date.segments[2].zenz_value, "9月26日の");
+}
+
 TEST(ZenzSegmentProjectionTest, RejectsMismatchedFullKey) {
   const std::vector<ZenzBaselineSegment> baseline = {
       {"とうきょう", "東京"}};

@@ -491,6 +491,19 @@ bool LooksLikeLeftContextEcho(const ZenzValidationInput& input,
 
 }  // namespace
 
+ZenzContextPrefixDecision ZenzOutputValidator::ResolveAiCandidate(
+    absl::string_view raw_value, absl::string_view left_context,
+    absl::string_view mozc_value, absl::string_view visible_input) {
+  ZenzContextPrefixDecision answer =
+      ResolveLeftContextPrefix(raw_value, left_context, mozc_value);
+  if (answer.safe && Util::IsValidUtf8(answer.value)) {
+    // Restores visible symbol style before suppressing extra punctuation.
+    answer.value = RepairUserControlledSymbols(visible_input, mozc_value,
+                                                answer.value);
+  }
+  return answer;
+}
+
 std::string ZenzOutputValidator::RepairUserControlledSymbols(
     absl::string_view key,
     absl::string_view mozc_value,

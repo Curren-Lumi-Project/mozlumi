@@ -8442,9 +8442,13 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
     return true;
   }
 
+  // The request key has already folded full-width ASCII punctuation.
+  // Repair once, before validation, projection and the whole-sentence score.
+  const std::string visible_input = context_->composer().GetStringForPreedit();
   const ZenzContextPrefixDecision prefix =
-      ZenzOutputValidator::ResolveLeftContextPrefix(
-          response->value, pending.left_context, pending.mozc_value);
+      ZenzOutputValidator::ResolveAiCandidate(
+          response->value, pending.left_context, pending.mozc_value,
+          visible_input.empty() ? pending.key : visible_input);
   if (!prefix.safe) {
     ZenzDebugOutput("[ai-candidates] rejected reason=ambiguous_prefix");
     Output(command);
@@ -8475,7 +8479,8 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
   }
 
   const ZenzSegmentProjection projection = ProjectZenzValueToMozcSegments(
-      pending.baseline_segments, pending.key, prefix.value);
+      pending.baseline_segments, pending.key, prefix.value,
+      /*allow_inflected_tail=*/true);
   if (!projection.success) {
     ZenzDebugOutput("[ai-candidates] rejected reason=projection_failed");
     Output(command);
@@ -8993,13 +8998,27 @@ bool Session::ApplyAiRank(commands::Command* command) {
     return static_cast<int>(value * 100) / 100.0;
   };
   // Zenz's own answer, checked like the AI candidates; empty when not usable.
-  const auto usable_answer = [&](absl::string_view key,
+  const auto usable_answer = [&](size_t index, absl::string_view key,
                                  absl::string_view mozc_value,
                                  absl::string_view left_context,
                                  absl::string_view raw) -> std::string {
+    // A repeat check can replace a segment with a freshly generated answer.
+    // Use that segment's own punctuation, including mixed-width pairs.
+    size_t offset = 0;
+    for (const auto& part : pending.parts) {
+      if (part.segment_index >= index) {
+        break;
+      }
+      offset += Util::CharsLen(part.key);
+    }
+    const std::string visible_input = context_->composer().GetStringForPreedit();
+    const absl::string_view source =
+        Util::CharsLen(visible_input) == Util::CharsLen(pending.key)
+            ? Util::Utf8SubString(visible_input, offset, Util::CharsLen(key))
+            : key;
     const ZenzContextPrefixDecision answer =
-        ZenzOutputValidator::ResolveLeftContextPrefix(raw, left_context,
-                                                      mozc_value);
+        ZenzOutputValidator::ResolveAiCandidate(raw, left_context, mozc_value,
+                                               source);
     if (!answer.safe || answer.value.empty()) {
       return "";
     }
@@ -9040,9 +9059,9 @@ bool Session::ApplyAiRank(commands::Command* command) {
       scores.ai = total_logprob(ai_check);
     }
     if (own_check.ok) {
-      std::string own_value = usable_answer(check.key, check.mozc_value,
-                                            check.left_context,
-                                            own_check.value);
+      std::string own_value = usable_answer(
+          check.segment_index, check.key, check.mozc_value, check.left_context,
+          own_check.value);
       if (!own_value.empty()) {
         scores.local = total_logprob(own_check);
         scores.local_value = std::move(own_value);
@@ -9098,7 +9117,8 @@ bool Session::ApplyAiRank(commands::Command* command) {
       continue;
     }
     const std::string own_value = usable_answer(
-        check.key, check.value, check.left_context, own_check.value);
+        check.segment_index, check.key, check.value, check.left_context,
+        own_check.value);
     if (!IsZenzSameWordAnswer(check, own_value)) {
       absl::StrAppend(&same_margins, "same");
       continue;

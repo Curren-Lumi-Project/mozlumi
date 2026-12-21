@@ -64,6 +64,12 @@ class ZenzOutputValidator {
       absl::string_view raw_value, absl::string_view left_context,
       absl::string_view mozc_value);
 
+  // Space conversion and the follow-up answers used by AI ranking.
+  // Keep the canonical request key separate from the visible input.
+  static ZenzContextPrefixDecision ResolveAiCandidate(
+      absl::string_view raw_value, absl::string_view left_context,
+      absl::string_view mozc_value, absl::string_view visible_input);
+
   // Repairs Zenz output so that sentence-final or expressive punctuation stays
   // under user control. Existing punctuation style is restored first, then
   // excess punctuation in the trailing punctuation run is removed when the

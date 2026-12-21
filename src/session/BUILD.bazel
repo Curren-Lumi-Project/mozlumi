@@ -110,6 +110,7 @@ mozc_cc_library(
     srcs = ["zenz_repeat_check.cc"],
     hdrs = ["zenz_repeat_check.h"],
     deps = [
+        "//base:number_util",
         "//base:util",
         "@com_google_absl//absl/strings",
         "@com_google_absl//absl/types:span",
