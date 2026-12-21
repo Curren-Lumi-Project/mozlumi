@@ -489,6 +489,15 @@ ZenzLiveResponse ZenzUnixSocketClient::Convert(
   request_header.magic = kZenzWireMagic;
   request_header.version = kZenzWireVersion;
   request_header.kind = kZenzWireKindRequest;
+  uint32_t extra = 0;
+  if (request.use_spec_score) {
+    request_header.kind = zenz::kZenzWireKindScore;
+    extra = request.rank_threshold_1e4;
+  } else if (request.use_spec_draft && !request.mozc_value.empty() &&
+             request.mozc_value.size() <= zenz::kZenzMaxDraftBytes) {
+    request_header.kind = zenz::kZenzWireKindDraft;
+    extra = static_cast<uint32_t>(request.mozc_value.size());
+  }
   request_header.generation = request.generation;
   request_header.timeout_msec = request.timeout_msec;
   request_header.max_output_chars = request.max_output_chars;
@@ -496,9 +505,17 @@ ZenzLiveResponse ZenzUnixSocketClient::Convert(
 
   bool ok = WriteAll(socket_fd.get(), &request_header, sizeof(request_header),
                      request_deadline, &timed_out, cancellation_read.get());
+  if (ok && request_header.kind != kZenzWireKindRequest) {
+    ok = WriteAll(socket_fd.get(), &extra, sizeof(extra), request_deadline,
+                  &timed_out, cancellation_read.get());
+  }
   if (ok && !request.prompt.empty()) {
     ok = WriteAll(socket_fd.get(), request.prompt.data(),
                   static_cast<uint32_t>(request.prompt.size()),
+                  request_deadline, &timed_out, cancellation_read.get());
+  }
+  if (ok && request_header.kind == zenz::kZenzWireKindDraft) {
+    ok = WriteAll(socket_fd.get(), request.mozc_value.data(), extra,
                   request_deadline, &timed_out, cancellation_read.get());
   }
   if (!ok) {

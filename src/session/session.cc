@@ -8207,6 +8207,9 @@ void Session::MaybeScheduleAiCandidates(commands::Command* command) {
   request.reading_katakana = prompt_builder.HiraganaToKatakana(key);
   request.left_context = assembled_context.left.prompt_context;
   request.mozc_value = mozc_value;
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+  request.use_spec_draft = true;
+#endif
   request.pipe_name = config.zenz_live_correction_pipe_name();
   request.timeout_msec = kManualZenzConversionTimeoutMsec;
   request.max_output_chars = 256;
@@ -8871,6 +8874,16 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
   request.generation = zenz_live_generation_;
   request.key = prepared.key;
   request.prompt = std::move(batch_prompt);
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+  request.use_spec_score = true;
+  // Only a whole-sentence pair belongs to the promotion decision. The
+  // scorer can confirm a close call by grammar within this same request.
+  if (!prepared.changed.empty() || !prepared.aggregates.empty()) {
+    const double threshold = ZenzRankPromoteMargin(
+        AiRankPromoteMargin(config), prepared.key);
+    request.rank_threshold_1e4 = static_cast<uint32_t>(threshold * 10000 + 0.5);
+  }
+#endif
   request.reading_katakana = prompt_builder.HiraganaToKatakana(prepared.key);
   request.left_context = assembled_context.left.prompt_context;
   request.pipe_name = config.zenz_live_correction_pipe_name();
@@ -9501,6 +9514,9 @@ void Session::MaybeScheduleTypoZenz(commands::Command* command) {
   request.generation = zenz_live_generation_;
   request.key = typed_key;
   request.prompt = zenz::EncodeZenzTypoBatchPrompt(prefix, forced);
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+  request.use_spec_score = true;
+#endif
   request.reading_katakana = prompt_builder.HiraganaToKatakana(typed_key);
   request.left_context = assembled_context.left.prompt_context;
   request.pipe_name = config.zenz_live_correction_pipe_name();

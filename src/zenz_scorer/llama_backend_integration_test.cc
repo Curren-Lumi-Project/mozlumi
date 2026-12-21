@@ -11,9 +11,11 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -21,6 +23,7 @@
 #include <unistd.h>
 
 #include "testing/gunit.h"
+#include "zenz/zenz_typo_batch.h"
 #include "zenz/zenz_wire_protocol.h"
 #include "zenz_scorer/posix_server.h"
 
@@ -167,7 +170,7 @@ class FakeLlamaServer final {
 
   ~FakeLlamaServer() { Join(); }
 
-  bool Start(Handler handler) {
+  bool Start(Handler handler, int requests = 1) {
     listen_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
     if (listen_fd_ < 0 || !DisableSigPipe(listen_fd_)) {
       return false;
@@ -198,30 +201,38 @@ class FakeLlamaServer final {
     }
     port_ = static_cast<int>(ntohs(address.sin_port));
 
-    thread_ = std::thread([this, handler = std::move(handler)]() mutable {
-      int client_fd = -1;
-      do {
-        client_fd = ::accept(listen_fd_, nullptr, nullptr);
-      } while (client_fd < 0 && errno == EINTR);
-      if (client_fd < 0 || !DisableSigPipe(client_fd)) {
-        if (client_fd >= 0) {
-          ::close(client_fd);
+    thread_ = std::thread([this, handler = std::move(handler), requests]() {
+      for (int i = 0; i < requests; ++i) {
+        pollfd wait = {listen_fd_, POLLIN, 0};
+        if (::poll(&wait, 1, 2000) <= 0) {
+          ok_ = false;
+          return;
         }
-        ok_ = false;
-        return;
+        int client_fd = -1;
+        do {
+          client_fd = ::accept(listen_fd_, nullptr, nullptr);
+        } while (client_fd < 0 && errno == EINTR);
+        if (client_fd < 0 || !DisableSigPipe(client_fd)) {
+          if (client_fd >= 0) {
+            ::close(client_fd);
+          }
+          ok_ = false;
+          return;
+        }
+
+        timeval timeout = {};
+        timeout.tv_sec = 2;
+        ::setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                     sizeof(timeout));
+        ::setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &timeout,
+                     sizeof(timeout));
+
+        std::string request;
+        ok_ = ReadHttpRequest(client_fd, &request) &&
+              handler(client_fd, request);
+        ::close(client_fd);
+        if (!ok_) return;
       }
-
-      timeval timeout = {};
-      timeout.tv_sec = 2;
-      ::setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
-                   sizeof(timeout));
-      ::setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &timeout,
-                   sizeof(timeout));
-
-      std::string request;
-      ok_ = ReadHttpRequest(client_fd, &request) &&
-            handler(client_fd, request);
-      ::close(client_fd);
     });
     return true;
   }
@@ -290,7 +301,9 @@ struct WireResult {
 
 WireResult Exchange(const std::string& socket_path, uint32_t generation,
                     uint32_t timeout_msec, uint32_t max_output_chars,
-                    const std::string& prompt) {
+                    const std::string& prompt,
+                    uint16_t kind = kZenzWireKindRequest, uint32_t extra = 0,
+                    const std::string& draft = "") {
   WireResult result;
   const int fd = ConnectUnixSocket(socket_path);
   if (fd < 0) {
@@ -300,14 +313,16 @@ WireResult Exchange(const std::string& socket_path, uint32_t generation,
   ZenzWireRequestHeader request = {};
   request.magic = kZenzWireMagic;
   request.version = kZenzWireVersion;
-  request.kind = kZenzWireKindRequest;
+  request.kind = kind;
   request.generation = generation;
   request.timeout_msec = timeout_msec;
   request.max_output_chars = max_output_chars;
   request.prompt_size = static_cast<uint32_t>(prompt.size());
 
   if (!WriteAll(fd, &request, sizeof(request)) ||
+      (kind != kZenzWireKindRequest && !WriteAll(fd, &extra, sizeof(extra))) ||
       !WriteAll(fd, prompt.data(), prompt.size()) ||
+      (!draft.empty() && !WriteAll(fd, draft.data(), draft.size())) ||
       !ReadAll(fd, &result.header, sizeof(result.header))) {
     ::close(fd);
     return result;
@@ -386,6 +401,168 @@ TEST(LlamaBackendIntegrationTest, ForwardsUnixSocketRequestToLlamaHttp) {
   llama.Join();
   EXPECT_TRUE(llama.ok());
   Cleanup(directory);
+}
+
+bool Reply(int fd, const std::string& body, int status = 200) {
+  return SendAll(fd, "HTTP/1.1 " + std::to_string(status) +
+                         " Reply\r\nContent-Length: " +
+                         std::to_string(body.size()) +
+                         "\r\nConnection: close\r\n\r\n" + body);
+}
+
+WireResult ThroughSocket(int port, uint16_t kind, const std::string& prompt,
+                         uint32_t extra, const std::string& draft = "") {
+  const std::string dir = MakeTestDirectory();
+  const std::string path = dir + "/scorer.sock";
+  WireResult result;
+  {
+    PosixZenzScorerServer server(path, CreateLlamaHttpBackend({port, "key"}));
+    std::string error;
+    EXPECT_TRUE(server.Start(&error)) << error;
+    std::thread client([&] {
+      result = Exchange(path, 1, 1500, 256, prompt, kind, extra, draft);
+    });
+    EXPECT_TRUE(server.ServeOne(2000, &error)) << error;
+    client.join();
+  }
+  Cleanup(dir);
+  EXPECT_TRUE(result.transport_ok);
+  return result;
+}
+
+TEST(LlamaBackendIntegrationTest, DraftAndLegacyFallback) {
+  for (int status : {200, 404, 429, 500, 0}) {
+    FakeLlamaServer server;
+    int calls = 0;
+    ASSERT_TRUE(server.Start([&](int fd, const std::string& http) {
+      EXPECT_NE(http.find("Authorization: Bearer key"), std::string::npos);
+      if (++calls == 1) {
+        EXPECT_EQ(http.find("POST /mozlumi/v1/generate "), 0);
+        EXPECT_NE(http.find("\"draft\":\"abc\""), std::string::npos);
+        if (status == 0) {
+          // Exceed the first attempt's budget, leaving time for /completion.
+          std::this_thread::sleep_for(std::chrono::milliseconds(810));
+          return true;
+        }
+        return Reply(fd, R"({"content":"new"})", status);
+      }
+      EXPECT_EQ(http.find("POST /completion "), 0);
+      EXPECT_EQ(http.find("\"draft\""), std::string::npos);
+      return Reply(fd, R"({"content":"old"})");
+    }, status == 200 ? 1 : 2));
+    const auto result = ThroughSocket(server.port(), zenz::kZenzWireKindDraft,
+                                      "prompt", 3, "abc");
+    server.Join();
+    EXPECT_TRUE(server.ok());
+    EXPECT_EQ(result.value, status == 200 ? "new" : "old");
+    EXPECT_EQ(result.header.status, kZenzWireStatusOk);
+  }
+}
+
+TEST(LlamaBackendIntegrationTest, RejectsInvalidExtensions) {
+  EXPECT_EQ(ThroughSocket(0, zenz::kZenzWireKindDraft, "p", 8193).debug,
+            "bad_extension");
+  EXPECT_EQ(ThroughSocket(0, zenz::kZenzWireKindScore, "p", 20001).debug,
+            "bad_extension");
+}
+
+std::string Row(double lp) {
+  return R"({"ok":true,"value":"","value_logprob":0,"forced_logprob":)" +
+         std::to_string(lp) + "}";
+}
+
+TEST(LlamaBackendIntegrationTest, ChecksOnlyInsideMarginOrOnScoreFailure) {
+  for (int delta : {-200, -199, 0, 199, 200, 999}) {
+    const bool retry = (delta > -200 && delta < 200) || delta == 999;
+    FakeLlamaServer server;
+    int count = 0;
+    ASSERT_TRUE(server.Start([&](int fd, const std::string& http) {
+      if (++count == 1) {
+        EXPECT_EQ(http.find("POST /mozlumi/v1/score "), 0);
+        if (delta == 999) return Reply(fd, R"({"results":[]})");
+        return Reply(fd, "{\"results\":[" + Row(-1) + "," +
+                             Row(-0.5 + delta / 10000.0) + "]}");
+      }
+      EXPECT_EQ(http.find("POST /completion "), 0);
+      EXPECT_NE(http.find("\"grammar\":"), std::string::npos);
+      const std::string forced = count == 2 ? "a" : "b";
+      return Reply(fd, "{\"content\":\"" + forced +
+                           R"(","completion_probabilities":[{"bytes":[97],"logprob":-3}]})");
+    }, retry ? 3 : 1));
+    auto result = ThroughSocket(server.port(), zenz::kZenzWireKindScore,
+                                zenz::EncodeZenzTypoBatchPrompt("p", {"a", "b"}),
+                                5000);
+    server.Join();
+    EXPECT_TRUE(server.ok());
+    EXPECT_EQ(count, retry ? 3 : 1);
+    std::vector<zenz::ZenzTypoBatchResult> rows;
+    ASSERT_TRUE(zenz::DecodeZenzTypoBatchResponse(result.value, &rows));
+    ASSERT_EQ(rows.size(), 2);
+    EXPECT_TRUE(rows[0].ok && rows[1].ok);
+    EXPECT_DOUBLE_EQ(rows[0].forced_logprob, retry ? -3 : -1);
+    EXPECT_DOUBLE_EQ(rows[1].forced_logprob, retry ? -3 : -0.5 + delta / 10000.0);
+  }
+}
+
+TEST(LlamaBackendIntegrationTest, FailedRecheckCannotPromoteSpecScores) {
+  FakeLlamaServer server;
+  int count = 0;
+  ASSERT_TRUE(server.Start([&](int fd, const std::string& http) {
+    if (++count == 1) {
+      return Reply(fd, "{\"results\":[" + Row(-1) + "," + Row(-0.49) + "]}");
+    }
+    EXPECT_EQ(http.find("POST /completion "), 0);
+    return Reply(fd, "{}", 500);
+  }, 3));
+  auto result = ThroughSocket(server.port(), zenz::kZenzWireKindScore,
+                              zenz::EncodeZenzTypoBatchPrompt("p", {"a", "b"}),
+                              5000);
+  server.Join();
+  ASSERT_TRUE(server.ok());
+  std::vector<zenz::ZenzTypoBatchResult> rows;
+  ASSERT_TRUE(zenz::DecodeZenzTypoBatchResponse(result.value, &rows));
+  ASSERT_EQ(rows.size(), 2);
+  EXPECT_FALSE(rows[0].ok);
+  EXPECT_FALSE(rows[1].ok);
+}
+
+TEST(LlamaBackendIntegrationTest, TypoJobsDoNotTriggerRankRecheck) {
+  FakeLlamaServer server;
+  ASSERT_TRUE(server.Start([](int fd, const std::string&) {
+    return Reply(fd, "{\"results\":[" + Row(-1) + "," + Row(-1) + "]}");
+  }));
+  auto result = ThroughSocket(server.port(), zenz::kZenzWireKindScore,
+                              zenz::EncodeZenzTypoBatchPrompt("p", {"a", "b"}),
+                              0);
+  server.Join();
+  ASSERT_TRUE(server.ok());
+  EXPECT_EQ(result.debug, "typo_batch_2_of_2_spec");
+}
+
+TEST(LlamaBackendIntegrationTest, SplitsJobsPreservingPerJobPrefixes) {
+  FakeLlamaServer server;
+  int calls = 0;
+  ASSERT_TRUE(server.Start([&](int fd, const std::string& http) {
+    const int n = ++calls == 1 ? 16 : 1;
+    if (n == 1) EXPECT_NE(http.find("\"prompt\":\"custom\""), std::string::npos);
+    std::string body = "{\"results\":[";
+    for (int i = 0; i < n; ++i) {
+      if (i) body += ',';
+      body += Row(-i - calls);
+    }
+    return Reply(fd, body + "]}");
+  }, 2));
+  std::vector<std::string> jobs(16, "a");
+  jobs.push_back(zenz::MakeZenzTypoBatchJob("custom", "b"));
+  auto result = ThroughSocket(server.port(), zenz::kZenzWireKindScore,
+                              zenz::EncodeZenzTypoBatchPrompt("p", jobs), 0);
+  server.Join();
+  ASSERT_TRUE(server.ok());
+  std::vector<zenz::ZenzTypoBatchResult> rows;
+  ASSERT_TRUE(zenz::DecodeZenzTypoBatchResponse(result.value, &rows));
+  ASSERT_EQ(rows.size(), 17);
+  EXPECT_EQ(rows[15].forced_logprob, -16);
+  EXPECT_EQ(rows[16].forced_logprob, -2);
 }
 
 TEST(LlamaBackendIntegrationTest, MapsHttpErrorsAndTimeoutsToWireStatus) {

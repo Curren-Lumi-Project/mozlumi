@@ -50,6 +50,21 @@ class RuntimeLockTests(unittest.TestCase):
             with self.assertRaises(rl.LockError):
                 rl.read_lock(root)
 
+    def test_spec_patch_order_and_platform(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            path = root / rl.LOCK
+            path.parent.mkdir(parents=True)
+            for platform in ("macos", "x64", "arm64"):
+                changed = copy.deepcopy(self.data)
+                if platform == "macos":
+                    changed["macos"]["source_patches"].reverse()
+                else:
+                    changed["windows"][platform]["source_patches"].append("spec_v1")
+                path.write_text(json.dumps(changed), encoding="utf-8")
+                with self.subTest(platform=platform), self.assertRaises(rl.LockError):
+                    rl.read_lock(root)
+
     def test_win_current_hash_assignment_never_touches_historical_baseline(self):
         rule = next(r for r in rl.rules(self.data) if r.label == "$ExpectedCurrentLlamaSha")
         src = ('$ExpectedBaselineLlamaSha = "A826D6BC47645A9E9907FEEA49109C0FF25D49CFD268D3349AC5F9BD6DBAAEC0"\r\n'
@@ -153,7 +168,7 @@ class RuntimeLockTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             data = copy.deepcopy(self.data)
-            for key in ("tokenizer", "dual_liveness"):
+            for key in ("tokenizer", "dual_liveness", "spec_v1"):
                 field = data["patches"][key]
                 path = root / field["file"]
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -173,7 +188,12 @@ class RuntimeLockTests(unittest.TestCase):
                 struct.pack_into("<H", raw, 0x84, machine)
                 path.write_bytes(raw)
                 data["windows"][arch]["sha256"] = rl.sha256_file(path)
-            self.assertEqual(len(rl.validate_assets(root, data)), 5)
+            self.assertEqual(len(rl.validate_assets(root, data)), 6)
+            spec = root / data["patches"]["spec_v1"]["file"]
+            spec.write_bytes(b"changed")
+            with self.assertRaisesRegex(rl.LockError, 'spec_v1 SHA256 mismatch'):
+                rl.validate_assets(root, data)
+            spec.write_bytes(b"test fixture")
             model.write_bytes(b"altered")
             with self.assertRaisesRegex(rl.LockError, 'model SHA256 mismatch'):
                 rl.validate_assets(root, data)

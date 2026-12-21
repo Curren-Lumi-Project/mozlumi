@@ -13,6 +13,9 @@ struct PosixZenzRequest {
   uint32_t timeout_msec = 0;
   uint32_t max_output_chars = 0;
   std::string prompt;
+  std::string draft;
+  bool spec_score = false;
+  uint32_t rank_threshold_1e4 = 0;
 };
 
 struct PosixZenzResponse {

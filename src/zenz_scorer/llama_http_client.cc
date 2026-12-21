@@ -1,5 +1,7 @@
 #include "zenz_scorer/llama_http_client.h"
 
+#include "zenz_scorer/spec_response.h"
+
 #if defined(_WIN32)
 #error "llama_http_client.cc must not be built on Windows"
 #endif
@@ -690,6 +692,20 @@ std::string CleanGeneratedText(std::string text, uint32_t max_output_chars) {
 std::string BuildJsonBody(const LlamaHttpCompletionRequest& request,
                           int n_predict) {
   std::string body;
+  if (!request.score_jobs.empty() || !request.draft.empty()) {
+    body = "{\"timeout_ms\":" + std::to_string(request.timeout_msec);
+    if (!request.draft.empty()) {
+      return body + ",\"prompt\":\"" + JsonEscapeUtf8(request.prompt) +
+             "\",\"draft\":\"" + JsonEscapeUtf8(request.draft) + "\"}";
+    }
+    body += ",\"jobs\":[";
+    for (const SpecScoreJob& job : request.score_jobs) {
+      if (body.back() != '[') body += ',';
+      body += "{\"prompt\":\"" + JsonEscapeUtf8(job.prompt) +
+              "\",\"forced\":\"" + JsonEscapeUtf8(job.forced) + "\"}";
+    }
+    return body + "]}";
+  }
   body.reserve(request.prompt.size() + 512);
   body += "{";
   body += "\"prompt\":\"";
@@ -730,7 +746,13 @@ std::string BuildHttpRequest(const LlamaHttpCompletionRequest& request,
   const std::string body = BuildJsonBody(request, n_predict);
   std::string output;
   output.reserve(body.size() + request.api_key.size() + 256);
-  output += "POST /completion HTTP/1.1\r\n";
+  if (!request.score_jobs.empty()) {
+    output += "POST /mozlumi/v1/score HTTP/1.1\r\n";
+  } else if (!request.draft.empty()) {
+    output += "POST /mozlumi/v1/generate HTTP/1.1\r\n";
+  } else {
+    output += "POST /completion HTTP/1.1\r\n";
+  }
   output += "Host: 127.0.0.1:" + std::to_string(request.port) + "\r\n";
   output += "User-Agent: mozc_zenz_scorer/1.0\r\n";
   output += "Content-Type: application/json; charset=utf-8\r\n";
@@ -763,7 +785,11 @@ LlamaHttpCompletionResponse PostLlamaHttpCompletion(
   if (!IsSafeApiKey(request.api_key)) {
     return Error("invalid_api_key");
   }
-  if (request.prompt.empty()) {
+  if (request.score_jobs.size() > 16 ||
+      (!request.score_jobs.empty() && !request.draft.empty())) {
+    return Error("invalid_spec_request");
+  }
+  if (request.prompt.empty() && request.score_jobs.empty()) {
     return Error("empty_prompt");
   }
   if (request.prompt.size() > kMaxPromptBytes) {
@@ -935,7 +961,18 @@ LlamaHttpCompletionResponse PostLlamaHttpCompletion(
   const std::string& response_body = parts.chunked ? chunked_body
                                                     : parts.body_prefix;
   std::string content;
-  if (!ExtractJsonStringField(response_body, "content", &content)) {
+  LlamaHttpCompletionResponse response;
+  if (!request.score_jobs.empty() || !request.draft.empty()) {
+    if (!ParseSpecResponse(response_body, request.score_jobs.size(),
+                           &content, &response.scores)) {
+      return Error("invalid_spec_response");
+    }
+    if (!request.score_jobs.empty()) {
+      response.status = LlamaHttpCompletionStatus::kOk;
+      response.debug = "spec_score";
+      return response;
+    }
+  } else if (!ExtractJsonStringField(response_body, "content", &content)) {
     return Error("content_field_not_found");
   }
   std::vector<LlamaHttpTokenLogprob> token_logprobs;
@@ -950,10 +987,9 @@ LlamaHttpCompletionResponse PostLlamaHttpCompletion(
     return Error("empty_content");
   }
 
-  LlamaHttpCompletionResponse response;
   response.status = LlamaHttpCompletionStatus::kOk;
   response.value = std::move(content);
-  response.debug = "ok";
+  response.debug = request.draft.empty() ? "ok" : "spec_generate";
   response.token_logprobs = std::move(token_logprobs);
   return response;
 }

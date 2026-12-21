@@ -3,6 +3,7 @@ load(
     "mozc_cc_binary",
     "mozc_cc_library",
     "mozc_cc_test",
+    "mozc_objc_library",
     "mozc_win32_resource_from_template",
 )
 
@@ -19,10 +20,22 @@ mozc_cc_test(
     deps = ["//testing:gunit_main"],
 )
 
+mozc_objc_library(
+    name = "spec_response",
+    srcs = ["spec_response.mm"],
+    hdrs = ["spec_response.h"],
+    sdk_frameworks = ["Foundation"],
+    deps = ["//zenz:typo_batch"],
+)
+
 mozc_cc_library(
     name = "llama_http_client",
     srcs = ["llama_http_client.cc"],
     hdrs = ["llama_http_client.h"],
+    deps = [
+        ":spec_response",
+        "//zenz:typo_batch",
+    ],
     target_compatible_with = ["@platforms//os:macos"],
 )
 
@@ -101,6 +114,7 @@ mozc_cc_test(
         ":llama_backend",
         ":posix_server",
         "//testing:gunit_main",
+        "//zenz:typo_batch",
         "//zenz:wire_protocol",
     ],
 )

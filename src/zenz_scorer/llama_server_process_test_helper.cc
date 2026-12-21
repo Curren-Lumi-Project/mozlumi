@@ -94,7 +94,9 @@ bool ParseOptions(int argc, char** argv, Options* options) {
   }
 
   struct stat model_status = {};
-  return options->host == "127.0.0.1" && options->port > 0 &&
+  const char* spec = std::getenv("MOZLUMI_SPEC_V1");
+  return spec != nullptr && std::string_view(spec) == "1" &&
+         options->host == "127.0.0.1" && options->port > 0 &&
          options->context_size >= 64 && options->threads > 0 &&
          options->api_key.size() == 64 &&
          ::stat(options->model_path.c_str(), &model_status) == 0 &&

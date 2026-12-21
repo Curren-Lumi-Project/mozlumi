@@ -15,6 +15,9 @@ EXPECTED_PATCHED_SOURCE_SHA256="3a65249edbcaf4a21742e44f89a2be810a75e53c892bb590
 EXPECTED_DUAL_LIVENESS_PATCH_SHA256="3267e978f61456c32dfb83b15bf0f3a75393c5f98c946ee7a2846f7121b36dda"
 EXPECTED_PATCHED_LLAMA_MAIN_SHA256="2197ffc83775b865b97b35528a99f1daa692cf25eb4e952509e46e2cfebbf976"
 
+SPEC_PATCH_SHA256="3b730c0b3780b9bd30dcd2a4d1a21e7a27086981c18bfa0f2ee956ad6072e134"
+SPEC_SERVER_SHA256="28c166813ca2f5becc4f60da2da4bd556bcb1c732c0eed0b707e5c20f91d0f53"
+SPEC_HEADER_SHA256="09ec969982240d0d2d1c03887b9c1452a461c4ca09f7428efdb8f332d4aca7b9"
 EXPECTED_MODEL_REPOSITORY="Miwa-Keita/zenz-v3.2-small-gguf"
 EXPECTED_MODEL_REVISION="c67e03e07d215c869f591b274c1631170d3e11fe"
 EXPECTED_MODEL_REMOTE_FILE="ggml-model-Q5_K_M.gguf"
@@ -201,6 +204,15 @@ signing="$(contract_value "$source_contract" signing)"
 [[ "$patched_llama_main_sha" == "$EXPECTED_PATCHED_LLAMA_MAIN_SHA256" ]] ||
   die "Unexpected patched llama-server main.cpp identity"
 
+[[ "$(sha256_file "$script_dir/patches/llama-server-mozlumi-spec-v1.patch")" == "$SPEC_PATCH_SHA256" ]] ||
+  die "spec v1 patch SHA-256 mismatch"
+[[ "$(contract_value "$source_contract" mozlumi_spec_v1_patch_sha256)" == "$SPEC_PATCH_SHA256" ]] ||
+  die "mozlumi_spec_v1_patch contract mismatch"
+[[ "$(contract_value "$source_contract" patched_llama_server_cpp_sha256)" == "$SPEC_SERVER_SHA256" ]] ||
+  die "patched_llama_server_cpp contract mismatch"
+[[ "$(contract_value "$source_contract" mozlumi_spec_header_sha256)" == "$SPEC_HEADER_SHA256" ]] ||
+  die "mozlumi_spec_header contract mismatch"
+
 [[ "$model_repository" == "$EXPECTED_MODEL_REPOSITORY" ]] ||
   die "Unexpected model repository"
 
@@ -298,6 +310,10 @@ for thin in "$arm" "$x86"; do
 
   check_dual_liveness_marker "$thin" ||
     die "Runtime slice dual-liveness marker missing: $thin"
+  for route in generate score; do
+    /usr/bin/grep -a -q -F -- "/mozlumi/v1/$route" "$thin" ||
+      die "spec v1 $route missing: $thin"
+  done
 done
 
 echo "Source runtime identity = EXACT"

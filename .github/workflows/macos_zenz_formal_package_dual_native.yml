@@ -82,6 +82,19 @@ jobs:
           test -f "$RUNTIME/BUILD-CONTRACT.txt"
           test -f "$RUNTIME/models/zenz-v3.2-small-Q5_K_M.gguf"
 
+          python3 - "$RUNTIME/BUILD-CONTRACT.txt" <<'PYTHON'
+          import json, pathlib, sys
+          lock = json.loads(pathlib.Path("src/zenz_runtime/llama_runtime.lock.json").read_text())
+          lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
+          for name, digest in (
+              ("mozlumi_spec_v1_patch_sha256", lock["patches"]["spec_v1"]["sha256"]),
+              ("patched_llama_server_cpp_sha256", lock["macos"]["patched_server_sha256"]),
+              ("mozlumi_spec_header_sha256", lock["macos"]["spec_header_sha256"]),
+          ):
+              if lines.count(name + "=" + digest.lower()) != 1:
+                  sys.exit("Unexpected contract field " + name)
+          PYTHON
+
           echo "===== FORMAL RUNTIME CONTRACT ====="
           cat "$RUNTIME/BUILD-CONTRACT.txt"
 

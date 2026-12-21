@@ -18,6 +18,14 @@ inline constexpr uint16_t kZenzWireVersion = 1;
 inline constexpr uint16_t kZenzWireKindRequest = 1;
 inline constexpr uint16_t kZenzWireKindResponse = 2;
 
+// Unix-only extensions. Kind 1 and all responses keep their original layout.
+// Draft: header, uint32 draft byte count, prompt, draft.
+// Score: header, uint32 rank threshold (1/10000, zero for no pair), ZTB prompt.
+inline constexpr uint16_t kZenzWireKindDraft = 3;
+inline constexpr uint16_t kZenzWireKindScore = 4;
+inline constexpr uint32_t kZenzMaxDraftBytes = 8192;
+inline constexpr uint32_t kZenzMaxRankThreshold = 20000;  // Weak + short.
+
 inline constexpr uint32_t kZenzWireStatusOk = 0;
 inline constexpr uint32_t kZenzWireStatusError = 1;
 inline constexpr uint32_t kZenzWireStatusTimeout = 2;
