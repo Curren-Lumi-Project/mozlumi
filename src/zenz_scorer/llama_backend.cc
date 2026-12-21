@@ -134,8 +134,10 @@ ZenzTypoBatchResult ScoreByGrammar(const LlamaBackendOptions& options,
 bool NeedsGrammarCheck(const std::vector<ZenzTypoBatchResult>& scores,
                        uint32_t threshold) {
   if (!threshold || scores.size() < 2) return false;
-  // Compare what session.cc actually receives (four decimal places per
-  // field). Integer units make the strict 0.02 boundary unambiguous.
+  // Compare what session.cc receives after rounding each score to four
+  // decimals. The Build 114 corpus saw up to 0.0585 difference between spec
+  // and grammar margins. Recheck within 0.08 to cover that observed drift.
+  constexpr int64_t kRecheckWidth = 800;
   std::vector<ZenzTypoBatchResult> pair;
   if (!zenz::DecodeZenzTypoBatchResponse(
           zenz::EncodeZenzTypoBatchResponse({scores[0], scores[1]}), &pair)) {
@@ -144,7 +146,7 @@ bool NeedsGrammarCheck(const std::vector<ZenzTypoBatchResult>& scores,
   const auto total = [](const ZenzTypoBatchResult& r) {
     return std::llround((r.forced_logprob + r.value_logprob) * 10000);
   };
-  return std::abs(total(pair[1]) - total(pair[0]) - threshold) < 200;
+  return std::abs(total(pair[1]) - total(pair[0]) - threshold) < kRecheckWidth;
 }
 
 PosixZenzResponse RunTypoBatch(const LlamaBackendOptions& options,

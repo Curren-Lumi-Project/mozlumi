@@ -472,8 +472,12 @@ std::string Row(double lp) {
 }
 
 TEST(LlamaBackendIntegrationTest, ChecksOnlyInsideMarginOrOnScoreFailure) {
-  for (int delta : {-200, -199, 0, 199, 200, 999}) {
-    const bool retry = (delta > -200 && delta < 200) || delta == 999;
+  for (const auto& [delta, retry] :
+       std::initializer_list<std::pair<int, bool>>{
+           {-801, false}, {-800, false}, {-799, true},
+           {-200, true}, {0, true}, {200, true},
+           {799, true}, {800, false}, {801, false}, {999, true}}) {
+    SCOPED_TRACE(delta);
     FakeLlamaServer server;
     int count = 0;
     ASSERT_TRUE(server.Start([&](int fd, const std::string& http) {
