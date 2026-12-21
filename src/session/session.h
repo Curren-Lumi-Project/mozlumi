@@ -580,6 +580,9 @@ class Session {
     // results of their three jobs (normal, AI, Zenz's own answer) follow the
     // two whole conversions, in this order.
     std::vector<ZenzRankPart> parts;
+    // Indices whose winner was supported only by context-independent history.
+    // Their score comparisons follow the normal whole-sentence pair.
+    std::vector<size_t> context_independent_changes;
     std::vector<ZenzRepeatCheck> repeat_checks;
     // Unchanged segments whose word is also before them (Build 60). Their two
     // jobs (the segment, Zenz's own answer) follow the repeat checks. When

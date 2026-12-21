@@ -8726,6 +8726,22 @@ double AiRankPromoteMargin(const config::Config& config) {
 constexpr size_t kAiRankMaxRepeatChecks = 3;
 // The scorer takes a prompt of up to 8192 bytes (zenz_scorer/posix_server.cc).
 constexpr size_t kAiRankMaxPromptBytes = 8000;
+// Build 116 measurements put wrong 聞いて alternatives at up to 2.70
+// and the correct 効いて alternatives at 3.12 and 3.68 with a single change.
+constexpr double kAiContextIndependentHistoryMargin = 3.0;
+
+std::string AiRankValueKeepingHistory(
+    absl::Span<const ZenzRankPart> parts,
+    absl::Span<const size_t> kept_segments) {
+  std::string value;
+  for (const ZenzRankPart& part : parts) {
+    const bool keep =
+        std::find(kept_segments.begin(), kept_segments.end(),
+                  part.segment_index) != kept_segments.end();
+    value += keep ? part.mozc_value : part.ai_value;
+  }
+  return value;
+}
 
 void Session::ClearAiRank() { pending_ai_rank_ = PendingAiRank(); }
 
@@ -8755,22 +8771,42 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
       context_->composer().GetQueryForConversion() != prepared.key) {
     return;
   }
-  // Mozlumi: the AI does not replace a word the user chose (learned or user
-  // dictionary). Then the AI conversion is only offered as the 2nd candidate,
-  // and the rank is not needed.
-  // Mozlumi (Build 98): an AI word over a segment the user chose is not put
-  // first either; the rest is judged as before.
-  if (!prepared.aggregates.empty() &&
-      context_->converter().CountUserChosenTopSegments(
-          AiAggregateSegments(prepared.aggregates)) > 0) {
-    prepared.aggregates.clear();
-  }
-  const size_t user_kept =
-      context_->converter().CountUserChosenTopSegments(prepared.changed);
-  if (user_kept > 0) {
-    ZenzDebugOutput(absl::StrCat(
-        "[ai-rank] skipped reason=user_choice user_kept=", user_kept));
-    return;
+  // Keep the protected parts in the text sent for scoring. A margin on the
+  // original AI answer cannot justify promoting a different sentence.
+  const engine::EngineConverterInterface& converter = context_->converter();
+  std::vector<size_t> kept_segments;
+  std::erase_if(prepared.aggregates, [&](const AiAggregate& aggregate) {
+    if (converter.CountUserChosenTopSegments(
+            AiAggregateSegments({aggregate})) == 0) {
+      return false;
+    }
+    kept_segments.push_back(aggregate.span.segment_index);
+    return true;
+  });
+  std::erase_if(prepared.changed, [&](const auto& candidate) {
+    if (converter.CountUserChosenTopSegments({candidate}) == 0) {
+      return false;
+    }
+    if (converter.CanAiReplaceContextIndependentHistory(candidate)) {
+      prepared.context_independent_changes.push_back(candidate.segment_index);
+      return false;
+    }
+    kept_segments.push_back(candidate.segment_index);
+    return true;
+  });
+  if (!kept_segments.empty()) {
+    if (prepared.changed.empty() && prepared.aggregates.empty()) {
+      ZenzDebugOutput("[ai-rank] skipped reason=user_choice");
+      return;
+    }
+    for (ZenzRankPart& part : prepared.parts) {
+      if (std::find(kept_segments.begin(), kept_segments.end(),
+                    part.segment_index) != kept_segments.end()) {
+        part.ai_value = part.mozc_value;
+        part.changed = false;
+      }
+    }
+    prepared.ai_value = AiRankValueKeepingHistory(prepared.parts, {});
   }
 
   bool zenz_context_from_recent_commit = false;
@@ -8807,6 +8843,19 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
   if (!prepared.changed.empty() || !prepared.aggregates.empty()) {
     forced.push_back(absl::StrCat(reading, prepared.mozc_value));
     forced.push_back(absl::StrCat(reading, prepared.ai_value));
+  }
+  const auto& learned = prepared.context_independent_changes;
+  if (!learned.empty()) {
+    forced.push_back(absl::StrCat(
+        reading, AiRankValueKeepingHistory(prepared.parts, learned)));
+    if (learned.size() > 1) {
+      // For multiple learned words, require evidence for each one. A large
+      // gain on one word must not carry a weaker change on another word.
+      for (const size_t index : learned) {
+        forced.push_back(absl::StrCat(
+            reading, AiRankValueKeepingHistory(prepared.parts, {index})));
+      }
+    }
   }
 
   // Mozlumi: Zenz tends to make a word the same as another word of the same
@@ -8864,8 +8913,8 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
     return;
   }
   std::string batch_prompt = zenz::EncodeZenzTypoBatchPrompt(prefix, forced);
-  if ((!prepared.repeat_checks.empty() || !prepared.same_checks.empty()) &&
-      batch_prompt.size() > kAiRankMaxPromptBytes) {
+  if ((!prepared.repeat_checks.empty() || !prepared.same_checks.empty() ||
+       !learned.empty()) && batch_prompt.size() > kAiRankMaxPromptBytes) {
     // Without the checks, a repeated word could be promoted.
     ZenzDebugOutput(absl::StrCat(
         "[ai-rank] skipped reason=prompt_too_long repeat_checks=",
@@ -8883,7 +8932,8 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
   request.use_spec_score = true;
   // Only a whole-sentence pair belongs to the promotion decision. The
   // scorer can confirm a close call by grammar within this same request.
-  if (!prepared.changed.empty() || !prepared.aggregates.empty()) {
+  if (learned.empty() &&
+      (!prepared.changed.empty() || !prepared.aggregates.empty())) {
     const double threshold = ZenzRankPromoteMargin(
         AiRankPromoteMargin(config), prepared.key);
     request.rank_threshold_1e4 = static_cast<uint32_t>(threshold * 10000 + 0.5);
@@ -8950,7 +9000,10 @@ bool Session::ApplyAiRank(commands::Command* command) {
   // The two whole conversions are sent only when the AI changes a segment.
   const bool has_whole =
       !pending.changed.empty() || !pending.aggregates.empty();
-  const size_t repeat_base = has_whole ? 2 : 0;
+  const auto& learned = pending.context_independent_changes;
+  const size_t history_jobs =
+      learned.empty() ? 0 : 1 + (learned.size() > 1 ? learned.size() : 0);
+  const size_t repeat_base = (has_whole ? 2 : 0) + history_jobs;
   const size_t same_base = repeat_base + 3 * repeat_checks;
   if (!response->ok || response->timeout ||
       !zenz::DecodeZenzTypoBatchResponse(response->value, &results) ||
@@ -8966,20 +9019,42 @@ bool Session::ApplyAiRank(commands::Command* command) {
 
   // The whole sentence, including what Zenz would write after it: the
   // scores of the two conversions of the same reading and context.
-  const double margin =
-      has_whole ? (results[1].forced_logprob + results[1].value_logprob) -
-                      (results[0].forced_logprob + results[0].value_logprob)
-                : 0.0;
+  const auto total_logprob = [](const zenz::ZenzTypoBatchResult& result) {
+    return result.forced_logprob + result.value_logprob;
+  };
+  const auto was_context_independent = [&](size_t index) {
+    return std::find(learned.begin(), learned.end(), index) != learned.end();
+  };
+  double margin =
+      has_whole ? total_logprob(results[1]) - total_logprob(results[0]) : 0.0;
   // Mozlumi (Build 99): a short reading (3 characters or fewer) needs 0.5
   // more (ZenzRankPromoteMargin()). "threshold=" in the log is this value.
   const double promote_margin = ZenzRankPromoteMargin(
       AiRankPromoteMargin(context_->GetConfig()), pending.key);
-  const bool promote = has_whole && margin >= promote_margin;
-  // Mozlumi: checked again here, right before the change: the AI does not
-  // replace a word the user chose (learned or user dictionary). The whole
-  // promotion is skipped, since the score was of the whole AI conversion.
-  const size_t user_kept =
-      context_->converter().CountUserChosenTopSegments(pending.changed);
+  const engine::EngineConverterInterface& converter = context_->converter();
+  bool promote_learned = !learned.empty() && results[2].ok;
+  if (promote_learned) {
+    const double full_score = total_logprob(results[1]);
+    promote_learned = full_score - total_logprob(results[2]) >=
+                      kAiContextIndependentHistoryMargin;
+    for (size_t i = 0; promote_learned && learned.size() > 1 && i < learned.size();
+         ++i) {
+      const auto& counterfactual = results[3 + i];
+      promote_learned = counterfactual.ok &&
+          full_score - total_logprob(counterfactual) >=
+              kAiContextIndependentHistoryMargin;
+    }
+  }
+  // The conversion may have changed while the model was scoring it.
+  size_t user_kept = 0;
+  for (const auto& candidate : pending.changed) {
+    if (was_context_independent(candidate.segment_index)) {
+      promote_learned &=
+          converter.CanAiReplaceContextIndependentHistory(candidate);
+    } else {
+      user_kept += converter.CountUserChosenTopSegments({candidate});
+    }
+  }
   // Mozlumi (1.3.7 Build 103): a typo fix of the whole conversion is a
   // candidate now (offered by the normal conversion; the AI review of the
   // fixes comes after this). Then the reading in kana is not put first
@@ -8991,9 +9066,6 @@ bool Session::ApplyAiRank(commands::Command* command) {
   // it is better than the normal conversion by the margin; otherwise the
   // normal conversion stays. The other changed segments are promoted.
   const config::Config& rank_config = context_->GetConfig();
-  const auto total_logprob = [](const zenz::ZenzTypoBatchResult& result) {
-    return result.forced_logprob + result.value_logprob;
-  };
   const auto round2 = [](double value) {
     return static_cast<int>(value * 100) / 100.0;
   };
@@ -9084,8 +9156,23 @@ bool Session::ApplyAiRank(commands::Command* command) {
       repeat_own_answers.push_back({check.segment_index, check.key, value});
     }
   }
+  // If a repeat check changed the comparison, fall back to the sentence
+  // scored with all learned words kept.
+  if (!learned.empty() &&
+      (!repeat_kept_segments.empty() || !repeat_own_answers.empty())) {
+    promote_learned = false;
+  }
+  if (!learned.empty() && !promote_learned) {
+    margin = results[2].ok
+                 ? total_logprob(results[2]) - total_logprob(results[0])
+                 : 0.0;
+  }
+  const bool promote = has_whole && margin >= promote_margin;
   std::vector<engine::ExternalSegmentCandidate> to_promote;
   for (const engine::ExternalSegmentCandidate& item : pending.changed) {
+    if (was_context_independent(item.segment_index) && !promote_learned) {
+      continue;
+    }
     if (std::find(repeat_kept_segments.begin(), repeat_kept_segments.end(),
                   item.segment_index) != repeat_kept_segments.end()) {
       continue;
@@ -9200,6 +9287,8 @@ bool Session::ApplyAiRank(commands::Command* command) {
                 : std::string("none"),
       " threshold=", promote_margin, " promote=", ZenzBool(promote),
       " promoted=", promoted, " user_kept=", user_kept,
+      " context_independent=", learned.size(),
+      " context_independent_promoted=", ZenzBool(promote && promote_learned),
       " repeat_checks=", repeat_checks,
       " repeat_kept=", repeat_kept_segments.size(),
       " repeat_own=", repeat_own_answers.size(),

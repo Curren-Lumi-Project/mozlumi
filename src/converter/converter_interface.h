@@ -192,6 +192,14 @@ class ConverterInterface {
   // Looks up user-dictionary entries whose key is a prefix of |key|.
   // This narrow read-only API lets session code use the existing user
   // dictionary index instead of loading UserDictionaryStorage directly.
+  // Limits the AI override of context-independent learning to ordinary
+  // dictionary words.
+  virtual bool AllowsAiHistoryReplacement(
+      const converter::Candidate& current,
+      const converter::Candidate& replacement) const {
+    return false;
+  }
+
   virtual void LookupUserDictionaryPrefixEntries(
       absl::string_view key,
       std::vector<UserDictionaryLookupResult>* results) const {

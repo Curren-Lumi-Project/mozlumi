@@ -507,15 +507,15 @@ UserSegmentHistoryRewriter::Score UserSegmentHistoryRewriter::GetScore(
 
   Score score = {0, 0};
   FeatureKey fkey(segments, *pos_matcher_, segment_index);
-  score.Update(Fetch(fkey.LeftRight(all_key, all_value), trigram_weight));
-  score.Update(Fetch(fkey.LeftLeft(all_key, all_value), trigram_weight));
-  score.Update(Fetch(fkey.RightRight(all_key, all_value), trigram_weight));
-  score.Update(Fetch(fkey.Left(all_key, all_value), bigram_weight));
-  score.Update(Fetch(fkey.Right(all_key, all_value), bigram_weight));
-  score.Update(Fetch(fkey.Single(all_key, all_value), single_weight));
-  score.Update(
+  score.UpdateProtected(Fetch(fkey.LeftRight(all_key, all_value), trigram_weight));
+  score.UpdateProtected(Fetch(fkey.LeftLeft(all_key, all_value), trigram_weight));
+  score.UpdateProtected(Fetch(fkey.RightRight(all_key, all_value), trigram_weight));
+  score.UpdateProtected(Fetch(fkey.Left(all_key, all_value), bigram_weight));
+  score.UpdateProtected(Fetch(fkey.Right(all_key, all_value), bigram_weight));
+  score.UpdateProtected(Fetch(fkey.Single(all_key, all_value), single_weight));
+  score.UpdateProtected(
       Fetch(fkey.LeftNumber(content_key, content_value), bigram_number_weight));
-  score.Update(Fetch(fkey.RightNumber(content_key, content_value),
+  score.UpdateProtected(Fetch(fkey.RightNumber(content_key, content_value),
                      bigram_number_weight));
 
   const bool is_replaceable = Replaceable(request, top_candidate, candidate);
@@ -527,20 +527,20 @@ UserSegmentHistoryRewriter::Score UserSegmentHistoryRewriter::GetScore(
     return score;
   }
 
-  score.Update(
+  score.UpdateProtected(
       Fetch(fkey.LeftRight(content_key, content_value), trigram_weight / 2));
-  score.Update(
+  score.UpdateProtected(
       Fetch(fkey.LeftLeft(content_key, content_value), trigram_weight / 2));
-  score.Update(
+  score.UpdateProtected(
       Fetch(fkey.RightRight(content_key, content_value), trigram_weight / 2));
-  score.Update(Fetch(fkey.Left(content_key, content_value), bigram_weight / 2));
-  score.Update(
+  score.UpdateProtected(Fetch(fkey.Left(content_key, content_value), bigram_weight / 2));
+  score.UpdateProtected(
       Fetch(fkey.Right(content_key, content_value), bigram_weight / 2));
-  score.Update(FetchChosen(fkey.ContentSingle(content_key, content_value),
+  score.UpdateProtected(FetchChosen(fkey.ContentSingle(content_key, content_value),
                            single_weight / 2, kMinContentChosenCount));
-  score.Update(Fetch(fkey.LeftNumber(content_key, content_value),
+  score.UpdateProtected(Fetch(fkey.LeftNumber(content_key, content_value),
                      bigram_number_weight / 2));
-  score.Update(Fetch(fkey.RightNumber(content_key, content_value),
+  score.UpdateProtected(Fetch(fkey.RightNumber(content_key, content_value),
                      bigram_number_weight / 2));
 
   if (!context_sensitive) {
@@ -554,10 +554,10 @@ UserSegmentHistoryRewriter::Score UserSegmentHistoryRewriter::GetScore(
   absl::string_view open_bracket;
   if (Util::IsCloseBracket(content_key, &open_bracket) &&
       Util::IsCloseBracket(content_value, &open_bracket)) {
-    score.Update(
+    score.UpdateProtected(
         Fetch(fkey.Single(content_key, content_value), single_weight / 2));
     if (!context_sensitive) {
-      score.Update(
+      score.UpdateProtected(
           Fetch(fkey.Current(content_key, content_value), unigram_weight / 2));
     }
   }
@@ -938,6 +938,7 @@ bool UserSegmentHistoryRewriter::Rewrite(const ConversionRequest& request,
   // disabled or no longer applies in this context.
   for (Segment& segment : segments->conversion_segments()) {
     segment.set_learned_top_for_ai({});
+    segment.set_context_independent_top_for_ai({});
   }
   if (!request.options().skip_pending_revert_for_suggestion_learning &&
       (request.request_type() == ConversionRequest::CONVERSION ||
@@ -1015,6 +1016,10 @@ bool UserSegmentHistoryRewriter::Rewrite(const ConversionRequest& request,
     std::string old_top_value = segment->candidate(0).value;
     const bool sorted = SortCandidates(scores, segment);
     modified |= sorted;
+    if (sorted && !scores.front().has_protected_match &&
+        scores.front().candidate->value == segment->candidate(0).value) {
+      segment->set_context_independent_top_for_ai(segment->candidate(0).value);
+    }
 
     if (sorted && segment->candidate(0).value != old_top_value) {
       UpdateBestCandidateAfterUserSegmentHistoryRewrite(segment);

@@ -202,6 +202,8 @@ class EngineConverter : public EngineConverterInterface {
       absl::string_view description, int position) override;
   size_t CountUserChosenTopSegments(
       absl::Span<const ExternalSegmentCandidate> candidates) const override;
+  bool CanAiReplaceContextIndependentHistory(
+      const ExternalSegmentCandidate& candidate) const override;
   bool ResizeConversionSegmentsForExternal(
       const composer::Composer& composer,
       absl::Span<const uint8_t> new_sizes) override;

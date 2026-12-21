@@ -85,6 +85,7 @@ class Segment final {
   template <typename T>
   void set_key(T&& key) {
     learned_top_for_ai_.clear();
+    context_independent_top_for_ai_.clear();
     strings::Assign(key_, std::forward<T>(key));
     key_len_ = Util::CharsLen(key_);
   }
@@ -94,6 +95,16 @@ class Segment final {
   const std::string& learned_top_for_ai() const { return learned_top_for_ai_; }
   void set_learned_top_for_ai(std::string value) {
     learned_top_for_ai_ = std::move(value);
+  }
+
+  // Only Current / ContentCurrent supported this history winner. Tie the
+  // match to its value in case a later rewriter changes candidate(0).
+  bool HasContextIndependentTopForAi() const {
+    return !context_independent_top_for_ai_.empty() && candidates_size() > 0 &&
+           context_independent_top_for_ai_ == candidate(0).value;
+  }
+  void set_context_independent_top_for_ai(std::string value) {
+    context_independent_top_for_ai_ = std::move(value);
   }
 
   // check if the specified index is valid or not.
@@ -179,6 +190,7 @@ class Segment final {
   std::string key_;
   size_t key_len_ = 0;
   std::string learned_top_for_ai_;
+  std::string context_independent_top_for_ai_;
   std::deque<Candidate*> candidates_;
   std::vector<Candidate> meta_candidates_;
   std::vector<std::unique_ptr<Candidate>> pool_;
