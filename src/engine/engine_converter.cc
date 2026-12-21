@@ -2288,7 +2288,10 @@ size_t EngineConverter::CountUserChosenTopSegments(
     if (segment.key() != item.key || segment.candidates_size() == 0) {
       continue;
     }
-    if (segment.candidate(0).attributes & kUserChosen) {
+    const converter::Candidate& top = segment.candidate(0);
+    if ((top.attributes & kUserChosen) ||
+        (!segment.learned_top_for_ai().empty() &&
+         segment.learned_top_for_ai() == top.value)) {
       ++count;
     }
   }

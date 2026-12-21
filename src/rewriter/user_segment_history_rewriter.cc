@@ -934,6 +934,11 @@ void UserSegmentHistoryRewriter::InsertTriggerKey(
 
 bool UserSegmentHistoryRewriter::Rewrite(const ConversionRequest& request,
                                          Segments* segments) const {
+  // A reused segment must not keep a previous match if history was cleared,
+  // disabled or no longer applies in this context.
+  for (Segment& segment : segments->conversion_segments()) {
+    segment.set_learned_top_for_ai({});
+  }
   if (!request.options().skip_pending_revert_for_suggestion_learning &&
       (request.request_type() == ConversionRequest::CONVERSION ||
        !request.key().empty())) {
@@ -1007,7 +1012,7 @@ bool UserSegmentHistoryRewriter::Rewrite(const ConversionRequest& request,
 
     absl::c_stable_sort(scores, std::greater<ScoreCandidate>());
 
-    const std::string old_top_value = segment->candidate(0).value;
+    std::string old_top_value = segment->candidate(0).value;
     const bool sorted = SortCandidates(scores, segment);
     modified |= sorted;
 
@@ -1018,6 +1023,10 @@ bool UserSegmentHistoryRewriter::Rewrite(const ConversionRequest& request,
                  converter::Attribute::BEST_CANDIDATE)) {
       segment->mutable_candidate(0)->attributes |=
           converter::Attribute::USER_SEGMENT_HISTORY_REWRITER;
+    } else if (sorted) {
+      // The winning history score confirmed the dictionary default. Do not
+      // advertise a rerank (e.g. as deletable history in the candidate UI).
+      segment->set_learned_top_for_ai(std::move(old_top_value));
     }
   }
   return modified;

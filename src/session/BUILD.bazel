@@ -603,6 +603,28 @@ mozc_cc_test(
 )
 
 mozc_cc_test(
+    name = "ai_history_test",
+    size = "medium",
+    srcs = ["ai_history_test.cc"],
+    deps = [
+        ":ime_context",
+        ":keymap",
+        ":session",
+        "//composer:table",
+        "//config:config_handler",
+        "//converter:segments",
+        "//data_manager/oss:oss_data_manager",
+        "//engine",
+        "//engine:engine_converter_interface",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+        "//zenz:typo_batch",
+    ],
+)
+
+mozc_cc_test(
     name = "session_regression_test",
     size = "small",
     srcs = [

@@ -106,6 +106,7 @@ MATCHER_P(EqualsSegment, segment, "") {
   COMPARE_PROPERTY(segment_type);
   COMPARE_PROPERTY(key);
   COMPARE_PROPERTY(key_len);
+  COMPARE_PROPERTY(learned_top_for_ai);
 #undef COMPARE_PROPERTY
 
   // Compare candidates.

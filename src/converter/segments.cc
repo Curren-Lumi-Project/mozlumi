@@ -63,6 +63,7 @@ Segment::Segment(const Segment& x)
       segment_type_(x.segment_type_),
       key_(x.key_),
       key_len_(x.key_len_),
+      learned_top_for_ai_(x.learned_top_for_ai_),
       meta_candidates_(x.meta_candidates_) {
   DeepCopyCandidates(x.candidates_);
 }
@@ -75,12 +76,14 @@ Segment& Segment::operator=(const Segment& x) {
   meta_candidates_ = x.meta_candidates_;
 
   clear_candidates();
+  learned_top_for_ai_ = x.learned_top_for_ai_;
   DeepCopyCandidates(x.candidates_);
 
   return *this;
 }
 
 void Segment::clear_candidates() {
+  learned_top_for_ai_.clear();
   pool_.clear();
   candidates_.clear();
 }
