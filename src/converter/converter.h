@@ -223,6 +223,9 @@ class Converter final : public ConverterInterface {
     return *modules_;
   }
 
+  bool AllowsAiHistoryReplacement(
+      const converter::Candidate& current,
+      const converter::Candidate& replacement) const override;
   void LookupUserDictionaryPrefixEntries(
       absl::string_view key,
       std::vector<UserDictionaryLookupResult>* results) const override;

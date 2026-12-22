@@ -360,6 +360,11 @@ class EngineConverterInterface {
     return 0;
   }
 
+  virtual bool CanAiReplaceContextIndependentHistory(
+      const ExternalSegmentCandidate& candidate) const {
+    return false;
+  }
+
   // Mozlumi (Build 98): sets the sizes (in characters of the reading) of all
   // the current conversion segments to |new_sizes|, so that an external (AI)
   // word whose reading spans several segments can be one segment. Only while

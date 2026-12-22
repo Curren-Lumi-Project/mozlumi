@@ -2618,9 +2618,7 @@ bool Session::SendCommand(commands::Command* command) {
       break;
   }
   if (context_->state() != ImeContext::CONVERSION) {
-    ClearAiCandidates();
-    ai_candidate_badge_ = AiCandidateBadge::kNone;
-    ai_candidate_hint_.clear();
+    ClearConversionAiState();
     live_conversion_active_ = false;
     live_conversion_from_composition_ = false;
     manual_zenz_commit_on_next_input_ = false;
@@ -2827,9 +2825,7 @@ bool Session::SendKey(commands::Command* command) {
   }
 
   if (context_->state() != ImeContext::CONVERSION) {
-    ClearAiCandidates();
-    ai_candidate_badge_ = AiCandidateBadge::kNone;
-    ai_candidate_hint_.clear();
+    ClearConversionAiState();
     live_conversion_active_ = false;
     live_conversion_from_composition_ = false;
     manual_zenz_commit_on_next_input_ = false;
@@ -7629,10 +7625,8 @@ bool Session::ForceZenzLiveCorrection(
   if (!context_->GetConfig().use_ai_conversion()) {
     return DoNothing(command);
   }
-  // The explicit replacement supersedes a pending AI-candidates request.
-  ClearAiCandidates();
-  ai_candidate_badge_ = AiCandidateBadge::kNone;
-  ai_candidate_hint_.clear();
+  // The explicit conversion takes over the shared worker.
+  ClearConversionAiState();
   // Explicit user action. Build a regular Mozc conversion as the baseline,
   // then run the existing asynchronous Zenz validation/adoption pipeline.
   // A manual request must never convert or export a password preedit.
@@ -8137,12 +8131,16 @@ void Session::AttachAiCandidatesPollCallback(
   callback->set_delay_millisec(kDefaultZenzLiveCorrectionPollMsec);
 }
 
-void Session::MaybeScheduleAiCandidates(commands::Command* command) {
+void Session::ClearConversionAiState() {
   ClearAiCandidates();
-  ClearTypoZenz();
   ClearAiRank();
+  ClearTypoZenz();
   ai_candidate_badge_ = AiCandidateBadge::kNone;
   ai_candidate_hint_.clear();
+}
+
+void Session::MaybeScheduleAiCandidates(commands::Command* command) {
+  ClearConversionAiState();
   const config::Config& config = context_->GetConfig();
   if (!config.use_ai_conversion() ||
       context_->state() != ImeContext::CONVERSION ||
@@ -8207,6 +8205,9 @@ void Session::MaybeScheduleAiCandidates(commands::Command* command) {
   request.reading_katakana = prompt_builder.HiraganaToKatakana(key);
   request.left_context = assembled_context.left.prompt_context;
   request.mozc_value = mozc_value;
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+  request.use_spec_draft = true;
+#endif
   request.pipe_name = config.zenz_live_correction_pipe_name();
   request.timeout_msec = kManualZenzConversionTimeoutMsec;
   request.max_output_chars = 256;
@@ -8439,9 +8440,13 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
     return true;
   }
 
+  // The request key has already folded full-width ASCII punctuation.
+  // Repair once, before validation, projection and the whole-sentence score.
+  const std::string visible_input = context_->composer().GetStringForPreedit();
   const ZenzContextPrefixDecision prefix =
-      ZenzOutputValidator::ResolveLeftContextPrefix(
-          response->value, pending.left_context, pending.mozc_value);
+      ZenzOutputValidator::ResolveAiCandidate(
+          response->value, pending.left_context, pending.mozc_value,
+          visible_input.empty() ? pending.key : visible_input);
   if (!prefix.safe) {
     ZenzDebugOutput("[ai-candidates] rejected reason=ambiguous_prefix");
     Output(command);
@@ -8472,7 +8477,8 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
   }
 
   const ZenzSegmentProjection projection = ProjectZenzValueToMozcSegments(
-      pending.baseline_segments, pending.key, prefix.value);
+      pending.baseline_segments, pending.key, prefix.value,
+      ZenzProjectionMode::kSpaceConversion);
   if (!projection.success) {
     ZenzDebugOutput("[ai-candidates] rejected reason=projection_failed");
     Output(command);
@@ -8482,7 +8488,7 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
   // A unit with a known boundary is one original segment, in order. An
   // aggregate with an unknown internal boundary covers baseline_keys.size()
   // segments and is skipped.
-  std::vector<engine::ExternalSegmentCandidate> candidates;
+  std::vector<engine::ExternalSegmentCandidate> unchanged_candidates;
   std::vector<engine::ExternalSegmentCandidate> changed_candidates;
   // Mozlumi: the whole conversion in order, for the AI rank.
   std::vector<ZenzRankPart> rank_parts;
@@ -8515,11 +8521,10 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
     // A changed segment is added as a candidate; an unchanged one labels the
     // existing top candidate.
     if (!segment.zenz_value.empty()) {
-      candidates.push_back({segment_index, segment.key, segment.zenz_value});
+      auto& target = segment.changed ? changed_candidates : unchanged_candidates;
+      target.push_back({segment_index, segment.key, segment.zenz_value});
       if (segment.changed) {
         ++changed_segments;
-        changed_candidates.push_back(
-            {segment_index, segment.key, segment.zenz_value});
       }
     }
     ++segment_index;
@@ -8538,15 +8543,23 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
       CommitsShownCandidate(config)) {
     shown_before_ai_first = std::make_unique<ImeContext>(*context_);
   }
-  const size_t inserted =
-      candidates.empty()
-          ? 0
-          : context_->mutable_converter()->InsertExternalSegmentCandidates(
-                candidates, "AI", /*position=*/ai_first ? 0 : 1);
-  if (inserted > 0 && shown_before_ai_first != nullptr) {
+  // An unchanged label can succeed even after a resize invalidated a
+  // different segment. Only advertise words actually placed by the converter.
+  auto* converter = context_->mutable_converter();
+  const int position = ai_first ? 0 : 1;
+  size_t inserted = unchanged_candidates.empty()
+                        ? 0
+                        : converter->InsertExternalSegmentCandidates(
+                              unchanged_candidates, "AI", position);
+  std::erase_if(changed_candidates, [&](const auto& candidate) {
+    return converter->InsertExternalSegmentCandidates({candidate}, "AI",
+                                                       position) == 0;
+  });
+  inserted += changed_candidates.size();
+  if (!changed_candidates.empty() && shown_before_ai_first != nullptr) {
     RememberShownBeforeAiFirst(std::move(shown_before_ai_first));
   }
-  if (inserted > 0 && changed_segments > 0 && !agrees_with_mozc) {
+  if (!changed_candidates.empty() && !agrees_with_mozc) {
     if (ai_first || !kana_only_changes) {
       ai_candidate_badge_ =
           ai_first ? AiCandidateBadge::kApplied : AiCandidateBadge::kAvailable;
@@ -8569,7 +8582,9 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
     }
     // Mozlumi: Zenz compares the two conversions next, and the AI conversion
     // may become the top candidate (ai_candidate_auto_first).
-    if (!ai_first && config.ai_candidate_auto_first()) {
+    // A score for the full sentence cannot justify a partial replacement.
+    if (!ai_first && config.ai_candidate_auto_first() &&
+        changed_candidates.size() == changed_segments) {
       pending_ai_rank_.prepared = true;
       pending_ai_rank_.key = pending.key;
       pending_ai_rank_.mozc_value = pending.mozc_value;
@@ -8595,7 +8610,8 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
   }
   ZenzDebugOutput(absl::StrCat(
       "[ai-candidates] result agrees=", ZenzBool(agrees_with_mozc),
-      " segments=", candidates.size(), " changed=", changed_segments,
+      " segments=", unchanged_candidates.size() + changed_segments,
+      " changed=", changed_segments,
       " applied=", inserted, " first=", ZenzBool(ai_first),
       " skipped_aggregates=", aggregates,
       " mergeable=", ai_aggregates.size(),
@@ -8718,6 +8734,22 @@ double AiRankPromoteMargin(const config::Config& config) {
 constexpr size_t kAiRankMaxRepeatChecks = 3;
 // The scorer takes a prompt of up to 8192 bytes (zenz_scorer/posix_server.cc).
 constexpr size_t kAiRankMaxPromptBytes = 8000;
+// Build 116 measurements put wrong 聞いて alternatives at up to 2.70
+// and the correct 効いて alternatives at 3.12 and 3.68 with a single change.
+constexpr double kAiContextIndependentHistoryMargin = 3.0;
+
+std::string AiRankValueKeepingHistory(
+    absl::Span<const ZenzRankPart> parts,
+    absl::Span<const size_t> kept_segments) {
+  std::string value;
+  for (const ZenzRankPart& part : parts) {
+    const bool keep =
+        std::find(kept_segments.begin(), kept_segments.end(),
+                  part.segment_index) != kept_segments.end();
+    value += keep ? part.mozc_value : part.ai_value;
+  }
+  return value;
+}
 
 void Session::ClearAiRank() { pending_ai_rank_ = PendingAiRank(); }
 
@@ -8747,22 +8779,42 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
       context_->composer().GetQueryForConversion() != prepared.key) {
     return;
   }
-  // Mozlumi: the AI does not replace a word the user chose (learned or user
-  // dictionary). Then the AI conversion is only offered as the 2nd candidate,
-  // and the rank is not needed.
-  // Mozlumi (Build 98): an AI word over a segment the user chose is not put
-  // first either; the rest is judged as before.
-  if (!prepared.aggregates.empty() &&
-      context_->converter().CountUserChosenTopSegments(
-          AiAggregateSegments(prepared.aggregates)) > 0) {
-    prepared.aggregates.clear();
-  }
-  const size_t user_kept =
-      context_->converter().CountUserChosenTopSegments(prepared.changed);
-  if (user_kept > 0) {
-    ZenzDebugOutput(absl::StrCat(
-        "[ai-rank] skipped reason=user_choice user_kept=", user_kept));
-    return;
+  // Keep the protected parts in the text sent for scoring. A margin on the
+  // original AI answer cannot justify promoting a different sentence.
+  const engine::EngineConverterInterface& converter = context_->converter();
+  std::vector<size_t> kept_segments;
+  std::erase_if(prepared.aggregates, [&](const AiAggregate& aggregate) {
+    if (converter.CountUserChosenTopSegments(
+            AiAggregateSegments({aggregate})) == 0) {
+      return false;
+    }
+    kept_segments.push_back(aggregate.span.segment_index);
+    return true;
+  });
+  std::erase_if(prepared.changed, [&](const auto& candidate) {
+    if (converter.CountUserChosenTopSegments({candidate}) == 0) {
+      return false;
+    }
+    if (converter.CanAiReplaceContextIndependentHistory(candidate)) {
+      prepared.context_independent_changes.push_back(candidate.segment_index);
+      return false;
+    }
+    kept_segments.push_back(candidate.segment_index);
+    return true;
+  });
+  if (!kept_segments.empty()) {
+    if (prepared.changed.empty() && prepared.aggregates.empty()) {
+      ZenzDebugOutput("[ai-rank] skipped reason=user_choice");
+      return;
+    }
+    for (ZenzRankPart& part : prepared.parts) {
+      if (std::find(kept_segments.begin(), kept_segments.end(),
+                    part.segment_index) != kept_segments.end()) {
+        part.ai_value = part.mozc_value;
+        part.changed = false;
+      }
+    }
+    prepared.ai_value = AiRankValueKeepingHistory(prepared.parts, {});
   }
 
   bool zenz_context_from_recent_commit = false;
@@ -8799,6 +8851,19 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
   if (!prepared.changed.empty() || !prepared.aggregates.empty()) {
     forced.push_back(absl::StrCat(reading, prepared.mozc_value));
     forced.push_back(absl::StrCat(reading, prepared.ai_value));
+  }
+  const auto& learned = prepared.context_independent_changes;
+  if (!learned.empty()) {
+    forced.push_back(absl::StrCat(
+        reading, AiRankValueKeepingHistory(prepared.parts, learned)));
+    if (learned.size() > 1) {
+      // For multiple learned words, require evidence for each one. A large
+      // gain on one word must not carry a weaker change on another word.
+      for (const size_t index : learned) {
+        forced.push_back(absl::StrCat(
+            reading, AiRankValueKeepingHistory(prepared.parts, {index})));
+      }
+    }
   }
 
   // Mozlumi: Zenz tends to make a word the same as another word of the same
@@ -8856,8 +8921,8 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
     return;
   }
   std::string batch_prompt = zenz::EncodeZenzTypoBatchPrompt(prefix, forced);
-  if ((!prepared.repeat_checks.empty() || !prepared.same_checks.empty()) &&
-      batch_prompt.size() > kAiRankMaxPromptBytes) {
+  if ((!prepared.repeat_checks.empty() || !prepared.same_checks.empty() ||
+       !learned.empty()) && batch_prompt.size() > kAiRankMaxPromptBytes) {
     // Without the checks, a repeated word could be promoted.
     ZenzDebugOutput(absl::StrCat(
         "[ai-rank] skipped reason=prompt_too_long repeat_checks=",
@@ -8871,6 +8936,17 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
   request.generation = zenz_live_generation_;
   request.key = prepared.key;
   request.prompt = std::move(batch_prompt);
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+  request.use_spec_score = true;
+  // Only a whole-sentence pair belongs to the promotion decision. The
+  // scorer can confirm a close call by grammar within this same request.
+  if (learned.empty() &&
+      (!prepared.changed.empty() || !prepared.aggregates.empty())) {
+    const double threshold = ZenzRankPromoteMargin(
+        AiRankPromoteMargin(config), prepared.key);
+    request.rank_threshold_1e4 = static_cast<uint32_t>(threshold * 10000 + 0.5);
+  }
+#endif
   request.reading_katakana = prompt_builder.HiraganaToKatakana(prepared.key);
   request.left_context = assembled_context.left.prompt_context;
   request.pipe_name = config.zenz_live_correction_pipe_name();
@@ -8901,6 +8977,7 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
 bool Session::ApplyAiRank(commands::Command* command) {
   command->mutable_output()->set_consumed(true);
   if (context_->state() != ImeContext::CONVERSION ||
+      HasVisibleZenzLiveCorrection() ||
       context_->composer().GetQueryForConversion() != pending_ai_rank_.key ||
       zenz_live_corrector_ == nullptr) {
     ZenzDebugOutput("[ai-rank] dropped: conversion changed");
@@ -8932,7 +9009,10 @@ bool Session::ApplyAiRank(commands::Command* command) {
   // The two whole conversions are sent only when the AI changes a segment.
   const bool has_whole =
       !pending.changed.empty() || !pending.aggregates.empty();
-  const size_t repeat_base = has_whole ? 2 : 0;
+  const auto& learned = pending.context_independent_changes;
+  const size_t history_jobs =
+      learned.empty() ? 0 : 1 + (learned.size() > 1 ? learned.size() : 0);
+  const size_t repeat_base = (has_whole ? 2 : 0) + history_jobs;
   const size_t same_base = repeat_base + 3 * repeat_checks;
   if (!response->ok || response->timeout ||
       !zenz::DecodeZenzTypoBatchResponse(response->value, &results) ||
@@ -8948,20 +9028,42 @@ bool Session::ApplyAiRank(commands::Command* command) {
 
   // The whole sentence, including what Zenz would write after it: the
   // scores of the two conversions of the same reading and context.
-  const double margin =
-      has_whole ? (results[1].forced_logprob + results[1].value_logprob) -
-                      (results[0].forced_logprob + results[0].value_logprob)
-                : 0.0;
+  const auto total_logprob = [](const zenz::ZenzTypoBatchResult& result) {
+    return result.forced_logprob + result.value_logprob;
+  };
+  const auto was_context_independent = [&](size_t index) {
+    return std::find(learned.begin(), learned.end(), index) != learned.end();
+  };
+  double margin =
+      has_whole ? total_logprob(results[1]) - total_logprob(results[0]) : 0.0;
   // Mozlumi (Build 99): a short reading (3 characters or fewer) needs 0.5
   // more (ZenzRankPromoteMargin()). "threshold=" in the log is this value.
   const double promote_margin = ZenzRankPromoteMargin(
       AiRankPromoteMargin(context_->GetConfig()), pending.key);
-  const bool promote = has_whole && margin >= promote_margin;
-  // Mozlumi: checked again here, right before the change: the AI does not
-  // replace a word the user chose (learned or user dictionary). The whole
-  // promotion is skipped, since the score was of the whole AI conversion.
-  const size_t user_kept =
-      context_->converter().CountUserChosenTopSegments(pending.changed);
+  const engine::EngineConverterInterface& converter = context_->converter();
+  bool promote_learned = !learned.empty() && results[2].ok;
+  if (promote_learned) {
+    const double full_score = total_logprob(results[1]);
+    promote_learned = full_score - total_logprob(results[2]) >=
+                      kAiContextIndependentHistoryMargin;
+    for (size_t i = 0; promote_learned && learned.size() > 1 && i < learned.size();
+         ++i) {
+      const auto& counterfactual = results[3 + i];
+      promote_learned = counterfactual.ok &&
+          full_score - total_logprob(counterfactual) >=
+              kAiContextIndependentHistoryMargin;
+    }
+  }
+  // The conversion may have changed while the model was scoring it.
+  size_t user_kept = 0;
+  for (const auto& candidate : pending.changed) {
+    if (was_context_independent(candidate.segment_index)) {
+      promote_learned &=
+          converter.CanAiReplaceContextIndependentHistory(candidate);
+    } else {
+      user_kept += converter.CountUserChosenTopSegments({candidate});
+    }
+  }
   // Mozlumi (1.3.7 Build 103): a typo fix of the whole conversion is a
   // candidate now (offered by the normal conversion; the AI review of the
   // fixes comes after this). Then the reading in kana is not put first
@@ -8973,20 +9075,31 @@ bool Session::ApplyAiRank(commands::Command* command) {
   // it is better than the normal conversion by the margin; otherwise the
   // normal conversion stays. The other changed segments are promoted.
   const config::Config& rank_config = context_->GetConfig();
-  const auto total_logprob = [](const zenz::ZenzTypoBatchResult& result) {
-    return result.forced_logprob + result.value_logprob;
-  };
   const auto round2 = [](double value) {
     return static_cast<int>(value * 100) / 100.0;
   };
   // Zenz's own answer, checked like the AI candidates; empty when not usable.
-  const auto usable_answer = [&](absl::string_view key,
+  const auto usable_answer = [&](size_t index, absl::string_view key,
                                  absl::string_view mozc_value,
                                  absl::string_view left_context,
                                  absl::string_view raw) -> std::string {
+    // A repeat check can replace a segment with a freshly generated answer.
+    // Use that segment's own punctuation, including mixed-width pairs.
+    size_t offset = 0;
+    for (const auto& part : pending.parts) {
+      if (part.segment_index >= index) {
+        break;
+      }
+      offset += Util::CharsLen(part.key);
+    }
+    const std::string visible_input = context_->composer().GetStringForPreedit();
+    const absl::string_view source =
+        Util::CharsLen(visible_input) == Util::CharsLen(pending.key)
+            ? Util::Utf8SubString(visible_input, offset, Util::CharsLen(key))
+            : key;
     const ZenzContextPrefixDecision answer =
-        ZenzOutputValidator::ResolveLeftContextPrefix(raw, left_context,
-                                                      mozc_value);
+        ZenzOutputValidator::ResolveAiCandidate(raw, left_context, mozc_value,
+                                               source);
     if (!answer.safe || answer.value.empty()) {
       return "";
     }
@@ -9027,9 +9140,9 @@ bool Session::ApplyAiRank(commands::Command* command) {
       scores.ai = total_logprob(ai_check);
     }
     if (own_check.ok) {
-      std::string own_value = usable_answer(check.key, check.mozc_value,
-                                            check.left_context,
-                                            own_check.value);
+      std::string own_value = usable_answer(
+          check.segment_index, check.key, check.mozc_value, check.left_context,
+          own_check.value);
       if (!own_value.empty()) {
         scores.local = total_logprob(own_check);
         scores.local_value = std::move(own_value);
@@ -9052,8 +9165,23 @@ bool Session::ApplyAiRank(commands::Command* command) {
       repeat_own_answers.push_back({check.segment_index, check.key, value});
     }
   }
+  // If a repeat check changed the comparison, fall back to the sentence
+  // scored with all learned words kept.
+  if (!learned.empty() &&
+      (!repeat_kept_segments.empty() || !repeat_own_answers.empty())) {
+    promote_learned = false;
+  }
+  if (!learned.empty() && !promote_learned) {
+    margin = results[2].ok
+                 ? total_logprob(results[2]) - total_logprob(results[0])
+                 : 0.0;
+  }
+  const bool promote = has_whole && margin >= promote_margin;
   std::vector<engine::ExternalSegmentCandidate> to_promote;
   for (const engine::ExternalSegmentCandidate& item : pending.changed) {
+    if (was_context_independent(item.segment_index) && !promote_learned) {
+      continue;
+    }
     if (std::find(repeat_kept_segments.begin(), repeat_kept_segments.end(),
                   item.segment_index) != repeat_kept_segments.end()) {
       continue;
@@ -9085,7 +9213,8 @@ bool Session::ApplyAiRank(commands::Command* command) {
       continue;
     }
     const std::string own_value = usable_answer(
-        check.key, check.value, check.left_context, own_check.value);
+        check.segment_index, check.key, check.value, check.left_context,
+        own_check.value);
     if (!IsZenzSameWordAnswer(check, own_value)) {
       absl::StrAppend(&same_margins, "same");
       continue;
@@ -9167,6 +9296,8 @@ bool Session::ApplyAiRank(commands::Command* command) {
                 : std::string("none"),
       " threshold=", promote_margin, " promote=", ZenzBool(promote),
       " promoted=", promoted, " user_kept=", user_kept,
+      " context_independent=", learned.size(),
+      " context_independent_promoted=", ZenzBool(promote && promote_learned),
       " repeat_checks=", repeat_checks,
       " repeat_kept=", repeat_kept_segments.size(),
       " repeat_own=", repeat_own_answers.size(),
@@ -9435,6 +9566,7 @@ void Session::MaybeScheduleTypoZenz(commands::Command* command) {
   if (!config.use_ai_conversion() || !config.use_typing_correction() ||
       !config.use_typo_correction_conversion() ||
       context_->state() != ImeContext::CONVERSION ||
+      HasVisibleZenzLiveCorrection() ||
       context_->composer().GetInputFieldType() ==
           commands::Context::PASSWORD ||
       command->output().has_callback()) {
@@ -9501,6 +9633,9 @@ void Session::MaybeScheduleTypoZenz(commands::Command* command) {
   request.generation = zenz_live_generation_;
   request.key = typed_key;
   request.prompt = zenz::EncodeZenzTypoBatchPrompt(prefix, forced);
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+  request.use_spec_score = true;
+#endif
   request.reading_katakana = prompt_builder.HiraganaToKatakana(typed_key);
   request.left_context = assembled_context.left.prompt_context;
   request.pipe_name = config.zenz_live_correction_pipe_name();
@@ -9531,6 +9666,7 @@ void Session::MaybeScheduleTypoZenz(commands::Command* command) {
 bool Session::ApplyTypoZenz(commands::Command* command) {
   command->mutable_output()->set_consumed(true);
   if (context_->state() != ImeContext::CONVERSION ||
+      HasVisibleZenzLiveCorrection() ||
       context_->composer().GetQueryForConversion() != pending_typo_zenz_.key ||
       zenz_live_corrector_ == nullptr) {
     ZenzDebugOutput("[typo-zenz] dropped: conversion changed");
@@ -12600,6 +12736,7 @@ bool Session::Convert(commands::Command* command) {
 }
 
 bool Session::ConvertWithoutHistory(commands::Command* command) {
+  ClearConversionAiState();
   CancelPendingLiveConversion();
   command->mutable_output()->set_consumed(true);
 
@@ -12852,21 +12989,36 @@ bool Session::SegmentFocusLeftEdge(commands::Command* command) {
 }
 
 bool Session::SegmentWidthExpand(commands::Command* command) {
-  if (!(context_->state() & (ImeContext::CONVERSION))) {
-    return DoNothing(command);
-  }
-  command->mutable_output()->set_consumed(true);
-  context_->mutable_converter()->SegmentWidthExpand(context_->composer());
-  Output(command);
-  return true;
+  return ChangeSegmentWidth(command, /*expand=*/true);
 }
 
 bool Session::SegmentWidthShrink(commands::Command* command) {
-  if (!(context_->state() & (ImeContext::CONVERSION))) {
+  return ChangeSegmentWidth(command, /*expand=*/false);
+}
+
+bool Session::ChangeSegmentWidth(commands::Command* command, bool expand) {
+  if (!(context_->state() & ImeContext::CONVERSION)) {
     return DoNothing(command);
   }
   command->mutable_output()->set_consumed(true);
-  context_->mutable_converter()->SegmentWidthShrink(context_->composer());
+  auto* converter = context_->mutable_converter();
+  std::vector<std::string> before;
+  if (ai_candidate_badge_ == AiCandidateBadge::kAvailable) {
+    converter->GetConversionSegmentKeys(&before);
+  }
+  if (expand) {
+    converter->SegmentWidthExpand(context_->composer());
+  } else {
+    converter->SegmentWidthShrink(context_->composer());
+  }
+  // Resizing rebuilds the candidate lists. Keep in-flight scores: insertion
+  // and aggregate merging still check the current segment keys.
+  std::vector<std::string> after;
+  if (!before.empty() &&
+      (!converter->GetConversionSegmentKeys(&after) || before != after)) {
+    ai_candidate_badge_ = AiCandidateBadge::kNone;
+    ai_candidate_hint_.clear();
+  }
   Output(command);
   return true;
 }

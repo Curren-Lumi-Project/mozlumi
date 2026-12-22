@@ -36,6 +36,23 @@
 namespace mozc::session {
 namespace {
 
+TEST(ZenzOutputValidatorTest, SpaceCandidateUsesVisiblePunctuation) {
+  const auto result = ZenzOutputValidator::ResolveAiCandidate(
+      "あり(後述)、相撲部屋", "", "あり（口述）、相撲部屋",
+      "あり（こうじゅつ）、すもうべや");
+  ASSERT_TRUE(result.safe);
+  EXPECT_EQ(result.value, "あり（後述）、相撲部屋");
+  EXPECT_EQ(ZenzOutputValidator::ResolveAiCandidate(
+                "(制作局", "", "（制作局", "（せいさくきょく").value,
+            "（制作局");
+  EXPECT_EQ(ZenzOutputValidator::ResolveAiCandidate(
+                ")合併後", "", "）合併後", "）がっぺいご").value,
+            "）合併後");
+  EXPECT_EQ(ZenzOutputValidator::ResolveAiCandidate(
+                "（後述）", "", "（後述）", "(こうじゅつ)").value,
+            "(後述)");
+}
+
 TEST(ZenzOutputValidatorTest, StrictReadingRejectsPartialSuffix) {
   const auto result = ZenzOutputValidator::ValidateReadingPreservation(
       "いっしょにいって", "いっしょにいって", "いって");

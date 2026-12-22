@@ -83,6 +83,11 @@ class UserSegmentHistoryRewriter : public RewriterInterface {
       last_access_time = std::max(last_access_time, other.last_access_time);
     }
 
+    constexpr void UpdateProtected(const Score other) {
+      Update(other);
+      has_protected_match |= other.score > 0;
+    }
+
     friend constexpr bool operator>(const Score a, const Score b) {
       if (a.score == b.score) {
         return a.last_access_time > b.last_access_time;
@@ -91,6 +96,7 @@ class UserSegmentHistoryRewriter : public RewriterInterface {
     }
 
     uint32_t score, last_access_time;
+    bool has_protected_match = false;
   };
 
   struct ScoreCandidate : public Score {

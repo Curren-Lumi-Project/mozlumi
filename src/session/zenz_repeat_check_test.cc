@@ -199,6 +199,16 @@ TEST(ZenzRepeatCheckTest, KanaOnlyAnswer) {
   EXPECT_FALSE(IsZenzKanaOnlyAnswer("夜が", ""));
 }
 
+TEST(ZenzRepeatCheckTest, EqualNumbersAreNotKanaOnlyAnswers) {
+  EXPECT_FALSE(IsZenzKanaOnlyAnswerKeptOut("いち", "一", "1", 19.25));
+  EXPECT_FALSE(IsZenzKanaOnlyAnswerKeptOut("にせんご", "二千五", "2005", 34.07));
+  EXPECT_TRUE(IsZenzKanaOnlyAnswerKeptOut("いち", "一", "2", 19.25));
+  EXPECT_TRUE(IsZenzKanaOnlyAnswerKeptOut("にせんご", "二千五", "25", 34.07));
+  EXPECT_TRUE(IsZenzKanaOnlyAnswerKeptOut(
+      "さかいに、きたぱらだ、みなみ", "境に、北パラダ、南",
+      "サカイニ、キタパラダ、ミナミ", 20.0));
+}
+
 TEST(ZenzRepeatCheckTest, KanaOnlyAnswerKeptOut) {
   // The reading itself, and the AI is sure (eval/kayo-20261205).
   EXPECT_FALSE(

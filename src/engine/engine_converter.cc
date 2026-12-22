@@ -2288,11 +2288,63 @@ size_t EngineConverter::CountUserChosenTopSegments(
     if (segment.key() != item.key || segment.candidates_size() == 0) {
       continue;
     }
-    if (segment.candidate(0).attributes & kUserChosen) {
+    const converter::Candidate& top = segment.candidate(0);
+    if ((top.attributes & kUserChosen) ||
+        (!segment.learned_top_for_ai().empty() &&
+         segment.learned_top_for_ai() == top.value)) {
       ++count;
     }
   }
   return count;
+}
+
+bool EngineConverter::CanAiReplaceContextIndependentHistory(
+    const ExternalSegmentCandidate& item) const {
+  if (!CheckState(CONVERSION) ||
+      item.segment_index >= segments_.conversion_segments_size()) {
+    return false;
+  }
+  const Segment& segment = segments_.conversion_segment(item.segment_index);
+  if (segment.key() != item.key || !segment.HasContextIndependentTopForAi()) {
+    return false;
+  }
+  const converter::Candidate& top = segment.candidate(0);
+  const auto normalized = [](absl::string_view value) {
+    return japanese::KatakanaToHiragana(japanese::HalfWidthToFullWidth(value));
+  };
+  const std::string from = normalized(top.value);
+  const std::string to = normalized(item.value);
+  const auto without_kana = [](absl::string_view value) {
+    std::string result;
+    while (!value.empty()) {
+      size_t length = 0;
+      const char32_t c = Util::Utf8ToCodepoint(value, &length);
+      if (length == 0) {
+        break;
+      }
+      if (Util::GetScriptType(c) != Util::HIRAGANA &&
+          Util::GetScriptType(c) != Util::KATAKANA) {
+        result.append(value.substr(0, length));
+      }
+      value.remove_prefix(length);
+    }
+    return result;
+  };
+  // Full-size/half-size, kana script, kana versus kanji, and okurigana
+  // alternatives are user spelling preferences, even with a large margin.
+  const std::string from_without_kana = without_kana(from);
+  const std::string to_without_kana = without_kana(to);
+  if (from == to || from_without_kana.empty() || to_without_kana.empty() ||
+      from_without_kana == to_without_kana) {
+    return false;
+  }
+  for (size_t i = 1; i < segment.candidates_size(); ++i) {
+    const converter::Candidate& replacement = segment.candidate(i);
+    if (replacement.value == item.value) {
+      return converter_->AllowsAiHistoryReplacement(top, replacement);
+    }
+  }
+  return false;
 }
 
 bool EngineConverter::ResizeConversionSegmentsForExternal(

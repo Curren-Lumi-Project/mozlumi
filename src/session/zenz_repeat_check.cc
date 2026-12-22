@@ -9,6 +9,7 @@
 
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
+#include "base/number_util.h"
 #include "base/util.h"
 
 namespace mozc {
@@ -169,9 +170,22 @@ bool IsZenzSameWordAnswer(const ZenzSameWordCheck& check,
 
 bool IsZenzKanaOnlyAnswer(absl::string_view mozc_value,
                           absl::string_view ai_value) {
-  return !ai_value.empty() && ai_value != mozc_value &&
-         Util::ContainsScriptType(mozc_value, Util::KANJI) &&
-         !Util::ContainsScriptType(ai_value, Util::KANJI);
+  if (ai_value.empty() || ai_value == mozc_value ||
+      !Util::ContainsScriptType(mozc_value, Util::KANJI) ||
+      Util::ContainsScriptType(ai_value, Util::KANJI)) {
+    return false;
+  }
+  // A bare number can be one segment (一|日の) or a merged span
+  // (二千|五). Exempt only a change in notation of the same number.
+  if (NumberUtil::IsArabicNumber(ai_value)) {
+    std::string kanji, digits;
+    if (NumberUtil::NormalizeNumbers(mozc_value, /*trim_leading_zeros=*/false,
+                                     &kanji, &digits) &&
+        digits == ai_value) {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool IsZenzKanaOnlyAnswerKeptOut(absl::string_view key,

@@ -1778,6 +1778,25 @@ TEST_F(EngineConverterTest, InsertExternalSegmentCandidatesKeepsFocus) {
   EXPECT_EQ(output.preedit().segment(0).value(), "カマボコの");
 }
 
+TEST_F(EngineConverterTest, AiProtectionOnlyMatchesTheLearnedTopValue) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  Segments segments;
+  SetKamaboko(&segments);
+  composer_->InsertCharacterPreedit("かまぼこのいんぼう");
+  FillT13Ns(&segments, composer_.get());
+  segments.mutable_segment(0)->set_learned_top_for_ai("かまぼこの");
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  const std::vector<ExternalSegmentCandidate> ai = {
+      {0, "かまぼこの", "蒲鉾の"}};
+  EXPECT_EQ(converter.CountUserChosenTopSegments(ai), 1u);
+  // A copied candidate with another spelling must not inherit protection.
+  ASSERT_EQ(converter.InsertExternalSegmentCandidates(ai, "AI", 0), 1u);
+  EXPECT_EQ(converter.CountUserChosenTopSegments(ai), 0u);
+}
+
 TEST_F(EngineConverterTest, CountUserChosenTopSegments) {
   auto mock_converter = std::make_shared<MockConverter>();
   EngineConverter converter(mock_converter, request_, config_);

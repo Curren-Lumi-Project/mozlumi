@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "zenz/zenz_typo_batch.h"
+
 namespace mozc {
 namespace zenz_scorer {
 
@@ -13,6 +15,11 @@ enum class LlamaHttpCompletionStatus {
   kOk,
   kError,
   kTimeout,
+};
+
+struct SpecScoreJob {
+  std::string prompt;
+  std::string forced;
 };
 
 struct LlamaHttpCompletionRequest {
@@ -29,6 +36,10 @@ struct LlamaHttpCompletionRequest {
   std::string grammar;
   // When positive, the log-probability of each generated token is returned.
   int n_probs = 0;
+
+  // At most one of these is set. Both empty selects the original /completion.
+  std::string draft;
+  std::vector<SpecScoreJob> score_jobs;
 };
 
 struct LlamaHttpTokenLogprob {
@@ -42,6 +53,7 @@ struct LlamaHttpCompletionResponse {
   std::string debug;
   // Filled when n_probs is positive, in the order of generation.
   std::vector<LlamaHttpTokenLogprob> token_logprobs;
+  std::vector<zenz::ZenzTypoBatchResult> scores;
 };
 
 // Sends one non-streaming completion request to a llama-server listening on

@@ -85,15 +85,17 @@ SHA-256:
 1. clones the exact llama.cpp tag and verifies the exact commit;
 2. configures both arm64 and x86_64 build directories while the source is
    still clean so generated build-info records the pinned commit;
-3. applies the tracked Zenz tokenizer patch;
+3. applies the tokenizer, dual-liveness and Mozlumi spec v1 patches in that
+   order and checks each digest against the pinned recipe.
 4. builds arm64 natively and x86_64 through the validated cross-build path;
 5. validates architecture, macOS 12.0 deployment target, system-only dynamic
-   libraries, and the tokenizer marker on each thin binary;
+   libraries, tokenizer and liveness markers, and both spec routes on each
+   thin binary.
 6. combines the generated thin binaries with `lipo`;
 7. verifies that the Universal slices preserve the generated thin binaries;
 8. acquires or accepts the exact pinned GGUF model and verifies its hash;
-9. performs a native Apple Silicon model-load and completion smoke test on a
-   temporary ad-hoc-signed copy; and
+9. tests model loading, completion, spec generation and spec scoring on a
+   temporary ad-hoc-signed copy on Apple Silicon.
 10. writes `BUILD-CONTRACT.txt` containing the exact generated binary hashes,
     builder identity, source identity, patch identity, model identity, and
     build-environment provenance.
@@ -194,6 +196,17 @@ Validated reference unsigned Universal:
 Those reference hashes are evidence from the validated prototype, not
 mandatory hashes for future source builds.
 
+## Local generation and scoring
+
+The macOS scorer enables `MOZLUMI_SPEC_V1=1` only in the worker launch
+environment. The worker requires 127.0.0.1 and a nonempty API key.
+Unix request kind 3 sends a draft to `/mozlumi/v1/generate`. Kind 4 sends
+up to 16 jobs per call to `/mozlumi/v1/score`. Kind 1 keeps the original
+/completion protocol. The new requests reserve at least half of the
+remaining time for a legacy retry. Only whole-sentence pairs carry a
+promotion threshold. The scorer repeats their grammar scoring when the
+margin is less than 0.08 away from the threshold.
+
 ## Stage the formal runtime
 
 From the repository root:
@@ -219,6 +232,7 @@ macOS 12.0 deployment target on both slices
 system-only dynamic-library dependencies
 Zenz tokenizer compatibility marker on both slices
 dual-liveness patch identity and worker marker on both slices
+spec v1 patch and patched server source hashes, both routes on both slices
 Git-ignore state of llama-server, model, and BUILD-CONTRACT.txt
 ```
 

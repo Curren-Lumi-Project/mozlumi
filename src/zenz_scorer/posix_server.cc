@@ -449,7 +449,9 @@ bool PosixZenzScorerServer::HandleClient(int client_fd,
 
   if (header.magic != kZenzWireMagic ||
       header.version != kZenzWireVersion ||
-      header.kind != kZenzWireKindRequest) {
+      (header.kind != kZenzWireKindRequest &&
+       header.kind != zenz::kZenzWireKindDraft &&
+       header.kind != zenz::kZenzWireKindScore)) {
     SendResponse(client_fd, header.generation,
                  ErrorResponse("bad_request_header"));
     return true;
@@ -476,8 +478,26 @@ bool PosixZenzScorerServer::HandleClient(int client_fd,
 
   const Deadline request_deadline =
       Clock::now() + std::chrono::milliseconds(request.timeout_msec);
+  if (header.kind != kZenzWireKindRequest) {
+    uint32_t extra = 0;
+    request.spec_score = header.kind == zenz::kZenzWireKindScore;
+    if (!ReadAll(client_fd, &extra, sizeof(extra), request_deadline, &timed_out) ||
+        (request.spec_score ? extra > zenz::kZenzMaxRankThreshold
+                            : extra == 0 || extra > zenz::kZenzMaxDraftBytes)) {
+      SendResponse(client_fd, request.generation, ErrorResponse("bad_extension"));
+      return true;
+    }
+    if (request.spec_score) {
+      request.rank_threshold_1e4 = extra;
+    } else {
+      request.draft.resize(extra);
+    }
+  }
   if (!ReadAll(client_fd, request.prompt.data(), header.prompt_size,
-               request_deadline, &timed_out)) {
+               request_deadline, &timed_out) ||
+      (!request.draft.empty() &&
+       !ReadAll(client_fd, request.draft.data(), request.draft.size(),
+                request_deadline, &timed_out))) {
     SendResponse(client_fd, request.generation,
                  ErrorResponse(timed_out ? "prompt_read_timeout"
                                          : "prompt_read_failed"));

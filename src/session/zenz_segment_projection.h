@@ -79,14 +79,21 @@ bool ReconcileZenzBaselineKeysForRequest(
     absl::string_view full_key,
     std::vector<ZenzBaselineSegment>* reconciled_segments);
 
+// Learning can separate punctuation from a changed word. Space conversion
+// needs the original segment indices and keys for candidate insertion.
+enum class ZenzProjectionMode { kLearning, kSpaceConversion };
+
 // Projects `full_value` onto `baseline_segments` without guessing ambiguous
 // boundaries. Unchanged normal-Mozc surfaces that occur exactly once are used
 // as anchors. A one-segment gap can absorb a changed surface. A changed
 // multi-segment gap is retained as one aggregate with `boundary_known=false`
 // instead of invalidating the safe projection before and after that gap.
+// Space conversion can keep a final changed pair together when the last
+// kanji is followed by an inflection already present in the reading.
 ZenzSegmentProjection ProjectZenzValueToMozcSegments(
     const std::vector<ZenzBaselineSegment>& baseline_segments,
-    absl::string_view full_key, absl::string_view full_value);
+    absl::string_view full_key, absl::string_view full_value,
+    ZenzProjectionMode mode = ZenzProjectionMode::kLearning);
 
 // Mozlumi (Build 98): an AI word whose reading spans several consecutive
 // conversion segments (an aggregate of ProjectZenzValueToMozcSegments()).

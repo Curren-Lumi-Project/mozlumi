@@ -662,6 +662,24 @@ TEST(SegmentTest, Copy) {
   EXPECT_EQ(dest.meta_candidate(0).key, src.meta_candidate(0).key);
 }
 
+TEST(SegmentTest, LearnedTopForAiFollowsCopiesButNotReuse) {
+  Segment segment;
+  segment.set_key("はんえい");
+  segment.add_candidate()->value = "反映";
+  segment.set_learned_top_for_ai("反映");
+  Segment copied(segment);
+  Segment assigned;
+  assigned = segment;
+  EXPECT_EQ(copied.learned_top_for_ai(), "反映");
+  EXPECT_EQ(assigned.learned_top_for_ai(), "反映");
+  copied.set_key("べつ");
+  assigned.clear_candidates();
+  segment.Clear();
+  EXPECT_TRUE(copied.learned_top_for_ai().empty());
+  EXPECT_TRUE(assigned.learned_top_for_ai().empty());
+  EXPECT_TRUE(segment.learned_top_for_ai().empty());
+}
+
 TEST(SegmentTest, MetaCandidateTest) {
   Segment segment;
 

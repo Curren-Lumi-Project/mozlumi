@@ -27,6 +27,7 @@
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+load("@rules_python//python:defs.bzl", "py_test")
 load(
     "//:build_defs.bzl",
     "mozc_infoplist_strings",
@@ -300,4 +301,41 @@ mozc_macos_qt_application(
         ":infolist_strings_ja",
     ],
     deps = [":config_dialog_main_lib"],
+)
+
+mozc_cc_qt_binary(
+    name = "conversion_status_config_test_binary",
+    testonly = True,
+    srcs = ["conversion_status_config_test.cc"],
+    target_compatible_with = ["@platforms//os:macos"],
+    deps = [
+        ":config_dialog",
+        "//client",
+        "//client:client_interface",
+        "//client:client_mock",
+        "//config:config_handler",
+        "//protocol:config_cc_proto",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+        "@qt_mac//:QtCore_mac",
+        "@qt_mac//:QtGui_mac",
+        "@qt_mac//:QtWidgets_mac",
+        "@qt_mac//:QtPrintSupport_mac",
+    ],
+)
+
+py_test(
+    name = "conversion_status_config_test",
+    size = "small",
+    srcs = ["conversion_status_config_test.py"],
+    args = [
+        "$(rootpath :conversion_status_config_test_binary)",
+        "$(rootpath @qt_mac//:libqoffscreen)",
+    ],
+    data = [
+        ":conversion_status_config_test_binary",
+        "@qt_mac//:libqoffscreen",
+        "@qt_mac//:qt_test_frameworks",
+    ],
+    target_compatible_with = ["@platforms//os:macos"],
 )

@@ -15,7 +15,7 @@ struct LlamaBackendOptions {
 };
 
 // Creates the POSIX scorer backend that forwards one ZNZ1 request to the
-// non-streaming /completion endpoint of a localhost llama-server.
+// spec v1 or legacy /completion endpoint of a localhost llama-server.
 PosixZenzBackend CreateLlamaHttpBackend(LlamaBackendOptions options);
 
 }  // namespace zenz_scorer

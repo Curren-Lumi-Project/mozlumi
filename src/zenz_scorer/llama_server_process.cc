@@ -598,8 +598,18 @@ bool LlamaServerProcess::Spawn(std::string* error) {
   }
   pid_t guard_pid = -1;
   if (result == 0) {
+    // Pass the opt-in through the guard to this worker only.
+    std::vector<char*> env;
+    for (char** entry = *_NSGetEnviron(); *entry; ++entry) {
+      if (std::string_view(*entry).find("MOZLUMI_SPEC_V1=") != 0) {
+        env.push_back(*entry);
+      }
+    }
+    char spec[] = "MOZLUMI_SPEC_V1=1";
+    env.push_back(spec);
+    env.push_back(nullptr);
     result = ::posix_spawn(&guard_pid, options_.guard_executable_path.c_str(),
-                           &actions, &attributes, argv.data(), *_NSGetEnviron());
+                           &actions, &attributes, argv.data(), env.data());
   }
   if (attr_initialized) {
     ::posix_spawnattr_destroy(&attributes);

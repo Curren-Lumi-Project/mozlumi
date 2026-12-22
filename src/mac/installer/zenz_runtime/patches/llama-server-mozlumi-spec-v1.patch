@@ -1,0 +1,421 @@
+diff --git a/tools/server/server.cpp b/tools/server/server.cpp
+--- a/tools/server/server.cpp
++++ b/tools/server/server.cpp
+@@ -1,5 +1,6 @@
+ #include "server-context.h"
+ #include "server-http.h"
++#include "server-mozlumi.h"
+ #include "server-models.h"
+ #include "server-cors-proxy.h"
+ #include "server-stream.h"
+@@ -196,6 +197,7 @@
+ 
+     // struct that contains llama context and inference
+     server_context ctx_server;
++    mozlumi_v1::service mozlumi;
+ 
+     //
+     // Router
+@@ -267,6 +269,7 @@
+     ctx_http.post("/props",                    ex_wrapper(routes.post_props));
+     ctx_http.get ("/models",                   ex_wrapper(routes.get_models));
+     ctx_http.get ("/v1/models",                ex_wrapper(routes.get_models));
++    if (!is_router_server) mozlumi.add_routes(ctx_http, params);
+     ctx_http.post("/completion",               ex_wrapper(routes.post_completions)); // legacy
+     ctx_http.post("/completions",              ex_wrapper(routes.post_completions));
+     ctx_http.post("/v1/completions",           ex_wrapper(routes.post_completions_oai));
+@@ -492,6 +495,7 @@
+             return 1;
+         }
+ 
++        mozlumi.init(ctx_server.get_llama_context(), params.cpuparams.n_threads);
+         routes.update_meta(ctx_server);
+         ctx_http.is_ready.store(true);
+ 
+@@ -545,6 +549,7 @@
+ 
+         // this call blocks the main thread until queue_tasks.terminate() is called
+         ctx_server.start_loop();
++        mozlumi.close();
+ 
+         clean_up();
+         ctx_http.join();
+diff --git a/tools/server/server-mozlumi.h b/tools/server/server-mozlumi.h
+new file mode 100644
+--- /dev/null
++++ b/tools/server/server-mozlumi.h
+@@ -0,0 +1,374 @@
++#pragma once
++
++#include "server-common.h"
++#include "server-http.h"
++#include "server-task.h"
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cmath>
++#include <cstdlib>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <vector>
++
++// Optional local Zenz v3.2 service. Never reads or changes an ordinary slot.
++// The model is shared, the context, KV memory and samplers are private.
++namespace mozlumi_v1 {
++using clock_type = std::chrono::steady_clock;
++using tokens = std::vector<llama_token>;
++constexpr int capacity = 256;
++struct failure {
++    int status;
++    const char * reason;
++};
++
++inline void require(bool ok) {
++    if (!ok) throw failure{400, "invalid_request"};
++}
++inline void fits(bool ok) {
++    if (!ok) throw failure{413, "too_long"};
++}
++
++inline std::string marker(int index) {
++    return std::string("\xee\xb8") + char(0x80 + index);
++}
++
++inline void plain(const std::string & s) {
++    for (size_t i = 0; i < s.size(); ++i) {
++        unsigned char c = s[i];
++        require(c >= 32 && c != 127);
++        if (c == 0xc2 && i+1 < s.size()) require((unsigned char)s[i+1] >= 0xa0);
++        if (c == 0xee && i+2 < s.size() && (unsigned char)s[i+1] == 0xb8) {
++            require((unsigned char)s[i+2] >= 0x90);
++        }
++    }
++}
++
++// U+EE02 left [right, profile, topic, style, settings] U+EE00.
++inline void prefix(const std::string & s) {
++    require(s.size() >= 6 && s.compare(0, 3, marker(2)) == 0 &&
++            s.compare(s.size()-3, 3, marker(0)) == 0);
++    size_t pos = 3;
++    for (int field : {7, 3, 4, 5, 6}) {
++        size_t next = s.find(marker(field), pos);
++        if (next == std::string::npos) continue;
++        plain(s.substr(pos, next-pos));
++        pos = next + 3;
++    }
++    plain(s.substr(pos, s.size()-3-pos));
++}
++
++struct input {
++    std::string prompt;
++    std::string text;
++    bool score;
++
++    explicit input(const json & item, bool scoring) : score(scoring) {
++        const char * key = score ? "forced" : "draft";
++        require(item.is_object() && item.contains("prompt") && item.at("prompt").is_string() &&
++                item.contains(key) && item.at(key).is_string());
++        prompt = item.at("prompt").get<std::string>();
++        text = item.at(key).get<std::string>();
++        fits(prompt.size()+text.size() <= 8192);
++        require(!text.empty());
++        if (score) {
++            prefix(prompt);
++            size_t sep = text.find(marker(1));
++            require(sep != std::string::npos && sep > 0);
++            plain(text.substr(0, sep));
++            plain(text.substr(sep+3)); // empty surface asks for a continuation
++        } else {
++            plain(text);
++            size_t p = prompt.find(marker(0));
++            require(p != std::string::npos && prompt.size() > p+6 &&
++                    prompt.compare(prompt.size()-3, 3, marker(1)) == 0);
++            prefix(prompt.substr(0, p+3));
++            plain(prompt.substr(p+3, prompt.size()-p-6));
++        }
++    }
++};
++
++struct budget {
++    const server_http_req & req;
++    clock_type::time_point end;
++    const std::atomic<bool> & closing;
++    void check() const {
++        if (closing.load()) throw failure{503, "shutdown"};
++        if (clock_type::now() >= end) throw failure{408, "timeout"};
++        if (req.should_stop && req.should_stop()) throw failure{499, "disconnected"};
++    }
++};
++
++struct workspace {
++    llama_context * ctx;
++    const llama_vocab * vocab;
++    const budget & limit;
++    llama_batch batch;
++    tokens previous;
++    workspace(llama_context * c, const budget & l) :
++        ctx(c), vocab(llama_model_get_vocab(llama_get_model(c))), limit(l),
++        batch(llama_batch_init(capacity, 0, 1)) {}
++    workspace(const workspace &) = delete;
++    ~workspace() {
++        llama_memory_clear(llama_get_memory(ctx), true);
++        llama_batch_free(batch);
++    }
++
++    tokens encode(const std::string & s, bool prompt) const {
++        tokens ids(capacity);
++        int n = llama_tokenize(vocab, s.data(), (int)s.size(), ids.data(), capacity, prompt, prompt);
++        fits(n >= 0);
++        require(n > 0);
++        ids.resize(n);
++        return ids;
++    }
++
++    void trim(int pos) {
++        if (!llama_memory_seq_rm(llama_get_memory(ctx), 0, pos, -1))
++            throw failure{500, "kv_trim_failed"};
++    }
++    void decode(const llama_token * ids, int n, int base, int first) {
++        limit.check();
++        fits(n > 0 && base+n <= capacity);
++        batch.n_tokens = n;
++        for (int i = 0; i < n; ++i) {
++            batch.token[i] = ids[i];
++            batch.pos[i] = base+i;
++            batch.n_seq_id[i] = 1;
++            batch.seq_id[i][0] = 0;
++            batch.logits[i] = i >= first;
++        }
++        if (llama_decode(ctx, batch) != 0) throw failure{500, "decode_failed"};
++        limit.check();
++    }
++
++    // Apply exactly the product's forced-prefix grammar, even if the greedy
++    // tokenization and the tokenizer choose different legal byte paths.
++    llama_token choose(const float * logits, llama_sampler * grammar) const {
++        int n = llama_vocab_n_tokens(vocab);
++        llama_token top = (llama_token)(std::max_element(logits, logits+n)-logits);
++        if (!grammar) return top;
++        llama_token_data single{top, logits[top], 0};
++        llama_token_data_array one{&single, 1, -1, false};
++        llama_sampler_apply(grammar, &one);
++        if (std::isfinite(single.logit)) return top;
++        std::vector<llama_token_data> all(n);
++        for (int i = 0; i < n; ++i) all[i] = {i, logits[i], 0};
++        llama_token_data_array candidates{all.data(), all.size(), -1, false};
++        llama_sampler_apply(grammar, &candidates);
++        auto best = std::max_element(all.begin(), all.end(),
++            [](const llama_token_data & a, const llama_token_data & b) { return a.logit < b.logit; });
++        if (!std::isfinite(best->logit)) throw failure{422, "no_legal_token"};
++        return best->id;
++    }
++
++    double logprob(int idx, llama_token tok) const {
++        // Same pre-sampling softmax and zero-probability handling as /completion.
++        for (const auto & t : get_token_probabilities(ctx, idx, 1)) {
++            if (t.id == tok) return completion_token_output::logarithm(t.p);
++        }
++        throw failure{500, "no_probability"};
++    }
++
++    json run(const input & in) {
++        limit.check();
++        auto ids = encode(in.prompt, true);
++        const int np = (int)ids.size();
++        auto draft = encode(in.text, false);
++        const int nd = (int)draft.size();
++        const int chars = (int)std::count_if(in.text.begin(), in.text.end(),
++            [](unsigned char c) { return (c & 0xc0) != 0x80; });
++        const int max_out = 64 + (in.score ? chars : 0);
++        fits(nd <= max_out && np+std::max(nd, max_out) <= capacity);
++
++        std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> grammar(nullptr, llama_sampler_free);
++        if (in.score) {
++            std::string rule = "root ::= \"";
++            for (char c : in.text) {
++                if (c == '\\' || c == '"') rule.push_back('\\');
++                rule.push_back(c);
++            }
++            rule += "\" [^\\n\\r\\uee00-\\uee0f]*";
++            grammar.reset(llama_sampler_init_grammar(vocab, rule.c_str(), "root"));
++            if (!grammar) throw failure{422, "grammar_failed"};
++        }
++
++        // Only reuse the common prompt within a single request. Retain the
++        // final prompt position in the batch so we get the first output row.
++        int reused = 0;
++        while (reused < np-1 && reused < (int)previous.size() && ids[reused] == previous[reused])
++            ++reused;
++        if (!previous.empty()) trim(reused);
++        previous = ids;
++        ids.insert(ids.end(), draft.begin(), draft.end());
++        int row = np-1-reused;
++        decode(ids.data()+reused, np+nd-reused, reused, row);
++        std::string out;
++        int accepted = 0, calls = 1;
++        bool verifying = true;
++        double forced_lp = 0, value_lp = 0;
++        size_t accounted = 0;
++        std::string stop = "limit";
++        for (int j = 0; j < max_out; ++j) {
++            limit.check();
++            const float * logits = llama_get_logits_ith(ctx, row);
++            if (!logits) throw failure{500, "no_logits"};
++            const llama_token id = choose(logits, grammar.get());
++            if (grammar) llama_sampler_accept(grammar.get(), id);
++            bool end = llama_vocab_is_eog(vocab, id);
++            if (!end) out += common_token_to_piece(vocab, id, false);
++
++            // process_token emits a probability only at complete UTF-8
++            // boundaries, including the zero-byte EOG token.
++            if (validate_utf8(out) == out.size()) {
++                size_t cut = out.find_first_of("\r\n");
++                if (!in.score) {
++                    for (int m = 0; m < 16; ++m) cut = std::min(cut, out.find(marker(m)));
++                }
++                if (cut != std::string::npos) {
++                    out.resize(cut);
++                    stop = "word";
++                    break;
++                }
++                if (in.score) {
++                    double lp = logprob(row, id);
++                    if (accounted < in.text.size()) forced_lp += lp;
++                    else value_lp += lp;
++                    accounted = out.size();
++                }
++            }
++            if (end) {
++                stop = "eos";
++                break;
++            }
++            if (verifying && j < nd && id == draft[j]) {
++                ++accepted;
++                ++row;
++                continue;
++            }
++            // All later draft rows were conditioned on a different token.
++            if (verifying && j < nd) trim(np+j);
++            verifying = false;
++            if (j+1 < max_out) {
++                decode(&id, 1, np+j, 0);
++                row = 0;
++                ++calls;
++            }
++        }
++        limit.check();
++        if (!is_valid_utf8(out)) throw failure{422, "incomplete_output"};
++        if (!in.score) return json{{"content", out}, {"accepted", accepted}, {"draft_tokens", nd},
++                                   {"decode_calls", calls}, {"stop_type", stop}};
++        if (out.compare(0, in.text.size(), in.text) || accounted < in.text.size())
++            throw failure{422, "forced_prefix_failed"};
++        std::string value = out.substr(in.text.size());
++        const size_t start = value.find_first_not_of(" \t\r\n");
++        if (start == std::string::npos) value.clear();
++        else value = value.substr(start, value.find_last_not_of(" \t\r\n")-start+1);
++        return json{{"ok", true}, {"forced_logprob", forced_lp}, {"value_logprob", value_lp},
++                    {"value", value}, {"decode_calls", calls}, {"reused", reused}, {"stop_type", stop}};
++    }
++};
++
++class service {
++    std::mutex gate;
++    std::atomic<bool> closing{false};
++    std::unique_ptr<llama_context, decltype(&llama_free)> ctx{nullptr, llama_free};
++    bool enabled = false;
++
++    static server_http_res_ptr reply(int status, const json & body) {
++        auto res = std::make_unique<server_http_res>();
++        res->status = status;
++        res->headers["Cache-Control"] = "no-store";
++        res->data = body.dump();
++        return res;
++    }
++
++    server_http_res_ptr handle(const server_http_req & req, bool score) {
++        const auto started = clock_type::now();
++        try {
++            std::unique_lock<std::mutex> lock(gate, std::try_to_lock);
++            if (!lock.owns_lock()) throw failure{429, "busy"};
++            if (!ctx || closing.load()) throw failure{503, "unavailable"};
++            fits(req.body.size() <= 32768);
++            // Requests are flat or an object with a single array of objects.
++            bool quoted = false, escaped = false;
++            int depth = 0;
++            for (char c : req.body) {
++                if (escaped) { escaped = false; continue; }
++                if (quoted && c == '\\') { escaped = true; continue; }
++                if (c == '"') quoted = !quoted;
++                if (quoted) continue;
++                if (c == '[' || c == '{') require(++depth <= 3);
++                if (c == ']' || c == '}') require(--depth >= 0);
++            }
++            json obj = json::parse(req.body);
++            require(obj.is_object());
++            int timeout = 2000;
++            if (obj.contains("timeout_ms")) {
++                const auto & v = obj.at("timeout_ms");
++                require(v.is_number_integer() && v.get<double>() >= 1 && v.get<double>() <= 2000);
++                timeout = v.get<int>();
++            }
++            const budget limit{req, started+std::chrono::milliseconds(timeout), closing};
++            limit.check();
++            std::vector<input> jobs;
++            if (score) {
++                const auto & items = obj.at("jobs");
++                require(items.is_array() && !items.empty());
++                fits(items.size() <= 16);
++                for (const auto & job : items) jobs.emplace_back(job, true);
++            } else {
++                jobs.emplace_back(obj, false);
++            }
++            json results = json::array();
++            {
++                workspace work(ctx.get(), limit);
++                for (const auto & job : jobs) results.push_back(work.run(job));
++            }
++            limit.check();
++            if (score) return reply(200, json{{"results", results}});
++            return reply(200, results.at(0));
++        } catch (const failure & f) {
++            return reply(f.status, json{{"error", f.reason}});
++        } catch (const common_json_error &) {
++            return reply(400, json{{"error", "invalid_json"}});
++        } catch (...) {
++            return reply(500, json{{"error", "inference_failed"}});
++        }
++    }
++
++public:
++    void add_routes(server_http_context & http, const common_params & params) {
++        const char * opt = std::getenv("MOZLUMI_SPEC_V1");
++        if (!opt || std::string(opt) != "1" || params.sleep_idle_seconds > 0 ||
++            params.hostnames.size() != 1 || params.hostnames[0] != "127.0.0.1" ||
++            params.api_keys.empty() || params.embedding ||
++            std::any_of(params.api_keys.begin(), params.api_keys.end(),
++                        [](const std::string & s) { return s.empty(); })) return;
++        enabled = true;
++        http.post("/mozlumi/v1/generate", [this](const server_http_req & r) { return handle(r, false); });
++        http.post("/mozlumi/v1/score", [this](const server_http_req & r) { return handle(r, true); });
++    }
++
++    // Main thread, after load_model and before is_ready. No router or sleep.
++    void init(llama_context * ordinary, int threads) {
++        if (!enabled || !ordinary) return;
++        auto cp = llama_context_default_params();
++        cp.n_ctx = cp.n_batch = cp.n_ubatch = capacity;
++        cp.n_threads = cp.n_threads_batch = threads > 0 ? threads : 4;
++        // The model is owned by server_context, which outlives this service.
++        auto * model = const_cast<llama_model *>(llama_get_model(ordinary));
++        ctx.reset(llama_init_from_model(model, cp));
++    }
++
++    void close() {
++        closing.store(true);
++        std::lock_guard<std::mutex> lock(gate);
++        ctx.reset();
++    }
++};
++} // namespace mozlumi_v1

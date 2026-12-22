@@ -134,6 +134,10 @@ bool ServeOneRequest(int server_fd, const ZenzLiveRequest& expected_request,
   ZenzWireRequestHeader request_header = {};
   std::string received_prompt;
   bool ok = ReadAll(client_fd, &request_header, sizeof(request_header));
+  uint32_t extra = 0;
+  if (expected_request.use_spec_score || expected_request.use_spec_draft) {
+    ok = ok && ReadAll(client_fd, &extra, sizeof(extra));
+  }
   if (ok && request_header.prompt_size <= 4096) {
     received_prompt.assign(request_header.prompt_size, '\0');
     if (request_header.prompt_size > 0) {
@@ -144,9 +148,19 @@ bool ServeOneRequest(int server_fd, const ZenzLiveRequest& expected_request,
     ok = false;
   }
 
+  if (expected_request.use_spec_draft) {
+    std::string draft(expected_request.mozc_value.size(), '\0');
+    ok = ok && request_header.kind == zenz::kZenzWireKindDraft &&
+         extra == draft.size() && ReadAll(client_fd, draft.data(), draft.size()) &&
+         draft == expected_request.mozc_value;
+  } else if (expected_request.use_spec_score) {
+    ok = ok && request_header.kind == zenz::kZenzWireKindScore &&
+         extra == expected_request.rank_threshold_1e4;
+  } else {
+    ok = ok && request_header.kind == kZenzWireKindRequest;
+  }
   ok = ok && request_header.magic == kZenzWireMagic &&
        request_header.version == kZenzWireVersion &&
-       request_header.kind == kZenzWireKindRequest &&
        request_header.generation == expected_request.generation &&
        request_header.timeout_msec == expected_request.timeout_msec &&
        request_header.max_output_chars == expected_request.max_output_chars &&
@@ -223,6 +237,26 @@ TEST(ZenzUnixSocketClientTest, ExchangesSharedWireProtocolWithoutLaunching) {
   EXPECT_EQ(response.key, request.key);
   EXPECT_EQ(response.value, expected_value);
   EXPECT_EQ(response.debug, expected_debug);
+}
+
+TEST(ZenzUnixSocketClientTest, SendsDraftBytesAndRankThresholdSeparately) {
+  for (bool score : {false, true}) {
+    ScopedSocketDirectory dir;
+    const int fd = CreateListeningSocket(dir.socket_path());
+    ASSERT_GE(fd, 0);
+    auto request = MakeRequest(17, "prompt", 1000);
+    request.use_spec_draft = !score;
+    request.use_spec_score = score;
+    request.rank_threshold_1e4 = score ? 8000 : 0;
+    request.mozc_value = "下書き";
+    std::thread server([&] {
+      EXPECT_TRUE(ServeOneRequest(fd, request, "result", "ok"));
+    });
+    ZenzUnixSocketClient client(dir.socket_path(), [] { return false; });
+    EXPECT_TRUE(client.Convert(request).ok);
+    server.join();
+    ::close(fd);
+  }
 }
 
 TEST(ZenzUnixSocketClientTest, LaunchesScorerAndUsesFreshRequestDeadline) {

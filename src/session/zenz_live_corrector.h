@@ -39,6 +39,11 @@ struct ZenzLiveRequest {
   uint32_t max_output_chars = 128;
 
   absl::Time issued_at;
+
+  // macOS Unix transport only. Leave warmup and live requests on kind 1.
+  bool use_spec_draft = false;
+  bool use_spec_score = false;
+  uint32_t rank_threshold_1e4 = 0;
 };
 
 struct ZenzLiveResponse {

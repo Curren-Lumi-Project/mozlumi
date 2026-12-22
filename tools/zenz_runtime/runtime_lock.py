@@ -47,6 +47,13 @@ def read_lock(root: pathlib.Path) -> dict:
             require(bool(SHA.fullmatch(data[platform][field])), f"{platform}.{field} invalid")
     require(bool(SHA.fullmatch(data["macos"]["patched_main_sha256"])),
             "macos patched main hash invalid")
+    require(data["macos"]["source_patches"] == ["tokenizer", "dual_liveness", "spec_v1"],
+            "unexpected macOS source patches or order")
+    for field in ("patched_server_sha256", "spec_header_sha256"):
+        require(bool(SHA.fullmatch(data["macos"][field])), f"macos.{field} invalid")
+    require(data["patches"]["spec_v1"]["file"] ==
+            "src/mac/installer/zenz_runtime/patches/llama-server-mozlumi-spec-v1.patch",
+            "unexpected spec v1 patch path")
     for name, p in data["patches"].items():
         require(bool(SHA.fullmatch(p["sha256"])), f"invalid patch hash: {name}")
         require(p["file"].startswith("src/mac/installer/zenz_runtime/patches/"),
@@ -63,7 +70,7 @@ def read_lock(root: pathlib.Path) -> dict:
         require(asset["pe_machine"].lower() == machine.lower(), "invalid PE machine contract")
         require(bool(SHA.fullmatch(asset["sha256"])), f"invalid {arch} hash")
         require(isinstance(asset["source_patches"], list) and
-                all(p in data["patches"] for p in asset["source_patches"]),
+                all(p in data["patches"] and p != "spec_v1" for p in asset["source_patches"]),
                 "unknown applied patch")
     require(data["windows"]["arm64"]["ggml_native"] is False and
             data["windows"]["arm64"]["ggml_cpu_arm_arch"] == "armv8-a",
@@ -95,6 +102,7 @@ def validate_assets(root: pathlib.Path, data: dict) -> list[str]:
     out = []
     for key, asset in (("tokenizer", data["patches"]["tokenizer"]),
                        ("dual_liveness", data["patches"]["dual_liveness"]),
+                       ("spec_v1", data["patches"]["spec_v1"]),
                        ("model", {"file": data["model"]["windows_file"],
                                   "sha256": data["model"]["sha256"]})):
         h = sha256_file(root / asset["file"])
@@ -171,6 +179,10 @@ def rules(data: dict) -> list[Rule]:
     build = mac + "build_universal_runtime.zsh"
     stage = mac + "stage_runtime_assets.zsh"
     verify = mac + "verify_release_package.zsh"
+    for script in (build, stage, verify):
+        r.append(assignment(script, "SPEC_PATCH_SHA256", p["spec_v1"]["sha256"].lower()))
+        r.append(assignment(script, "SPEC_SERVER_SHA256", m["patched_server_sha256"].lower()))
+        r.append(assignment(script, "SPEC_HEADER_SHA256", m["spec_header_sha256"].lower()))
     for var, v in [
         ("LLAMA_TAG", mt), ("LLAMA_COMMIT", mc),
         ("PATCH_SHA256", mp.lower()), ("PATCHED_SOURCE_SHA256", mv),

@@ -136,4 +136,19 @@ filegroup(
     srcs = ["plugins/platforms/libqcocoa.dylib"],
 )
 
+filegroup(
+    name = "libqoffscreen",
+    srcs = ["plugins/platforms/libqoffscreen.dylib"],
+)
+
+filegroup(
+    name = "qt_test_frameworks",
+    srcs = [
+        "lib/QtCore.framework/Versions/A/QtCore",
+        "lib/QtGui.framework/Versions/A/QtGui",
+        "lib/QtPrintSupport.framework/Versions/A/QtPrintSupport",
+        "lib/QtWidgets.framework/Versions/A/QtWidgets",
+    ],
+)
+
 exports_files(glob(["libexec/*"]))

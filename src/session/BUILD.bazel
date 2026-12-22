@@ -110,6 +110,7 @@ mozc_cc_library(
     srcs = ["zenz_repeat_check.cc"],
     hdrs = ["zenz_repeat_check.h"],
     deps = [
+        "//base:number_util",
         "//base:util",
         "@com_google_absl//absl/strings",
         "@com_google_absl//absl/types:span",
@@ -597,6 +598,29 @@ mozc_cc_test(
         "@com_google_absl//absl/status:statusor",
         "@com_google_absl//absl/strings",
         "@com_google_absl//absl/strings:str_format",
+        "@com_google_absl//absl/time",
+    ],
+)
+
+mozc_cc_test(
+    name = "ai_history_test",
+    size = "medium",
+    srcs = ["ai_history_test.cc"],
+    deps = [
+        ":ime_context",
+        ":keymap",
+        ":session",
+        "//composer:table",
+        "//config:config_handler",
+        "//converter:segments",
+        "//data_manager/oss:oss_data_manager",
+        "//engine",
+        "//engine:engine_converter_interface",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+        "//zenz:typo_batch",
         "@com_google_absl//absl/time",
     ],
 )

@@ -1417,6 +1417,41 @@ bool Converter::EvaluateExternalConversionSegments(
   return true;
 }
 
+bool Converter::AllowsAiHistoryReplacement(
+    const converter::Candidate& current,
+    const converter::Candidate& replacement) const {
+  constexpr uint32_t kProtectedAttributes =
+      converter::Attribute::USER_DICTIONARY |
+      converter::Attribute::SPELLING_CORRECTION |
+      converter::Attribute::TYPING_CORRECTION;
+  using Callback = dictionary::DictionaryInterface::Callback;
+  const auto is_ordinary_word = [&](const converter::Candidate& candidate) {
+    if ((candidate.attributes & kProtectedAttributes) ||
+        !candidate.proper_noun_spans.empty() ||
+        pos_matcher_.IsUniqueNoun(candidate.lid) ||
+        pos_matcher_.IsUniqueNoun(candidate.rid) ||
+        candidate.content_key.empty() || candidate.content_value.empty()) {
+      return false;
+    }
+    bool found = false;
+    dictionary::InlineCallback callback;
+    callback.OnToken([&](absl::string_view, absl::string_view,
+                         const dictionary::Token& token) {
+      if (token.key == candidate.content_key &&
+          token.value == candidate.content_value &&
+          !pos_matcher_.IsUniqueNoun(token.lid) &&
+          !pos_matcher_.IsUniqueNoun(token.rid)) {
+        found = true;
+        return Callback::TRAVERSE_DONE;
+      }
+      return Callback::TRAVERSE_CONTINUE;
+    });
+    modules().GetDictionary().LookupExact(candidate.content_key, &callback);
+    return found;
+  };
+  return is_ordinary_word(current) && is_ordinary_word(replacement);
+}
+
 void Converter::LookupUserDictionaryPrefixEntries(
     absl::string_view key,
     std::vector<UserDictionaryLookupResult>* results) const {

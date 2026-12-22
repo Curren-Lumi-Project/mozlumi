@@ -74,7 +74,8 @@ std::optional<ZenzLiveResponse> ZenzLiveCorrector::TakeResult(
     return std::nullopt;
   }
   if (latest_result_->generation != generation) {
-    latest_result_.reset();
+    // A delayed poll can belong to an older request. Leave the result for
+    // its owner. Submit, cancellation and the next response replace it.
     return std::nullopt;
   }
 

@@ -392,7 +392,7 @@ FAILED:	みるめ	見る目	Conversion Expected 9	敏馬	2.30.5520
 OK:	みるめじんじゃ	敏馬神社	Conversion Expected 9	敏馬神社	2.30.5520
 OK:	けつりょう	結了	Conversion Expected 9	結了	2.30.5520
 FAILED:	にかんじ	に感じ	Conversion Expected 99	二簡字	3.33.6153
-OK:	ころんびあ	コロンビア	Conversion Expected 5	Colombia	3.33.6141
+FAILED:	ころんびあ	コロンビア	Conversion Expected 5	Colombia	3.33.6153
 OK:	はくしかてい	博士課程	Conversion Expected	博士課程	2.30.5544
 OK:	いねこき	稲核	Conversion Expected 9	稲㧡	2.30.5544
 OK:	かぜをひく	風邪をひく	Conversion Match	風邪	2.30.5544
@@ -661,7 +661,7 @@ OK:	てあらう	て洗う	Prediction Expected 2	手洗う	3.34.6239
 OK:	しゃしんとる	写真取る	Prediction Expected 2	写真撮る	3.34.6239
 OK:	しごといく	仕事行く	Prediction Expected 2	仕事行く	3.34.6239
 OK:	いすすわる	椅子座る	Prediction Expected 2	椅子座る	3.34.6239
-FAILED:	おなかすいた	おなかすいた	Prediction Expected 2	お腹すいた	3.33.6153
+OK:	おなかすいた	お腹すいた	Prediction Expected 2	お腹すいた	3.33.6153
 FAILED:	あめふる	雨フル	Prediction Expected 2	雨降る	3.33.6153
 FAILED:	はみがく	は磨く	Prediction Expected 2	歯磨く	3.34.6239
 OK:	かおあらう	顔洗う	Prediction Expected 2	顔洗う	3.34.6239

@@ -891,6 +891,7 @@ TEST_F(UserSegmentHistoryRewriterTest,
         KaSegments("こうかい", "公開", /*ka_first=*/true, context_sensitive);
     rewriter->Rewrite(request, &same);
     EXPECT_EQ(same.segment(1).candidate(0).value, "化");
+    EXPECT_FALSE(same.segment(1).HasContextIndependentTopForAi());
 
     // After another noun, "か" stays first only when it is CONTEXT_SENSITIVE
     // (Build 92). Without it (Build 90), 化 came back after every noun.
@@ -899,7 +900,38 @@ TEST_F(UserSegmentHistoryRewriterTest,
     rewriter->Rewrite(request, &other);
     EXPECT_EQ(other.segment(1).candidate(0).value,
               context_sensitive ? "か" : "化");
+    EXPECT_EQ(other.segment(1).HasContextIndependentTopForAi(),
+              !context_sensitive);
   }
+}
+
+TEST_F(UserSegmentHistoryRewriterTest, LearnedDefaultIsOnlyProtectedForAi) {
+  auto rewriter = CreateUserSegmentHistoryRewriter();
+  rewriter->Clear();
+  const ConversionRequest request = CreateConversionRequest();
+  Segments segments;
+  InitSegments(&segments, 1);
+  Segment* segment = segments.mutable_segment(0);
+  segment->mutable_candidate(0)->key = segment->key();
+  rewriter->Rewrite(request, &segments);
+  EXPECT_TRUE(segment->learned_top_for_ai().empty());
+
+  // A choice made when the dictionary default was displayed below the AI.
+  Segments committed = segments;
+  committed.mutable_segment(0)->set_segment_type(Segment::FIXED_VALUE);
+  committed.mutable_segment(0)->mutable_candidate(0)->attributes |=
+      converter::Attribute::RERANKED;
+  rewriter->Finish(request, committed);
+  ASSERT_TRUE(rewriter->Rewrite(request, &segments));
+  EXPECT_EQ(segment->learned_top_for_ai(), "candidate0");
+  EXPECT_FALSE(segment->HasContextIndependentTopForAi());
+  EXPECT_TRUE(segment->candidate(0).attributes &
+              converter::Attribute::BEST_CANDIDATE);
+  EXPECT_FALSE(segment->candidate(0).attributes &
+               converter::Attribute::USER_SEGMENT_HISTORY_REWRITER);
+  ASSERT_TRUE(rewriter->ClearHistoryEntry(segments, 0, 0));
+  rewriter->Rewrite(request, &segments);
+  EXPECT_TRUE(segment->learned_top_for_ai().empty());
 }
 
 TEST_F(UserSegmentHistoryRewriterTest, BasicTest) {

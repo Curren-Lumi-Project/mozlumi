@@ -82,6 +82,7 @@ mozc_dataset(
         # (しゅつのう → 出|脳). The もしかして mark still comes from
         # mozlumi_reading_correction.tsv.
         "//data/dictionary_manual:mozlumi_misreading_words.txt",
+        "//data/dictionary_manual:mozlumi_words.txt",
     ],
     emoji_src = "//data/emoji:emoji_data.tsv",
     emoticon_categorized_src = (
