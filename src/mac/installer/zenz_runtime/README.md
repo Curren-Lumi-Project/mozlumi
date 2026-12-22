@@ -205,7 +205,7 @@ up to 16 jobs per call to `/mozlumi/v1/score`. Kind 1 keeps the original
 /completion protocol. The new requests reserve at least half of the
 remaining time for a legacy retry. Only whole-sentence pairs carry a
 promotion threshold. The scorer repeats their grammar scoring when the
-margin is less than 0.02 away from the threshold.
+margin is less than 0.08 away from the threshold.
 
 ## Stage the formal runtime
 

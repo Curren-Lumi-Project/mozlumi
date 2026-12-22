@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/time/time.h"
 #include "composer/table.h"
 #include "config/config_handler.h"
 #include "converter/segments.h"
@@ -35,6 +36,72 @@ class SessionTestPeer {
         std::make_unique<ZenzLiveCorrector>(std::move(reply));
     session.context_->mutable_composer()->SetPreeditTextForTestOnly(reading);
     session.context_->set_state(ImeContext::COMPOSITION);
+  }
+
+  static void SeedPending(Session& s) {
+    s.pending_ai_candidates_.pending = true;
+    s.pending_ai_rank_.pending = true;
+    s.pending_ai_rank_.key = "はんえい";
+    s.pending_ai_rank_.issued_at = absl::InfiniteFuture();
+    s.pending_typo_zenz_.pending = true;
+    s.pending_typo_zenz_.key = "はんえい";
+    s.pending_typo_zenz_.issued_at = absl::InfiniteFuture();
+  }
+
+  static void ExpectCleared(const Session& s) {
+    EXPECT_FALSE(s.pending_ai_candidates_.pending);
+    EXPECT_FALSE(s.pending_ai_rank_.pending);
+    EXPECT_FALSE(s.pending_ai_rank_.prepared);
+    EXPECT_FALSE(s.pending_typo_zenz_.pending);
+  }
+
+  static bool Force(Session& s, commands::Command* command) {
+    return s.ForceZenzLiveCorrection(command, true);
+  }
+
+  static void CheckVisibleCorrection(Session& s) {
+    SeedPending(s);
+    // The ordinary Space conversion must keep polling for a pending score.
+    commands::Command ordinary;
+    s.ApplyTypoZenz(&ordinary);
+    ASSERT_TRUE(ordinary.output().has_callback());
+    ASSERT_TRUE(s.pending_typo_zenz_.pending);
+
+    s.live_conversion_active_ = true;
+    s.zenz_live_visible_generation_ = 42;
+    s.zenz_live_key_ = s.live_conversion_key_ = "はんえい";
+    s.zenz_live_mozc_value_ = s.live_conversion_value_ = "反映";
+    s.zenz_live_value_ = "繁栄";
+    ASSERT_TRUE(s.HasVisibleZenzLiveCorrection());
+    commands::Command rank;
+    s.ApplyAiRank(&rank);
+    EXPECT_FALSE(rank.output().has_callback());
+    EXPECT_FALSE(s.pending_ai_rank_.pending);
+    commands::Command typo;
+    s.ApplyTypoZenz(&typo);
+    EXPECT_FALSE(typo.output().has_callback());
+    EXPECT_FALSE(s.pending_typo_zenz_.pending);
+  }
+
+  static void RequestAfterResize(Session& s, commands::Command* command) {
+    s.MaybeScheduleAiCandidates(command);
+  }
+
+  static void CheckStaleAggregate(Session& s,
+                                  const std::vector<std::string>& keys) {
+    Session::AiAggregate old;
+    old.span.segment_index = 0;
+    old.span.segment_keys = keys;
+    old.key = "はんえいをかくにんする";
+    old.mozc_value = "反映を確認する";
+    old.ai_value = "繁栄を確認する";
+    std::vector<engine::ExternalSegmentCandidate> replacements;
+    size_t kana_kept = 0;
+    EXPECT_EQ(s.MergeAiAggregatesForPromotion({old}, 10.0, false,
+                                              &replacements, &kana_kept),
+              0);
+    EXPECT_TRUE(replacements.empty());
+    EXPECT_EQ(kana_kept, 0);
   }
 
   static bool CheckingSameWord(const Session& session) {
@@ -118,13 +185,15 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
     SetZenzClientDisabledForTest(false);
   }
 
+  enum class Pause { kNone, kBeforeAnswer, kBeforeRank };
+
   // Use a fresh composition and context for each conversion. Only the engine
   // and its isolated history survive between the two sessions.
   void Convert(const std::string& ai, const std::string& expected_initial,
                const std::string& recheck = "",
                const std::string& reading = "はんえい",
                ScoreJobs score_jobs = {},
-               std::string preceding = "") {
+               std::string preceding = "", Pause pause = Pause::kNone) {
     if (!recheck.empty()) {
       preceding = "反映した。";
     }
@@ -161,6 +230,15 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
     if (!ai.empty()) {
       ASSERT_TRUE(command.output().has_callback());
     }
+    if (pause == Pause::kBeforeAnswer) {
+      pending_ = std::move(command);
+      return;
+    }
+    Poll(std::move(command), preceding, pause);
+  }
+
+  void Poll(commands::Command command, const std::string& preceding = "",
+            Pause pause = Pause::kNone) {
     for (int i = 0; command.output().has_callback(); ++i) {
       ASSERT_LT(i, 300);
       const auto callback = command.output().callback();
@@ -174,8 +252,13 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
       ASSERT_TRUE(session_->SendCommand(&command));
       ranked_ |= SessionTestPeer::Ranking(*session_);
       same_word_ |= SessionTestPeer::CheckingSameWord(*session_);
+      if (pause == Pause::kBeforeRank && ranked_) {
+        pending_ = std::move(command);
+        return;
+      }
     }
     shown_ = Shown(command);
+    hint_ = command.output().ai_candidate_hint();
   }
 
   void Commit(const std::string& expected, bool next) {
@@ -207,11 +290,131 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
 
   std::unique_ptr<Engine> engine_;
   std::unique_ptr<Session> session_;
+  commands::Command pending_;
+  std::string hint_;
   std::string shown_;
   size_t protected_ = 0;
   bool ranked_ = false;
   bool same_word_ = false;
 };
+
+TEST_F(AiHistoryTest, EscapeDropsPendingScores) {
+  ASSERT_NO_FATAL_FAILURE(Convert("反映", "反映"));
+  SessionTestPeer::SeedPending(*session_);
+  commands::Command cancel;
+  cancel.mutable_input()->set_type(commands::Input::SEND_KEY);
+  cancel.mutable_input()->mutable_key()->set_special_key(
+      commands::KeyEvent::ESCAPE);
+  ASSERT_TRUE(session_->SendKey(&cancel));
+  ASSERT_NE(session_->context().state(), ImeContext::CONVERSION);
+  SessionTestPeer::ExpectCleared(*session_);
+}
+
+TEST_F(AiHistoryTest, RevertDropsPendingScores) {
+  ASSERT_NO_FATAL_FAILURE(Convert("反映", "反映"));
+  SessionTestPeer::SeedPending(*session_);
+  commands::Command cancel;
+  cancel.mutable_input()->set_type(commands::Input::SEND_COMMAND);
+  cancel.mutable_input()->mutable_command()->set_type(
+      commands::SessionCommand::REVERT);
+  ASSERT_TRUE(session_->SendCommand(&cancel));
+  ASSERT_NE(session_->context().state(), ImeContext::CONVERSION);
+  SessionTestPeer::ExpectCleared(*session_);
+}
+
+TEST_F(AiHistoryTest, ManualConversionDropsPendingScores) {
+  ASSERT_NO_FATAL_FAILURE(Convert("反映", "反映"));
+  SessionTestPeer::SeedPending(*session_);
+  commands::Command manual;
+  ASSERT_TRUE(SessionTestPeer::Force(*session_, &manual));
+  SessionTestPeer::ExpectCleared(*session_);
+}
+
+TEST_F(AiHistoryTest, WithoutHistoryDropsPendingScores) {
+  ASSERT_NO_FATAL_FAILURE(Convert("反映", "反映"));
+  SessionTestPeer::SeedPending(*session_);
+  commands::Command fresh;
+  ASSERT_TRUE(session_->ConvertWithoutHistory(&fresh));
+  SessionTestPeer::ExpectCleared(*session_);
+}
+
+TEST_F(AiHistoryTest, VisibleManualConversionRejectsScores) {
+  ASSERT_NO_FATAL_FAILURE(Convert("反映", "反映"));
+  SessionTestPeer::CheckVisibleCorrection(*session_);
+}
+
+TEST_F(AiHistoryTest, OldPollDoesNotConsumeManualResult) {
+  ZenzLiveCorrector worker(
+      std::make_unique<FixedReply>("繁栄", "", ScoreJobs{}));
+  ZenzLiveRequest manual;
+  manual.generation = 42;
+  manual.key = "はんえい";
+  worker.Submit(std::move(manual));
+  for (int i = 0; i < 100; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    EXPECT_FALSE(worker.TakeResult(41).has_value());
+    if (auto result = worker.TakeResult(42)) {
+      EXPECT_EQ(result->value, "繁栄");
+      EXPECT_FALSE(worker.TakeResult(42).has_value());
+      return;
+    }
+  }
+  FAIL() << "The newer response did not reach the manual conversion";
+}
+
+TEST_F(AiHistoryTest, AttachedQuestionMarkRetainsAiCandidate) {
+  ASSERT_NO_FATAL_FAILURE(Convert("繁栄？", "反映？", "", "はんえい？", {}, "",
+                                  Pause::kBeforeAnswer));
+  commands::Command joined;
+  ASSERT_TRUE(session_->SegmentWidthExpand(&joined));
+  ASSERT_EQ(joined.output().preedit().segment_size(), 1);
+  ASSERT_EQ(Shown(joined), "反映？");
+  SessionTestPeer::RequestAfterResize(*session_, &joined);
+  ASSERT_TRUE(joined.output().has_callback());
+  ASSERT_NO_FATAL_FAILURE(Poll(std::move(joined)));
+  EXPECT_TRUE(ranked_);
+  EXPECT_EQ(shown_, "繁栄？");
+}
+
+TEST_F(AiHistoryTest, LateRankDoesNotReplaceResizedSegment) {
+  for (bool expand : {false, true}) {
+    SCOPED_TRACE(expand);
+    ASSERT_NO_FATAL_FAILURE(Convert("繁栄を確認する", "反映を確認する", "",
+                                    "はんえいをかくにんする", {}, "",
+                                    Pause::kBeforeRank));
+    ASSERT_TRUE(SessionTestPeer::Ranking(*session_));
+    std::vector<std::string> original_keys;
+    ASSERT_TRUE(session_->context().converter().GetConversionSegmentKeys(
+        &original_keys));
+    ASSERT_GE(original_keys.size(), 2);
+    const auto& first = pending_.output().preedit().segment(0);
+    ASSERT_EQ(first.value(), "反映を");
+    commands::Command resized;
+    ASSERT_TRUE(expand ? session_->SegmentWidthExpand(&resized)
+                       : session_->SegmentWidthShrink(&resized));
+    ASSERT_TRUE(SessionTestPeer::Ranking(*session_));
+    ASSERT_NE(resized.output().preedit().segment(0).key(), first.key());
+    SessionTestPeer::CheckStaleAggregate(*session_, original_keys);
+    ASSERT_NO_FATAL_FAILURE(Poll(std::move(pending_)));
+    EXPECT_FALSE(SessionTestPeer::Ranking(*session_));
+    EXPECT_EQ(shown_, Shown(resized));
+    EXPECT_TRUE(hint_.empty());
+  }
+}
+
+TEST_F(AiHistoryTest, RejectedWordIsNotAdvertisedByAnUnchangedLabel) {
+  ASSERT_NO_FATAL_FAILURE(Convert("反映を確忍する", "反映を確認する", "",
+                                  "はんえいをかくにんする", {}, "",
+                                  Pause::kBeforeAnswer));
+  commands::Command focus;
+  ASSERT_TRUE(session_->SegmentFocusRight(&focus));
+  commands::Command resized;
+  ASSERT_TRUE(session_->SegmentWidthShrink(&resized));
+  ASSERT_EQ(resized.output().preedit().segment(0).value(), "反映を");
+  ASSERT_NO_FATAL_FAILURE(Poll(std::move(pending_)));
+  EXPECT_TRUE(hint_.empty());
+  EXPECT_FALSE(ranked_);
+}
 
 TEST_F(AiHistoryTest, KeepLearnedDictionaryFirst) {
   ASSERT_NO_FATAL_FAILURE(Convert("繁栄", "反映"));

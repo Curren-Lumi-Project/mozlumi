@@ -210,7 +210,7 @@ bool ReconcileZenzBaselineKeysForRequest(
 ZenzSegmentProjection ProjectZenzValueToMozcSegments(
     const std::vector<ZenzBaselineSegment>& baseline_segments,
     absl::string_view full_key, absl::string_view full_value,
-    bool allow_inflected_tail) {
+    ZenzProjectionMode mode) {
   const int segment_size = static_cast<int>(baseline_segments.size());
   if (segment_size <= 0 || full_key.empty() || full_value.empty()) {
     return {};
@@ -246,7 +246,8 @@ ZenzSegmentProjection ProjectZenzValueToMozcSegments(
   // For 木|論 -> 目論ん, anchoring 論 leaves ん without a reading. Keep
   // the changed pair as one gap; never guess an internal boundary or
   // accept an arbitrary continuation of the sentence.
-  if (allow_inflected_tail && segment_size >= 2 && !anchors.empty() &&
+  if (mode == ZenzProjectionMode::kSpaceConversion && segment_size >= 2 &&
+      !anchors.empty() &&
       anchors.back().index == segment_size - 1) {
     const Anchor& last = anchors.back();
     const int previous = anchors.size() == 1 ? -1 : anchors[anchors.size() - 2].index;
@@ -280,10 +281,11 @@ ZenzSegmentProjection ProjectZenzValueToMozcSegments(
     }
 
     const ZenzBaselineSegment& baseline = projection_segments[index];
-    if (zenz_value == baseline.value) {
+    if (mode == ZenzProjectionMode::kSpaceConversion ||
+        zenz_value == baseline.value) {
       result.segments.push_back(
-          {baseline.key, baseline.value, std::string(zenz_value), false, true,
-           {}});
+          {baseline.key, baseline.value, std::string(zenz_value),
+           zenz_value != baseline.value, true, {}});
       return true;
     }
 

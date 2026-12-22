@@ -975,6 +975,8 @@ class Session {
   bool ApplyAiCandidatesInternal(commands::Command* command);
   void AttachAiCandidatesPollCallback(commands::Command* command) const;
   void ClearAiCandidates();
+  void ClearConversionAiState();
+  bool ChangeSegmentWidth(mozc::commands::Command* command, bool expand);
 
   // Mozlumi: scores the sentence typo fixes with Zenz and the context, after
   // the conversion (and its AI candidate) is shown, and replaces the fixes
