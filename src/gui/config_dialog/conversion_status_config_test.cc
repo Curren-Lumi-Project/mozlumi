@@ -115,6 +115,90 @@ void Apply(ConfigDialog& dialog) {
   EXPECT_FALSE(apply->isEnabled());
 }
 
+// Exercise the same editor in both the scrollable and Linux layouts.
+void CheckCandidatePlacement() {
+  Config original = ConfigHandler::GetProductDefaultConfig();
+  original.set_candidate_window_gap_percent(37);
+  ConfigHandler::SetConfig(original);
+  ConfigDialog dialog;
+  auto* appearance = dialog.findChild<QWidget*>("inputAppearanceTab");
+  ASSERT_NE(appearance, nullptr);
+  auto* tabs = qobject_cast<QTabWidget*>(appearance->parentWidget()->parentWidget());
+  ASSERT_NE(tabs, nullptr);
+  tabs->setCurrentWidget(appearance);
+  auto* position = dialog.findChild<QComboBox*>("candidateWindowPositionComboBox");
+  auto* gap = dialog.findChild<QComboBox*>("candidateWindowGapComboBox");
+  auto* hint = dialog.findChild<QLabel*>("candidateWindowPositionHint");
+  auto* reset = dialog.findChild<QPushButton*>("rendererAppearanceResetButton");
+  ASSERT_NE(position, nullptr);
+  ASSERT_NE(gap, nullptr);
+  ASSERT_NE(hint, nullptr);
+  ASSERT_NE(reset, nullptr);
+  ASSERT_EQ(position->count(), 2);
+  ASSERT_EQ(gap->count(), 4);
+  dialog.resize(800, 710);
+  dialog.show();
+  QApplication::processEvents();
+  ASSERT_TRUE(position->isVisible());
+  ASSERT_TRUE(gap->isVisible());
+  ASSERT_TRUE(hint->isVisible());
+  EXPECT_EQ(position->currentData().toInt(), 0);
+  EXPECT_EQ(gap->currentData().toInt(), 25);
+  const auto below = hint->text();
+  EXPECT_FALSE(below.isEmpty());
+  const auto capture = [&](const QString& name) {
+    if (!qEnvironmentVariableIsSet("MOZLUMI_CAPTURE_PLACEMENT")) return;
+    const QDir output(qEnvironmentVariable("TEST_UNDECLARED_OUTPUTS_DIR"));
+    for (int width : {600, 920}) {
+      dialog.resize(width, 710);
+      QApplication::processEvents();
+      const auto image = dialog.grab();
+      EXPECT_GE(hint->height(), hint->heightForWidth(hint->width()));
+      ASSERT_TRUE(image.save(output.filePath(
+          name + "-" + QString::number(dialog.width()) + ".png")));
+    }
+  };
+  position->setCurrentIndex(1);
+  EXPECT_NE(hint->text(), below);
+  ASSERT_NO_FATAL_FAILURE(Apply(dialog));
+  ConfigHandler::Reload();
+  auto saved = ConfigHandler::GetSharedConfig();
+  EXPECT_EQ(saved->candidate_window_position(), Config::CANDIDATE_WINDOW_PREFER_ABOVE);
+  EXPECT_EQ(saved->candidate_window_gap_percent(), 37u);
+  for (int value : {50, 100, 0, 25}) {
+    gap->setCurrentIndex(gap->findData(value));
+    ASSERT_NO_FATAL_FAILURE(Apply(dialog));
+    ConfigHandler::Reload();
+    EXPECT_EQ(ConfigHandler::GetSharedConfig()->candidate_window_gap_percent(),
+              static_cast<uint32_t>(value));
+    if (value == 50) capture("above-half");
+  }
+  {
+    ConfigDialog reopened;
+    auto* restored = reopened.findChild<QComboBox*>("candidateWindowPositionComboBox");
+    ASSERT_NE(restored, nullptr);
+    EXPECT_EQ(restored->currentData().toInt(), 1);
+  }
+  reset->click();
+  EXPECT_EQ(position->currentData().toInt(), 0);
+  EXPECT_EQ(gap->currentData().toInt(), 0);
+  EXPECT_EQ(hint->text(), below);
+  ASSERT_NO_FATAL_FAILURE(Apply(dialog));
+  ConfigHandler::Reload();
+  saved = ConfigHandler::GetSharedConfig();
+  EXPECT_EQ(saved->candidate_window_position(), Config::CANDIDATE_WINDOW_PREFER_BELOW);
+  EXPECT_EQ(saved->candidate_window_gap_percent(), 0u);
+  capture("below-default");
+  dialog.hide();
+  original.set_candidate_window_gap_percent(0xffffffffu);
+  ConfigHandler::SetConfig(original);
+  ConfigDialog custom;
+  auto* nearest = custom.findChild<QComboBox*>("candidateWindowGapComboBox");
+  ASSERT_NE(nearest, nullptr);
+  EXPECT_EQ(nearest->currentData().toInt(), 100);
+  ConfigHandler::SetConfig(ConfigHandler::GetProductDefaultConfig());
+}
+
 void CapturePreviews(ConfigDialog& dialog, const QString& output_dir) {
   QDir output(output_dir);
   ASSERT_TRUE(output.exists());
@@ -195,6 +279,7 @@ TEST_F(ConversionStatusConfigTest, LinuxOnlyOffersAvailableFeatures) {
   char* argv[] = {program, nullptr};
   QApplication app(argc, argv);
   LocalConfigClientFactory factory;
+  ASSERT_NO_FATAL_FAILURE(CheckCandidatePlacement());
   ConfigDialog dialog;
   for (const char* name : {"aiConversionCheckBox", "aiCandidateFirstCheckBox",
                            "aiCandidateAutoFirstCheckBox", "aiAutoFirstStrengthRow",
@@ -245,6 +330,7 @@ TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
   char* argv[] = {program, nullptr};
   QApplication app(argc, argv);
   LocalConfigClientFactory factory;
+  ASSERT_NO_FATAL_FAILURE(CheckCandidatePlacement());
 
   // A file from a prior build has the existing colors and geometry, but no
   // explicit entries for the three colors now exposed by the editor.
@@ -290,6 +376,12 @@ TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
   // Reload the persisted custom colors, then exercise the actual reset button.
   ConfigDialog reloaded;
   ASSERT_NO_FATAL_FAILURE(ExpectColors(reloaded, false));
+  auto* position = reloaded.findChild<QComboBox*>("candidateWindowPositionComboBox");
+  auto* gap = reloaded.findChild<QComboBox*>("candidateWindowGapComboBox");
+  ASSERT_NE(position, nullptr);
+  ASSERT_NE(gap, nullptr);
+  position->setCurrentIndex(1);
+  gap->setCurrentIndex(3);
   auto* reset = reloaded.findChild<QPushButton*>("resetToDefaultsButton");
   ASSERT_NE(reset, nullptr);
   QTimer::singleShot(0, [] {
@@ -302,6 +394,10 @@ TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
   ASSERT_NO_FATAL_FAILURE(Apply(reloaded));
   ConfigHandler::Reload();
   const auto defaults = ConfigHandler::GetSharedConfig();
+  EXPECT_EQ(position->currentData().toInt(), 0);
+  EXPECT_EQ(gap->currentData().toInt(), 0);
+  EXPECT_EQ(defaults->candidate_window_position(), Config::CANDIDATE_WINDOW_PREFER_BELOW);
+  EXPECT_EQ(defaults->candidate_window_gap_percent(), 0u);
   for (const auto& color : kColors) {
     EXPECT_EQ((defaults->conversion_status_indicator_style().*color.read)(),
               color.default_color);

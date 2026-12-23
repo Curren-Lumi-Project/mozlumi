@@ -24,6 +24,7 @@ opts=(--config=oss_linux --config=release_build --jobs=3 --disk_cache="$HOME/act
 test_targets=(
   //zenz_scorer:spec_response_test //zenz_scorer:posix_server_test
   //zenz:zenz_unix_socket_path_test //zenz:zenz_wire_protocol_test //zenz:zenz_typo_batch_test
+  //renderer:window_util_test //config:config_handler_test
   //renderer:renderer_client_test //renderer/qt:badge_test //gui/update_dialog:linux_update_test
   //renderer:conversion_status_indicator_test //renderer/qt:qt_candidate_footer_test
   //gui/config_dialog:linux_config_dialog_test

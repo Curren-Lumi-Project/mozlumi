@@ -164,6 +164,8 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   void UpdateTypoStrengthRowEnabled();
   bool initial_update_check_enabled_ = true;
   bool suppress_apply_button_update_;
+  // The displayed preset can differ from a saved custom percentage.
+  bool candidate_window_gap_edited_ = false;
   int initial_preedit_method_;
   bool initial_use_keyboard_to_change_preedit_method_;
   bool initial_use_mode_indicator_;
