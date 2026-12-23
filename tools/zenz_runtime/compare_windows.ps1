@@ -22,6 +22,7 @@ function Query-Worker($version, $kind, $text, $draft, $margin, $jobs) {
     $status = 1
     $value = ''
     $debug = ''
+    $workerMs = -1
     try {
         $pipe.Connect(2500)
         $writer = [IO.BinaryWriter]::new($pipe)
@@ -41,7 +42,7 @@ function Query-Worker($version, $kind, $text, $draft, $margin, $jobs) {
         if ($reader.ReadUInt32() -ne 0x315A4E5A -or $reader.ReadUInt16() -ne 1 -or
             $reader.ReadUInt16() -ne 2 -or $reader.ReadUInt32() -ne $gen) { throw 'Bad header' }
         $status = $reader.ReadUInt32()
-        $null = $reader.ReadUInt32()
+        $workerMs = $reader.ReadUInt32()
         $n = $reader.ReadUInt32()
         $m = $reader.ReadUInt32()
         if ($n -gt 65536 -or $m -gt 8192) { throw 'Bad length' }
@@ -50,6 +51,7 @@ function Query-Worker($version, $kind, $text, $draft, $margin, $jobs) {
         if ($utf.GetByteCount($value) -ne $n -or $utf.GetByteCount($debug) -ne $m) { throw 'Short read' }
     } catch {
         if ($gen -lt 10) { Write-Host "Pipe exception $version" $_.Exception.GetType().Name }
+        $debug = "pipe_" + $_.Exception.GetType().Name
         $status = 1
     } finally {
         $timer.Stop()
@@ -65,22 +67,45 @@ function Query-Worker($version, $kind, $text, $draft, $margin, $jobs) {
         }
         if ($scores.Count -ne $jobs) { $status = 1 }
     }
-    if ($status -eq 1 -and $ms -ge ($budget-5)) { $status = 2 }
+    if ($debug -notmatch '^[A-Za-z0-9_=;,.-]*$') { $debug = 'unknown' }
+    if ($status -eq 1 -and ($ms -ge ($budget-5) -or $debug -match '12002|timeout' -or
+        ($jobs -and $workerMs -ge ($budget-150) -and
+        ([regex]::Matches($debug,'grammar_budget=').Count -lt $jobs)))) { $status = 2 }
     if (!$status -and !$value) { $status = 1 }
     $spec = $debug -match 'spec'
-    [pscustomobject]@{ms=[math]::Round($ms,3); status=$status; text=$value; scores=$scores; spec=$spec}
+    [pscustomobject]@{ms=[math]::Round($ms,3); status=$status; text=$value; scores=$scores; spec=$spec; trace=$debug; workerMs=$workerMs}
 }
-function Save-Stats($subset,$v,$phase) {
+function Save-Stats($subset,$label,$phase) {
+    if (!$subset.Count) { $summary.Add("$label $phase n=0"); return }
     $samples = @($subset | ForEach-Object { $_.$phase })
     $times = @($samples | ForEach-Object { $_.ms } | Sort-Object)
     $stats = $times | Measure-Object -Average -Maximum
     $timeouts = @($samples | Where-Object status -eq 2).Count
     $errors = @($samples | Where-Object status -eq 1).Count
-    $spec = @($samples | Where-Object spec -eq $true).Count
+    $fast = @($samples | Where-Object { !$_.status -and $_.ms -le 300 }).Count
     $p95 = $times[[math]::Ceiling(.95*$times.Count)-1]
-    $summary.Add(('{0} {1} mean={2:F2} p95={3:F2} max={4:F2} ms timeout={5} error={6} spec={7}' -f
-                  $v,$phase,$stats.Average,$p95,$stats.Maximum,$timeouts,$errors,$spec))
+    $summary.Add(('{0} {1} n={2} mean={3:F2} p95={4:F2} max={5:F2} ms timeout={6} error={7} <=300ms={8:F2}%' -f
+                  $label,$phase,$times.Count,$stats.Average,$p95,$stats.Maximum,$timeouts,$errors,(100*$fast/$times.Count)))
 }
+function Stop-Worker($v) {
+    $worker = $workers[$v]
+    if (!$worker) { return }
+    try {
+        if (!$worker.HasExited) { $worker.Kill() }
+        if (!$worker.WaitForExit(10000)) { throw "Worker still running" }
+    } finally {
+        $childProcess = $children[$v]
+        if ($childProcess -and !$childProcess.WaitForExit(3000)) {
+            $childProcess.Kill()
+            if (!$childProcess.WaitForExit(10000)) { throw "Server still running" }
+        }
+        $children.Remove($v)
+        $workers.Remove($v)
+    }
+}
+$originalThreads = $env:MOZC_ZENZ_THREADS
+$originalParent = $env:MOZLUMI_BENCH_PARENT
+$env:MOZLUMI_BENCH_PARENT = "$PID"
 Push-Location $PSScriptRoot
 try {
     if ((Get-FileHash cases.json).Hash -ne 'E9EB668FD6AA14B1E26436F429B5550108AF0A1DFD443B8CEA0BCB3AB3028FCA') { throw 'Invalid evaluation file' }
@@ -138,73 +163,97 @@ try {
     $batch = [string][char]0xee0f + 'ZTB1'
     $typo = $batch + $ctx + $read
     foreach ($s in 'デンシャア','デンシャ','デンシヤ','デンジャ','テンシャ') { $typo += $sep + $s + $out }
-    foreach ($v in 123,124) {
-        $workers[$v] = Start-Process ".\tools\$v\scorer.exe" -WorkingDirectory "$PSScriptRoot\tools\$v" -PassThru -WindowStyle Hidden
-        for ($attempt=0; $attempt -lt 12; $attempt++) {
-            $warm = Query-Worker $v 1 ($ctx+$read+'テスト'+$out) '' 0 0
-            if (!$warm.status) { break }
-            Start-Sleep -Milliseconds 250
+    $cpu = @(Get-CimInstance Win32_Processor)
+    $physical = ($cpu | Measure-Object NumberOfCores -Sum).Sum
+    $logical = [int]($cpu | Measure-Object NumberOfLogicalProcessors -Sum).Sum
+    if ($logical -lt 1) { throw "Unknown CPU topology" }
+    $summary.Add("CPU=$($cpu.Name -join ', ') physical=$physical logical=$logical")
+    $counts = @(@([math]::Min(4,$logical), [math]::Min(2,$logical)) | Select-Object -Unique)
+    $total = 800 * $counts.Count
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Write-Host "Estimated time: $([math]::Ceiling($total/60)) minutes at 1 second per case. ETA will update."
+    foreach ($threads in $counts) {
+        $round = 0
+        foreach ($v in 123,124,124,123) {
+            $round++
+            $env:MOZC_ZENZ_THREADS = "$threads"
+            try {
+                $workers[$v] = Start-Process ".\tools\$v\scorer.exe" -WorkingDirectory "$PSScriptRoot\tools\$v" -PassThru -WindowStyle Hidden
+                for ($attempt=0; $attempt -lt 12; $attempt++) {
+                    $warm = Query-Worker $v 1 ($ctx+$read+'テスト'+$out) '' 0 0
+                    if (!$warm.status) { break }
+                    Start-Sleep -Milliseconds 250
+                }
+                if ($warm.status) { throw "Warmup failed $v" }
+                $child = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($workers[$v].Id) AND Name = 'llama-server.exe'")
+                if ($child.Count -ne 1) { throw "Missing child $v" }
+                $children[$v] = Get-Process -Id $child[0].ProcessId
+                if ($child[0].CommandLine -notmatch '(?:^|\s)-t\s+(\d+)(?:\s|$)') { throw "Cannot verify -t" }
+                $actual = [int]$Matches[1]
+                if ($actual -ne $threads) { throw "Unexpected thread count $actual" }
+                $summary.Add("pass=$round v=$v actual_threads=$actual")
+                $trial = if ($round -le 2) { 1 } else { 2 }
+                for ($i=0; $i -lt 200; $i++) {
+                    $item = $items[$i]
+                    $left = [string]$item.context_text
+                    $left = $left.Substring([math]::Max(0,$left.Length-30)).Split([char]10)[-1].TrimStart()
+                    $prefix = $ctx + $left + $read
+                    $reading = $item.input + $out
+                    $draft = $drafts[$i]
+                    $alternative = [string]$item.expected_output[0]
+                    if ($alternative -ceq $draft) { $alternative = $queries[$i].Substring(6) }
+                    if ($alternative -ceq $draft) { $alternative = $item.input }
+                    $rank = $batch + $prefix + $sep + $reading + $draft + $sep + $reading + $alternative
+                    $margin = if ($item.input.Length -le 3) { 10000 } else { 5000 }
+                    $gk = 1; $sk = 1
+                    if ($v -eq 124) { $gk = 3; $sk = 4 }
+                    $pair = [Diagnostics.Stopwatch]::StartNew()
+                    $g = Query-Worker $v $gk ($prefix+$reading) $draft 0 0
+                    $r = Query-Worker $v $sk $rank '' $margin 2
+                    $pair.Stop()
+                    $t = Query-Worker $v $sk $typo '' 0 5
+                    $winner = if ($r.status) { -1 } else { [int]([math]::Round(($r.scores[1]-$r.scores[0])*10000) -ge $margin) }
+                    $hit = $item.expected_output -ccontains $g.text
+                    $g.text = Digest $g.text
+                    $r.text = Digest $r.text
+                    $t.text = Digest $t.text
+                    $length = $item.input.Length
+                    $bucket = if ($length -le 15) { '1-15' } elseif ($length -le 25) { '16-25' } elseif ($length -le 40) { '26-40' } else { '41+' }
+                    $pairStatus = if ($g.status -eq 2 -or $r.status -eq 2) { 2 } elseif ($g.status -or $r.status) { 1 } else { 0 }
+                    $rows.Add([pscustomobject]@{
+                        id=$item.index; v=$v; threads=$actual; trial=$trial; length=$length; bucket=$bucket
+                        draft=(Digest $draft); hit=$hit; winner=$winner; generate=$g; rank=$r; typo=$t
+                        pair=[pscustomobject]@{ms=[math]::Round($pair.Elapsed.TotalMilliseconds,3); status=$pairStatus}
+                    })
+                    if (($i+1)%10 -eq 0) {
+                        $eta = [math]::Ceiling(($total-$rows.Count)*$clock.Elapsed.TotalSeconds/$rows.Count)
+                        Write-Host "$($rows.Count)/$total v=$v threads=$actual ETA $eta s"
+                    }
+                }
+                $summary.Add("v=$v threads=$actual scorerRSS=$($workers[$v].WorkingSet64) serverRSS=$($children[$v].WorkingSet64)")
+            } finally {
+                Stop-Worker $v
+            }
+            $rows | ConvertTo-Json -Depth 6 | Set-Content metrics.json -Encoding UTF8
         }
-        if ($warm.status) { throw "Warmup failed $v" }
-        $child = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($workers[$v].Id) AND Name = 'llama-server.exe'")
-        if ($child.Count -ne 1) { throw "Missing child $v" }
-        $children[$v] = Get-Process -Id $child[0].ProcessId
-    }
-    for ($i=0; $i -lt 200; $i++) {
-        $item = $items[$i]
-        $left = [string]$item.context_text
-        $left = $left.Substring([math]::Max(0,$left.Length-30)).Split([char]10)[-1].TrimStart()
-        $prefix = $ctx + $left + $read
-        $reading = $item.input + $out
-        $draft = $drafts[$i]
-        $alternative = [string]$item.expected_output[0]
-        if ($alternative -ceq $draft) { $alternative = $queries[$i].Substring(6) }
-        if ($alternative -ceq $draft) { $alternative = $item.input }
-        $rank = $batch + $prefix + $sep + $reading + $draft + $sep + $reading + $alternative
-        $margin = if ($item.input.Length -le 3) { 10000 } else { 5000 }
-        $order = if ($i%2) { 124,123 } else { 123,124 }
-        foreach ($v in $order) {
-            $gk = 1; $sk = 1
-            if ($v -eq 124) { $gk = 3; $sk = 4 }
-            $pair = [Diagnostics.Stopwatch]::StartNew()
-            $g = Query-Worker $v $gk ($prefix+$reading) $draft 0 0
-            $r = Query-Worker $v $sk $rank '' $margin 2
-            $pair.Stop()
-            $t = Query-Worker $v $sk $typo '' 0 5
-            $winner = if ($r.status) { -1 } else { [int]([math]::Round(($r.scores[1]-$r.scores[0])*10000) -ge $margin) }
-            $hit = $item.expected_output -ccontains $g.text
-            $g.text = Digest $g.text
-            $r.text = Digest $r.text
-            $t.text = Digest $t.text
-            $rows.Add([pscustomobject]@{id=$item.index; v=$v; draft=(Digest $draft); hit=$hit; winner=$winner
-                generate=$g; rank=$r; typo=$t; pair=[math]::Round($pair.Elapsed.TotalMilliseconds,3)})
+        foreach ($v in 123,124) {
+            $all = @($rows | Where-Object { $_.v -eq $v -and $_.threads -eq $threads })
+            if ($all.Count -ne 400) { throw 'Missing cases' }
+            foreach ($group in 'all','1-15','16-25','26-40','41+') {
+                $subset = @($all | Where-Object { $group -eq 'all' -or $_.bucket -eq $group })
+                foreach ($phase in 'generate','rank','typo','pair') {
+                    Save-Stats $subset "$v t=$threads $group" $phase
+                }
+            }
+            if ($v -eq 124 -and !($all | Where-Object { $_.generate.spec -and $_.rank.spec -and $_.typo.spec })) { throw 'No complete spec response' }
         }
-        if (($i+1)%20 -eq 0) { Write-Host ($i+1) '/ 200' }
-    }
-    foreach ($v in 123,124) {
-        $subset = @($rows | Where-Object v -eq $v)
-        foreach ($phase in 'generate','rank','typo') { Save-Stats $subset $v $phase }
-        $fast = @($subset | Where-Object { !$_.generate.status -and $_.generate.ms -le 300 }).Count
-        $both = @($subset | Where-Object { !$_.generate.status -and !$_.rank.status -and $_.pair -le 300 }).Count
-        $mem = 0; $peak = 0
-        foreach ($p in $workers[$v],$children[$v]) {
-            $p.Refresh()
-            $mem += $p.WorkingSet64
-            $peak += $p.PeakWorkingSet64
-        }
-        $summary.Add("$v gen300=$fast/200 pair300=$both/200 RSS=$mem sumPeakRSS=$peak")
     }
     $summary | Set-Content result.txt -Encoding UTF8
     $summary | Write-Output
-    $rows | ConvertTo-Json -Depth 6 | Set-Content metrics.json -Encoding UTF8
-    if (!($rows | Where-Object { $_.generate.spec -and $_.rank.spec -and $_.typo.spec })) { throw 'No complete spec response' }
 } finally {
-    foreach ($p in $workers.Values) {
-        if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() }
-    }
-    foreach ($p in $children.Values) {
-        if (!$p.WaitForExit(3000)) { $p.Kill(); $p.WaitForExit() }
-    }
+    $env:MOZC_ZENZ_THREADS = $originalThreads
+    $env:MOZLUMI_BENCH_PARENT = $originalParent
+    foreach ($v in 123,124) { Stop-Worker $v }
     $sha.Dispose()
     Pop-Location
 }

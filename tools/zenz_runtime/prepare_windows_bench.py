@@ -37,6 +37,58 @@ def verified_copy(source, dest, sha):
     shutil.copyfile(source, dest)
 
 
+def instrument(source):
+    # Temporary benchmark targets only. Never include input, output, or keys.
+    def replace(a, b):
+        nonlocal source
+        if source.count(a) != 1:
+            raise ValueError(a)
+        source = source.replace(a, b)
+
+    replace('bool HttpPostLlamaCompletionBody(', """
+static thread_local std::string bench_trace;
+bool HttpPostLlamaCompletionBody(""")
+    replace("const std::string& debug,\n    PipeDeadline deadline) {", """
+    const std::string& reason, PipeDeadline deadline) {
+  const std::string debug = reason + bench_trace;""")
+    handle = "void HandleClient(HANDLE pipe, const Options& options, PipeDeadline deadline) {"
+    replace(handle, handle + "\n  bench_trace.clear();")
+    replace("if (!HttpPostLlamaCompletionBody(options, port, body, job.timeout_msec,", """
+  bench_trace += ";grammar_budget=" + std::to_string(job.timeout_msec)
+                 + ",limit=" + std::to_string(job.n_predict);
+  if (!HttpPostLlamaCompletionBody(options, port, body, job.timeout_msec,""")
+    replace("&response_body, &debug)) {", """&response_body, &debug)) {
+    bench_trace += "," + debug;""")
+    replace("result.content.clear();", """
+    bench_trace += ",parse_failed";
+    result.content.clear();""")
+    replace("result.ok = true;", """
+  bench_trace += ",tokens=" + std::to_string(result.tokens.size());
+  result.ok = true;""")
+    if "BuildSpecBody(" in source:
+        replace("if (!HttpPostLlamaCompletionBody(options, req.port,", """
+    bench_trace += ";spec_budget=" + std::to_string(req.timeout_msec);
+    if (!HttpPostLlamaCompletionBody(options, req.port,""")
+        replace("&result.scores)) return result;", """&result.scores)) {
+      bench_trace += result.debug.empty() ? ",parse_failed" : "," + result.debug;
+      return result;
+    }""")
+    # Windows kills the server through the scorer's job on exit. Also
+    # watch the host in case its console is closed before PS runs finally.
+    replace("int wmain() {", """
+int wmain() {
+  DWORD parent = GetEnvInt(L"MOZLUMI_BENCH_PARENT", 0);
+  if (parent) {
+    HANDLE host = OpenProcess(SYNCHRONIZE, FALSE, parent);
+    if (!host) return 1;
+    std::thread([host] {
+      WaitForSingleObject(host, INFINITE);
+      TerminateProcess(GetCurrentProcess(), 1);
+    }).detach();
+  }""")
+    return source
+
+
 if os.getenv("BENCH_REUSE"):
     # Only populated from a matching immutable run by the MSI workflow.
     for path in ("123/scorer.exe", "124/scorer.exe", "converter_main.exe",
@@ -47,7 +99,7 @@ if os.getenv("BENCH_REUSE"):
 else:
     try:
         for v, tree in [(123, old), (124, src)]:
-            # Only the two IPC identifiers differ from the corresponding release.
+            # Isolate pipes and mutexes from any installed application.
             source = (tree / "zenz_scorer/main.cc").read_text(encoding="utf-8")
             source = source.replace('mozlumi_zenz_scorer";',
                                     f'mozlumi_bench{v}_" + std::to_wstring(GetCurrentProcessId());')
@@ -60,7 +112,7 @@ else:
             source = source.replace('TRUE, kSingleInstanceMutexName);',
                                     'TRUE, kSingleInstanceMutexName.c_str());')
             assert f'mozlumi_bench{v}_' in source and f'MozlumiBench{v}_' in source
-            (pkg / f"bench{v}.cc").write_text(source, encoding="utf-8")
+            (pkg / f"bench{v}.cc").write_text(instrument(source), encoding="utf-8")
             new_rule = rule.replace('"main.cc"', f'"bench{v}.cc"')
             with target.open("a", encoding="utf-8") as f:
                 f.write(f'\nmozc_cc_binary(\n    name = "bench{v}",{new_rule}\n)\n')
