@@ -20,13 +20,19 @@ fi
 export LANG=C.UTF-8
 cd src
 opts=(--config=oss_linux --config=release_build --jobs=3 --disk_cache="$HOME/action-cache")
-bazelisk clean
-bazelisk test "${opts[@]}" --test_output=errors --build_tests_only \
-  //gui/config_dialog:linux_config_dialog_test \
-  //unix/ibus:all //ipc:linux_mozkey_namespace_test //base:system_util_test \
-  //session:ai_history_test //session:zenz_client_factory_test \
+test_targets=(
+  //gui/config_dialog:linux_config_dialog_test
+  //unix/ibus:all //ipc:linux_mozkey_namespace_test //base:system_util_test
+  //session:ai_history_test //session:zenz_client_factory_test
   //prediction:roman_typo_corrector_test //prediction:roman_typo_candidates_test
+)
+package_targets=(//:package //unix/ibus:installed_server_probe)
 bazelisk clean
-bazelisk build "${opts[@]}" //:package //unix/ibus:installed_server_probe
+# Compile all targets before testing so independent compiler errors appear in
+# the same CI run. Keep the tests and final clean package build below.
+bazelisk build "${opts[@]}" --keep_going "${test_targets[@]}" "${package_targets[@]}"
+bazelisk test "${opts[@]}" --test_output=errors --build_tests_only "${test_targets[@]}"
+bazelisk clean
+bazelisk build "${opts[@]}" "${package_targets[@]}"
 cd ..
 bash tools/linux/package_deb.sh

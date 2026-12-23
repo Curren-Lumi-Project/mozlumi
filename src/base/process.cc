@@ -41,6 +41,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "base/const.h"
 #include "base/file_util.h"
 #include "base/strings/pfchar.h"
 #include "base/system_util.h"
@@ -50,7 +51,6 @@
 #include <wil/resource.h>
 #include <windows.h>
 
-#include "base/const.h"
 #include "base/win32/wide_char.h"
 #include "base/win32/win_util.h"
 #else  // _WIN32

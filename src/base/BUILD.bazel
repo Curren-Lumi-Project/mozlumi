@@ -597,6 +597,7 @@ mozc_cc_library(
     ],
     visibility = ["//:__subpackages__"],
     deps = [
+        ":const",
         ":file_util",
         ":system_util",
         ":vlog",
@@ -607,7 +608,6 @@ mozc_cc_library(
     ] + mozc_select(
         macos = ["//base/mac:mac_process"],
         windows = [
-            ":const",
             "//base/win32:wide_char",
             "@com_microsoft_wil//:wil",
         ],
