@@ -10,6 +10,9 @@
 namespace mozc::zenz_scorer {
 
 // Zero jobs denotes generation. Reject the entire chunk on a malformed reply.
+bool ParseSpecResponseCpp(const std::string& json, size_t jobs, std::string* text,
+                          std::vector<zenz::ZenzTypoBatchResult>* scores);
+
 bool ParseSpecResponse(const std::string& json, size_t jobs, std::string* text,
                        std::vector<zenz::ZenzTypoBatchResult>* scores);
 

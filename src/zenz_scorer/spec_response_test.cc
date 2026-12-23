@@ -1,0 +1,54 @@
+#include "zenz_scorer/spec_response.h"
+
+#include "testing/gunit.h"
+
+namespace mozc::zenz_scorer {
+namespace {
+void Check(const std::string& json, size_t jobs, bool valid) {
+  std::string text;
+  std::vector<zenz::ZenzTypoBatchResult> scores;
+  ASSERT_EQ(ParseSpecResponseCpp(json, jobs, &text, &scores), valid);
+  if (valid && !jobs) EXPECT_EQ(text, "春🌸");
+  if (valid && jobs) {
+    ASSERT_EQ(scores.size(), jobs);
+    EXPECT_TRUE(scores[0].ok);
+    EXPECT_EQ(scores[0].value, "春");
+    EXPECT_EQ(scores[0].forced_logprob, -2.5);
+    EXPECT_EQ(scores[0].value_logprob, 0);
+  }
+#if defined(__APPLE__)
+  std::string mac_text;
+  std::vector<zenz::ZenzTypoBatchResult> mac_scores;
+  ASSERT_EQ(ParseSpecResponse(json, jobs, &mac_text, &mac_scores), valid);
+  if (valid) {
+    EXPECT_EQ(text, mac_text);
+    ASSERT_EQ(scores.size(), mac_scores.size());
+    for (size_t i = 0; i < scores.size(); ++i) {
+      EXPECT_EQ(scores[i].value, mac_scores[i].value);
+      EXPECT_EQ(scores[i].ok, mac_scores[i].ok);
+      EXPECT_EQ(scores[i].forced_logprob, mac_scores[i].forced_logprob);
+      EXPECT_EQ(scores[i].value_logprob, mac_scores[i].value_logprob);
+    }
+  }
+#endif
+}
+
+TEST(SpecResponseTest, Generation) {
+  Check(R"({"content":"春\ud83c\udf38"})", 0, true);
+  Check(R"({"content":"春")", 0, false);
+  Check(R"({"content":"a\tb"})", 0, false);
+  Check(R"({"content":false})", 0, false);
+  Check("{\"content\":\"" + std::string(8193, 'x') + "\"}", 0, false);
+}
+
+TEST(SpecResponseTest, Scores) {
+  const std::string row = R"({"ok":true,"forced_logprob":-2.5,"value":"春","value_logprob":)";
+  Check("{\"results\":[" + row + "0}," + row + "0}]}", 2, true);
+  Check("{\"results\":[" + row + "0}]}", 2, false);
+  for (const char* bad : {"NaN", "1e999", "-1000000001", "0.1", "true", "null"}) {
+    SCOPED_TRACE(bad);
+    Check("{\"results\":[" + row + "0}," + row + bad + "}]}", 2, false);
+  }
+}
+}  // namespace
+}  // namespace mozc::zenz_scorer
