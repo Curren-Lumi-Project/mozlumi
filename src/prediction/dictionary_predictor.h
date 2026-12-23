@@ -142,6 +142,12 @@ class DictionaryPredictor : public PredictorInterface {
   //   "びっぐばん" => "ビッグバン"), it is added to |same_value_index| so that
   //   the redundant SPELLING_CORRECTION candidate is removed and typing
   //   correction takes precedence without SPELLING_CORRECTION annotations.
+  //
+  // Identical (key, value) non-SPELLING_CORRECTION duplicates are skipped when
+  // populating |same_key_index| and |same_value_index|. For non-kana
+  // SPELLING_CORRECTION candidates, only remove the candidate itself when a
+  // different-key |same_value_index| match exists, preserving same-key
+  // homophones and skipping GetMissSpelledPosition.
   static void RemoveMissSpelledCandidates(const ConversionRequest& request,
                                           absl::Span<Result> results);
 
