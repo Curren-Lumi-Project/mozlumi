@@ -73,8 +73,10 @@ namespace renderer {
 namespace {
 
 constexpr absl::Duration kIpcTimeout = absl::Milliseconds(100);
+#if !defined(__linux__) || defined(__ANDROID__)
 constexpr absl::Duration kRendererWaitTimeout = absl::Seconds(30);
 constexpr absl::Duration kRendererWaitSleepTime = absl::Seconds(10);
+#endif
 constexpr size_t kMaxErrorTimes = 5;
 constexpr absl::Duration kRetryIntervalTime = absl::Seconds(30);
 constexpr char kServiceName[] = "renderer";
@@ -106,6 +108,9 @@ class RendererLauncher : public RendererLauncherInterface {
       return;
     }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+    stopping_ = true;
+#endif
     if (!launcher_->Ready()) {
       NamedEventNotifier notify(name_.c_str());
       notify.Notify();
@@ -296,6 +301,14 @@ class RendererLauncher : public RendererLauncherInterface {
       restart_.Track(pid);
     }
 #endif
+#if defined(__linux__) && !defined(__ANDROID__)
+    // The worker owns startup, including slow desktops and older renderers
+    // which may signal too early. A missed event must not stall input.
+    if (listener_is_available) {
+      listener.WaitEventOrProcess(absl::Milliseconds(200), pid);
+    }
+    FlushPendingCommand();
+#else
     if (listener_is_available) {
       const int ret = listener.WaitEventOrProcess(kRendererWaitTimeout, pid);
       switch (ret) {
@@ -331,28 +344,44 @@ class RendererLauncher : public RendererLauncherInterface {
     if (Status() == RendererStatus::RENDERER_FATAL) {
       OnFatal(RendererLauncherInterface::RENDERER_FATAL);
     }
+#endif
   }
 
   void FlushPendingCommand() ABSL_LOCKS_EXCLUDED(mu_) {
 #if defined(__linux__) && !defined(__ANDROID__)
-    // Older Qt renderers signal before their IPC thread binds. Don't lose
-    // the first display; let further updates replace it during the wait.
-    for (int i = 0; i < 50; ++i) {
+    // Keep one worker while this process is alive. Never sleep or perform
+    // IPC under the pending-update mutex. Drain replacements before READY.
+    while (!stopping_) {
       auto client = CreateIPCClient();
+      std::optional<commands::RendererCommand> next;
       {
         absl::MutexLock l(mu_);
         if (client && client->Connected()) {
           restart_.Track(client->GetServerProcessId());
-          if (pending_command_) CallCommand(client.get(), *pending_command_);
-          pending_command_.reset();
-          renderer_status_ = RendererStatus::RENDERER_READY;
+          if (!pending_command_) {
+            error_times_ = 0;
+            renderer_status_ = RendererStatus::RENDERER_READY;
+            return;
+          }
+          next.swap(pending_command_);
+        } else if (!restart_.Alive()) {
+          ++error_times_;
+          renderer_status_ = RendererStatus::RENDERER_TERMINATED;
           return;
         }
-        if (!restart_.Alive()) break;
       }
-      absl::SleepFor(absl::Milliseconds(20));
+      if (!next) {
+        absl::SleepFor(absl::Milliseconds(20));
+        continue;
+      }
+      CallCommand(client.get(), *next);
+      absl::MutexLock l(mu_);
+      if (!pending_command_) {
+        error_times_ = 0;
+        renderer_status_ = RendererStatus::RENDERER_READY;
+        return;
+      }
     }
-    SetStatus(RendererStatus::RENDERER_TIMEOUT);
 #else
     absl::MutexLock l(mu_);
     if (ipc_client_factory_interface_ != nullptr &&
@@ -383,6 +412,7 @@ class RendererLauncher : public RendererLauncherInterface {
   }
 
 #if defined(__linux__) && !defined(__ANDROID__)
+  std::atomic<bool> stopping_ = false;
   LinuxRendererRestart restart_ ABSL_GUARDED_BY(mu_);
 #endif
   std::string name_;

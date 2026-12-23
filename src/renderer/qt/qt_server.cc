@@ -61,6 +61,7 @@ Q_DECLARE_METATYPE(std::string);
 namespace mozc {
 namespace renderer {
 
+#if !defined(__linux__) || defined(__ANDROID__)
 namespace {
 constexpr char kServiceName[] = "renderer";
 
@@ -74,6 +75,7 @@ std::string GetServiceName() {
   return name;
 }
 }  // namespace
+#endif
 
 QtServer::QtServer() {
 #ifndef NDEBUG
@@ -107,10 +109,12 @@ int QtServer::StartServer(int argc, char** argv) {
   qRegisterMetaType<std::string>("std::string");
   QApplication app(argc, argv);
 
+#if !defined(__linux__) || defined(__ANDROID__)
   // send "ready" event to the client
   const std::string name = GetServiceName();
   NamedEventNotifier notifier(name);
   notifier.Notify();
+#endif
 
   renderer_.Initialize();
   UpdateRendererAppearance();
