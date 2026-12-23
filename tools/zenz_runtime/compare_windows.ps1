@@ -2,8 +2,8 @@
 $ErrorActionPreference = 'Stop'
 $utf = [Text.UTF8Encoding]::new($false)
 $sha = [Security.Cryptography.SHA256]::Create()
-$workers = ${}
-$children = ${}
+$workers = @{}
+$children = @{}
 $rows = [Collections.Generic.List[object]]::new()
 $summary = [Collections.Generic.List[string]]::new()
 $gen = 0
@@ -49,6 +49,7 @@ function Query-Worker($version, $kind, $text, $draft, $margin, $jobs) {
         $debug = $utf.GetString($reader.ReadBytes($m))
         if ($utf.GetByteCount($value) -ne $n -or $utf.GetByteCount($debug) -ne $m) { throw 'Short read' }
     } catch {
+        if ($gen -lt 10) { Write-Host "Pipe exception $version" $_.Exception.GetType().Name }
         $status = 1
     } finally {
         $timer.Stop()
@@ -67,7 +68,7 @@ function Query-Worker($version, $kind, $text, $draft, $margin, $jobs) {
     if ($status -eq 1 -and $ms -ge ($budget-5)) { $status = 2 }
     if (!$status -and !$value) { $status = 1 }
     $spec = $debug -match 'spec'
-    [pscustomobject]${ms=[math]::Round($ms,3); status=$status; text=$value; scores=$scores; spec=$spec}
+    [pscustomobject]@{ms=[math]::Round($ms,3); status=$status; text=$value; scores=$scores; spec=$spec}
 }
 function Save-Stats($subset,$v,$phase) {
     $samples = @($subset | ForEach-Object { $_.$phase })
@@ -164,7 +165,7 @@ try {
             $g.text = Digest $g.text
             $r.text = Digest $r.text
             $t.text = Digest $t.text
-            $rows.Add([pscustomobject]${id=$item.index; v=$v; draft=(Digest $draft); hit=$hit; winner=$winner
+            $rows.Add([pscustomobject]@{id=$item.index; v=$v; draft=(Digest $draft); hit=$hit; winner=$winner
                 generate=$g; rank=$r; typo=$t; pair=[math]::Round($pair.Elapsed.TotalMilliseconds,3)})
         }
         if (($i+1)%20 -eq 0) { Write-Host ($i+1) '/ 200' }

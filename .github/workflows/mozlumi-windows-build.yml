@@ -69,7 +69,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: _mozlumi_ci
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            tools/zenz_runtime
           persist-credentials: false
 
       - name: Set up Python
@@ -300,7 +302,7 @@ jobs:
               -SummaryPath $env:GITHUB_STEP_SUMMARY
 
       - name: Verify packed runtime and firewall actions
-        if: inputs.ref == 'feat/v1.4.0' && steps.version.outputs.build == '124'
+        if: github.ref == 'refs/heads/feat/v1.4.0' && steps.version.outputs.build == '124'
         shell: powershell
         working-directory: src
         run: |
@@ -343,7 +345,7 @@ jobs:
           if-no-files-found: error
 
       - name: Read Build 123 worker sources and runtime
-        if: inputs.ref == 'feat/v1.4.0' && steps.version.outputs.build == '124' && inputs.reuse_msi_run == ''
+        if: github.ref == 'refs/heads/feat/v1.4.0' && steps.version.outputs.build == '124' && (inputs.reuse_msi_run == '' || inputs.reuse_msi_run == '51297508174')
         uses: actions/checkout@v6
         with:
           ref: 3c3dfed406bc1951aa2213d8a4c789ae9a8db9bf
@@ -353,13 +355,31 @@ jobs:
             src/zenz_scorer
             src/win32/installer/zenz_runtime/x64
 
+      - name: Retrieve verified benchmark binaries for the same MSI source
+        if: github.ref == 'refs/heads/feat/v1.4.0' && inputs.reuse_msi_run == '51297508174'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ('${{ steps.version.outputs.commit }}' -ne '9c2b78edc9a96c03a77506b08701b2649ba2db5e') { throw "Incorrect source" }
+          $artifact = Join-Path $env:RUNNER_TEMP 'bench.zip'
+          cmd /c "gh api repos/Curren-Lumi-Project/mozlumi/actions/artifacts/17650584032/zip > `"$artifact`""
+          if ($LASTEXITCODE -or (Get-FileHash $artifact).Hash -ne '71501de789d426ea4f82c8257d8553509b2122e96ee0af8fac86c67df2cd94a4') { throw 'Incorrect comparison tools' }
+          $dest = Join-Path $env:RUNNER_TEMP 'checked-workers'
+          Expand-Archive $artifact $dest
+          "BENCH_REUSE=$dest" >> $env:GITHUB_ENV
+
       - name: Alternate previous and current x64 workers on the same machine
-        if: inputs.ref == 'feat/v1.4.0' && steps.version.outputs.build == '124' && inputs.reuse_msi_run == ''
+        if: github.ref == 'refs/heads/feat/v1.4.0' && steps.version.outputs.build == '124' && (inputs.reuse_msi_run == '' || inputs.reuse_msi_run == '51297508174')
         shell: powershell
         env:
           ANDROID_NDK_HOME: ""
         run: |
-          python tools/zenz_runtime/prepare_windows_bench.py
+          $check = '_mozlumi_ci/tools/zenz_runtime/compare_windows.ps1'
+          $tokens = $parseErrors = $null
+          [void][Management.Automation.Language.Parser]::ParseFile((Resolve-Path $check).Path, [ref]$tokens, [ref]$parseErrors)
+          if ($parseErrors.Count) { throw $parseErrors[0] }
+          python _mozlumi_ci/tools/zenz_runtime/prepare_windows_bench.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $dir = Join-Path $env:RUNNER_TEMP 'comparison'
           $env:MOZLUMI_DISABLE_AI_CPU = '1'
@@ -373,7 +393,7 @@ jobs:
           & "$dir\compare_windows.ps1"
 
       - name: Keep only compiled tools and non-textual measurements
-        if: always() && inputs.ref == 'feat/v1.4.0' && steps.version.outputs.build == '124' && inputs.reuse_msi_run == ''
+        if: always() && github.ref == 'refs/heads/feat/v1.4.0' && steps.version.outputs.build == '124' && (inputs.reuse_msi_run == '' || inputs.reuse_msi_run == '51297508174')
         uses: actions/upload-artifact@v6
         with:
           name: windows-comparison-tools
