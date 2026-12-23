@@ -113,6 +113,31 @@ int Install(const QString& file, const QString& hash, QTemporaryDir& temp) {
                       .arg(kInstaller, file, hash));
   return 126;
 }
+
+bool Notify(const QString& tag) {
+  QProcess notify;
+  notify.start("/usr/bin/notify-send", {"--wait", "--action=default=更新内容を確認",
+      "--expire-time=60000", "Mozlumi", tag + " に更新できます。"});
+  if (!notify.waitForStarted() || !notify.waitForFinished(-1) ||
+      notify.exitStatus() != QProcess::NormalExit || notify.exitCode() != 0)
+    return true;  // No daemon: open the normal dialog.
+  return notify.readAllStandardError().toLower().contains("not support") ||
+         notify.readAllStandardOutput().trimmed() == "default";
+}
+
+QString InstalledTag() {
+  QProcess query;
+  query.start("/usr/bin/dpkg-query",
+              {"-W", "-f=${Status} ${Version}", "ibus-mozlumi"});
+  if (!query.waitForFinished(5000) ||
+      query.exitStatus() != QProcess::NormalExit || query.exitCode() != 0)
+    return {};
+  static const QRegularExpression version(
+      R"(\Ainstall ok installed ([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)\z)");
+  const auto m = version.match(QString::fromUtf8(query.readAllStandardOutput()).trimmed());
+  if (!m.hasMatch()) return {};
+  return "v" + m.captured(1) + "-build" + m.captured(2);
+}
 }  // namespace
 
 UpdateState ParseLinuxRelease(const QByteArray& data, const QString& current,
@@ -148,51 +173,71 @@ UpdateState ParseLinuxRelease(const QByteArray& data, const QString& current,
   return UpdateState::Available;
 }
 
+CheckResult PrepareLinuxUpdate(const QDir& state, bool automatic, QLockFile& lock,
+                               const LinuxUpdateActions& actions, QString& current,
+                               LinuxRelease& release) {
+  if (automatic && state.exists("update_check_disabled")) return CheckResult::Done;
+  lock.setStaleLockTime(0);
+  if (!lock.tryLock()) {
+    if (!automatic) actions.message(lock.error() == QLockFile::LockFailedError
+        ? "別のアップデート処理が進行中です。"
+        : "更新確認用のファイルを開けませんでした。");
+    return CheckResult::Done;
+  }
+  const auto stamp = state.filePath("update_last_check");
+  const auto skip = state.filePath("update_skipped_version");
+  const auto now = QDateTime::currentSecsSinceEpoch();
+  const auto last = Read(stamp).trimmed().toLongLong();
+  if (automatic && now >= last && now - last < 86400) return CheckResult::Done;
+
+  const auto data = actions.fetch();
+  const auto skipped = [&] { return QString::fromUtf8(Read(skip)).trimmed(); };
+  const auto status = ParseLinuxRelease(data, current,
+      automatic ? skipped() : QString(), &release);
+  if (status == UpdateState::Invalid) {
+    if (!automatic) actions.message("更新情報を取得または確認できませんでした。");
+    return CheckResult::Failed;
+  }
+  // An offline or malformed response must not suppress the next hourly run.
+  Write(stamp, QByteArray::number(QDateTime::currentSecsSinceEpoch()));
+  if (status != UpdateState::Available) {
+    if (!automatic) actions.message(status == UpdateState::Missing
+        ? "このリリースに Linux 版はありません。"
+        : "最新のバージョンを使用しています。");
+    return CheckResult::Done;
+  }
+  if (automatic) {
+    // A notification can sit unanswered while a manual update completes.
+    lock.unlock();
+    if (!actions.notify(release.tag) || !lock.tryLock() ||
+        state.exists("update_check_disabled")) return CheckResult::Done;
+    current = actions.installed_tag();
+    if (ParseLinuxRelease(data, current, skipped(), &release) != UpdateState::Available)
+      return CheckResult::Done;
+  }
+  return CheckResult::ShowDialog;
+}
+
 int RunLinuxUpdate(int argc, char** argv, bool automatic) {
   // IBus may ignore SIGCHLD. QProcess needs the actual dialog exit status.
   std::signal(SIGCHLD, SIG_DFL);
   QCoreApplication app(argc, argv);
   QDir state(QString::fromStdString(SystemUtil::GetUserProfileDirectory()));
-  if (automatic && state.exists("update_check_disabled")) return 0;
   QLockFile lock(state.filePath("update_check.lock"));
-  lock.setStaleLockTime(0);
-  if (!lock.tryLock()) return 0;
-  const auto stamp = state.filePath("update_last_check");
-  const auto skip = state.filePath("update_skipped_version");
-  const auto now = QDateTime::currentSecsSinceEpoch();
-  const auto last = Read(stamp).trimmed().toLongLong();
-  if (automatic && now >= last && now - last < 86400) return 0;
   QTemporaryDir temp("/tmp/mozlumi-update-XXXXXX");
-  const auto metadata = temp.filePath("latest.json");
+  const auto skip = state.filePath("update_skipped_version");
   const auto message = [](const QString& text) { Dialog("message", text); };
-  if (!temp.isValid() || !Write(stamp, QByteArray::number(now)) ||
-      !Download(kLatest, metadata, 4 * 1024 * 1024)) {
-    if (!automatic) message("更新情報を取得できませんでした。");
-    return 1;
-  }
+  const auto fetch = [&]() -> QByteArray {
+    const auto metadata = temp.filePath("latest.json");
+    if (!temp.isValid() || !Download(kLatest, metadata, 4 * 1024 * 1024)) return {};
+    return Read(metadata, 4 * 1024 * 1024);
+  };
   LinuxRelease release;
-  const auto current = QString::fromStdString(Version::GetMozkeyReleaseVersion()) +
-                       "-build" + QString::number(Version::GetMozlumiBuild());
-  const auto status = ParseLinuxRelease(Read(metadata, 4 * 1024 * 1024), current,
-      automatic ? QString::fromUtf8(Read(skip)).trimmed() : QString(), &release);
-  if (status != UpdateState::Available) {
-    if (!automatic) message(status == UpdateState::Invalid ? "更新情報を確認できませんでした。" :
-        status == UpdateState::Missing ? "このリリースに Linux 版はありません。" :
-                                        "最新のバージョンを使用しています。");
-    return status == UpdateState::Invalid ? 1 : 0;
-  }
-  if (automatic) {
-    QProcess notify;
-    notify.start("/usr/bin/notify-send", {"--wait", "--action=default=更新内容を確認",
-        "--expire-time=60000", "Mozlumi", release.tag + " に更新できます。"});
-    if (notify.waitForStarted() && notify.waitForFinished(-1) &&
-        notify.exitStatus() == QProcess::NormalExit && notify.exitCode() == 0) {
-      // Some notification daemons accept the request but reject actions.
-      const auto warning = notify.readAllStandardError().toLower();
-      if (!warning.contains("not support") &&
-          notify.readAllStandardOutput().trimmed() != "default") return 0;
-    }
-  }
+  auto current = QString::fromStdString(Version::GetMozkeyReleaseVersion()) +
+                 "-build" + QString::number(Version::GetMozlumiBuild());
+  const auto result = PrepareLinuxUpdate(state, automatic, lock,
+      {fetch, Notify, InstalledTag, message}, current, release);
+  if (result != CheckResult::ShowDialog) return result == CheckResult::Failed ? 1 : 0;
   const int answer = Dialog("question", "Mozlumi " + current + " から " +
       release.tag + " に更新しますか？\n入力中の文字を確定してから更新してください。\n\n" +
       release.summary);
