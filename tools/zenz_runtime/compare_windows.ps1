@@ -10,12 +10,12 @@ $gen = 0
 function Digest([string]$text) {
     [BitConverter]::ToString($sha.ComputeHash($utf.GetBytes($text))).Replace('-','')
 }
-function Query-Worker($version, $kind, $text, $draft, $margin, $jobs) {
+function Query-Worker($version, $kind, $text, $draft, $margin, $jobs, $scoreBudget = 1500) {
     $proc = $workers[$version]
     if ($proc.HasExited) { throw "Worker $version exited" }
     $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', "mozlumi_bench${version}_$($proc.Id)", 'InOut')
     $script:gen++
-    $budget = if ($jobs) { 1500 } else { 2000 }
+    $budget = if ($jobs) { $scoreBudget } else { 2000 }
     $data = $utf.GetBytes($text)
     $extra = $utf.GetBytes([string]$draft)
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -103,6 +103,7 @@ function Stop-Worker($v) {
         $workers.Remove($v)
     }
 }
+$current = if (Test-Path "$PSScriptRoot\tools\125\scorer.exe") { 125 } else { 124 }
 $originalThreads = $env:MOZC_ZENZ_THREADS
 $originalParent = $env:MOZLUMI_BENCH_PARENT
 $env:MOZLUMI_BENCH_PARENT = "$PID"
@@ -174,9 +175,17 @@ try {
     Write-Host "Estimated time: $([math]::Ceiling($total/60)) minutes at 1 second per case. ETA will update."
     foreach ($threads in $counts) {
         $round = 0
-        foreach ($v in 123,124,124,123) {
+        foreach ($v in 123,$current,$current,123) {
             $round++
-            $env:MOZC_ZENZ_THREADS = "$threads"
+            # Exercise both the real default and the override. Check the
+            # effective argument on the child for every single pass.
+            $mode = 'explicit'
+            if ($v -eq 125 -and $round -eq 2 -and $threads -eq [math]::Min(4,$logical)) {
+                $env:MOZC_ZENZ_THREADS = $null
+                $mode = 'default'
+            } else {
+                $env:MOZC_ZENZ_THREADS = "$threads"
+            }
             try {
                 $workers[$v] = Start-Process ".\tools\$v\scorer.exe" -WorkingDirectory "$PSScriptRoot\tools\$v" -PassThru -WindowStyle Hidden
                 for ($attempt=0; $attempt -lt 12; $attempt++) {
@@ -191,8 +200,9 @@ try {
                 if ($child[0].CommandLine -notmatch '(?:^|\s)-t\s+(\d+)(?:\s|$)') { throw "Cannot verify -t" }
                 $actual = [int]$Matches[1]
                 if ($actual -ne $threads) { throw "Unexpected thread count $actual" }
-                $summary.Add("pass=$round v=$v actual_threads=$actual")
+                $summary.Add("pass=$round v=$v actual_threads=$actual mode=$mode")
                 $trial = if ($round -le 2) { 1 } else { 2 }
+                $probes = @()
                 for ($i=0; $i -lt 200; $i++) {
                     $item = $items[$i]
                     $left = [string]$item.context_text
@@ -205,8 +215,11 @@ try {
                     if ($alternative -ceq $draft) { $alternative = $item.input }
                     $rank = $batch + $prefix + $sep + $reading + $draft + $sep + $reading + $alternative
                     $margin = if ($item.input.Length -le 3) { 10000 } else { 5000 }
+                    if ([int]$item.index -in 1236,1405) {
+                        $probes += [pscustomobject]@{id=$item.index; payload=$rank; margin=$margin}
+                    }
                     $gk = 1; $sk = 1
-                    if ($v -eq 124) { $gk = 3; $sk = 4 }
+                    if ($v -eq $current) { $gk = 3; $sk = 4 }
                     $pair = [Diagnostics.Stopwatch]::StartNew()
                     $g = Query-Worker $v $gk ($prefix+$reading) $draft 0 0
                     $r = Query-Worker $v $sk $rank '' $margin 2
@@ -230,13 +243,23 @@ try {
                         Write-Host "$($rows.Count)/$total v=$v threads=$actual ETA $eta s"
                     }
                 }
+                # Diagnostic replays do not contribute to timed samples.
+                # Sweep shorter deadlines separately from the production budget.
+                if ($env:GITHUB_ACTIONS -eq 'true') {
+                    foreach ($probe in $probes) {
+                        foreach ($limit in 1500,1300,1100,900,1500) {
+                            $check = Query-Worker $v $sk $probe.payload '' $probe.margin 2 $limit
+                            $summary.Add("probe id=$($probe.id) v=$v t=$actual budget=$limit workerMs=$($check.workerMs) scores=$($check.scores.Count) trace=$($check.trace)")
+                        }
+                    }
+                }
                 $summary.Add("v=$v threads=$actual scorerRSS=$($workers[$v].WorkingSet64) serverRSS=$($children[$v].WorkingSet64)")
             } finally {
                 Stop-Worker $v
             }
             $rows | ConvertTo-Json -Depth 6 | Set-Content metrics.json -Encoding UTF8
         }
-        foreach ($v in 123,124) {
+        foreach ($v in 123,$current) {
             $all = @($rows | Where-Object { $_.v -eq $v -and $_.threads -eq $threads })
             if ($all.Count -ne 400) { throw 'Missing cases' }
             foreach ($group in 'all','1-15','16-25','26-40','41+') {
@@ -245,7 +268,7 @@ try {
                     Save-Stats $subset "$v t=$threads $group" $phase
                 }
             }
-            if ($v -eq 124 -and !($all | Where-Object { $_.generate.spec -and $_.rank.spec -and $_.typo.spec })) { throw 'No complete spec response' }
+            if ($v -eq $current -and !($all | Where-Object { $_.generate.spec -and $_.rank.spec -and $_.typo.spec })) { throw 'No complete spec response' }
         }
     }
     $summary | Set-Content result.txt -Encoding UTF8
@@ -253,7 +276,7 @@ try {
 } finally {
     $env:MOZC_ZENZ_THREADS = $originalThreads
     $env:MOZLUMI_BENCH_PARENT = $originalParent
-    foreach ($v in 123,124) { Stop-Worker $v }
+    foreach ($v in 123,$current) { Stop-Worker $v }
     $sha.Dispose()
     Pop-Location
 }

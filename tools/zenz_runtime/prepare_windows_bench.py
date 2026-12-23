@@ -14,6 +14,9 @@ pkg = src / "zenz_scorer"
 old = Path("_before/src")
 runtime = Path("win32/installer/zenz_runtime")
 lock = json.loads((src / "zenz_runtime/llama_runtime.lock.json").read_text())
+current = int(os.environ.get("MOZLUMI_COMPARE_BUILD", "124"))
+if current not in (124, 125):
+    raise ValueError("Unexpected build")
 target = pkg / "BUILD.bazel"
 saved = target.read_bytes()
 rule = saved.decode().split('name = "mozc_zenz_scorer",', 1)[1].split('\n)', 1)[0]
@@ -98,7 +101,7 @@ if os.getenv("BENCH_REUSE"):
         shutil.copyfile(source, tools / path)
 else:
     try:
-        for v, tree in [(123, old), (124, src)]:
+        for v, tree in [(123, old), (current, src)]:
             # Isolate pipes and mutexes from any installed application.
             source = (tree / "zenz_scorer/main.cc").read_text(encoding="utf-8")
             source = source.replace('mozlumi_zenz_scorer";',
@@ -120,7 +123,7 @@ else:
         bazel("clean")
         bazel("build", "--config", "release_build", *targets)
         out = src / "bazel-bin"
-        for v in (123, 124):
+        for v in (123, current):
             dest = tools / str(v)
             dest.mkdir()
             shutil.copyfile(out / f"zenz_scorer/bench{v}.exe", dest / "scorer.exe")
@@ -129,13 +132,13 @@ else:
             shutil.copyfile(path, tools / path.name)
     finally:
         target.write_bytes(saved)
-        for v in (123, 124):
+        for v in (123, current):
             (pkg / f"bench{v}.cc").unlink(missing_ok=True)
 
-for v, tree in [(123, old), (124, src)]:
+for v, tree in [(123, old), (current, src)]:
     dest = tools / str(v)
     verified_copy(tree / runtime / "x64/llama-server.exe", dest / "llama-server.exe",
-                  lock["windows"]["x64"]["sha256"] if v == 124 else
+                  lock["windows"]["x64"]["sha256"] if v == current else
                   "35b953c97f870cbd7426dc865783be36090f841c273ae779bd098e9f080f3735")
     model = Path(lock["model"]["windows_file"])
     verified_copy(model, dest / "models" / model.name, lock["model"]["sha256"])

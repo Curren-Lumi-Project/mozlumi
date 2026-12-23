@@ -88,6 +88,7 @@ jobs:
         shell: powershell
         env:
           ANDROID_NDK_HOME: ""
+          MOZLUMI_COMPARE_BUILD: "125"
         run: |
           $check = 'tools/zenz_runtime/compare_windows.ps1'
           $tokens = $parseErrors = $null
@@ -97,7 +98,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $dir = Join-Path $env:RUNNER_TEMP 'comparison'
           $env:MOZLUMI_DISABLE_AI_CPU = '1'
-          $disabled = Start-Process "$dir\tools\124\scorer.exe" -PassThru
+          $disabled = Start-Process "$dir\tools\125\scorer.exe" -PassThru
           if (!$disabled.WaitForExit(4000) -or $disabled.ExitCode -ne 1) { throw 'Unsupported CPU gate failed' }
           Remove-Item Env:MOZLUMI_DISABLE_AI_CPU
           cd src

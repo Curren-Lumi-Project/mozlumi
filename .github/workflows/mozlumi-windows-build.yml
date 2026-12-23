@@ -302,7 +302,7 @@ jobs:
               -SummaryPath $env:GITHUB_STEP_SUMMARY
 
       - name: Verify packed runtime and firewall actions
-        if: github.ref == 'refs/heads/feat/v1.4.0' && steps.version.outputs.build == '124'
+        if: github.ref == 'refs/heads/feat/v1.4.0' && (steps.version.outputs.build == '124' || steps.version.outputs.build == '125')
         shell: powershell
         working-directory: src
         run: |
