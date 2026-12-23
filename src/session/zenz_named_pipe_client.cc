@@ -689,121 +689,156 @@ ZenzLiveResponse ZenzNamedPipeClient::Convert(
     return response;
   }
 
-  ScopedWinHandle pipe(OpenPipeWithAutoLaunch(pipe_name, request.timeout_msec,
-                                              transport_deadline,
-                                              cancellation_event.get()));
+  const auto exchange = [&](uint16_t kind, uint32_t extra) {
+    ZenzLiveResponse response;
+    response.key = request.key;
+    response.generation = request.generation;
+    ScopedWinHandle pipe(OpenPipeWithAutoLaunch(pipe_name, request.timeout_msec,
+                                                transport_deadline,
+                                                cancellation_event.get()));
 
-  if (pipe.get() == INVALID_HANDLE_VALUE) {
-    response.ok = false;
-    response.timeout = RemainingMsec(transport_deadline) == 0;
-    response.debug =
-        response.timeout ? "pipe_open_timeout" : "pipe_open_failed";
-    return response;
-  }
+    if (pipe.get() == INVALID_HANDLE_VALUE) {
+      response.ok = false;
+      response.timeout = RemainingMsec(transport_deadline) == 0;
+      response.debug =
+          response.timeout ? "pipe_open_timeout" : "pipe_open_failed";
+      return response;
+    }
 
-  // Authenticate the bound server endpoint before sending a header or a
-  // single byte of the user's input. Never retry against an untrusted pipe.
-  const bool trusted = verifier_for_testing_ != nullptr
-                           ? verifier_for_testing_(pipe.get())
-                           : IsTrustedScorerPipeServer(pipe.get());
-  if (!trusted) {
-    ZenzPipeDebugOutput(L"pipe server identity verification failed");
-    response.debug = "pipe_peer_untrusted";
-    return response;
-  }
+    // Authenticate the bound server endpoint before sending a header or a
+    // single byte of the user's input. Never retry against an untrusted pipe.
+    const bool trusted = verifier_for_testing_ != nullptr
+                             ? verifier_for_testing_(pipe.get())
+                             : IsTrustedScorerPipeServer(pipe.get());
+    if (!trusted) {
+      ZenzPipeDebugOutput(L"pipe server identity verification failed");
+      response.debug = "pipe_peer_untrusted";
+      return response;
+    }
 
-  ZenzWireRequestHeader request_header = {};
-  request_header.magic = kZenzWireMagic;
-  request_header.version = kZenzWireVersion;
-  request_header.kind = kZenzWireKindRequest;
-  request_header.generation = request.generation;
-  request_header.timeout_msec = request.timeout_msec;
-  request_header.max_output_chars = request.max_output_chars;
-  request_header.prompt_size = static_cast<uint32_t>(request.prompt.size());
+    ZenzWireRequestHeader request_header = {};
+    request_header.magic = kZenzWireMagic;
+    request_header.version = kZenzWireVersion;
+    request_header.kind = kind;
+    request_header.generation = request.generation;
+    request_header.timeout_msec = request.timeout_msec;
+    request_header.max_output_chars = request.max_output_chars;
+    request_header.prompt_size = static_cast<uint32_t>(request.prompt.size());
 
-  PipeIoResult io =
-      WriteAllUntil(pipe.get(), &request_header, sizeof(request_header),
-                    transport_deadline, cancellation_event.get());
-  if (io == PipeIoResult::kOk && !request.prompt.empty()) {
-    io = WriteAllUntil(pipe.get(), request.prompt.data(),
-                       static_cast<uint32_t>(request.prompt.size()),
-                       transport_deadline, cancellation_event.get());
-  }
-
-  if (io != PipeIoResult::kOk) {
-    response.ok = false;
-    response.timeout = io == PipeIoResult::kTimeout;
-    response.debug =
-        response.timeout ? "pipe_write_timeout" : "pipe_write_failed";
-    return response;
-  }
-
-  ZenzWireResponseHeader response_header = {};
-  io = ReadAllUntil(pipe.get(), &response_header, sizeof(response_header),
-                    transport_deadline, cancellation_event.get());
-  if (io != PipeIoResult::kOk) {
-    response.ok = false;
-    response.timeout = io == PipeIoResult::kTimeout;
-    response.debug =
-        response.timeout ? "pipe_read_header_timeout"
-                         : "pipe_read_header_failed";
-    return response;
-  }
-
-  if (response_header.magic != kZenzWireMagic ||
-      response_header.version != kZenzWireVersion ||
-      response_header.kind != kZenzWireKindResponse ||
-      response_header.generation != request.generation) {
-    response.ok = false;
-    response.debug = "pipe_response_header_invalid";
-    return response;
-  }
-  if (response_header.value_size > kMaxResponseValueBytes ||
-      response_header.debug_size > kMaxResponseDebugBytes) {
-    response.ok = false;
-    response.debug = "pipe_response_payload_too_large";
-    return response;
-  }
-
-  std::string value(response_header.value_size, '\0');
-  if (response_header.value_size > 0) {
-    io = ReadAllUntil(pipe.get(), value.data(), response_header.value_size,
+    PipeIoResult io =
+        WriteAllUntil(pipe.get(), &request_header, sizeof(request_header),
                       transport_deadline, cancellation_event.get());
-  }
+    if (io == PipeIoResult::kOk && kind != kZenzWireKindRequest) {
+      io = WriteAllUntil(pipe.get(), &extra, sizeof(extra), transport_deadline,
+                         cancellation_event.get());
+    }
+    if (io == PipeIoResult::kOk && !request.prompt.empty()) {
+      io = WriteAllUntil(pipe.get(), request.prompt.data(),
+                         static_cast<uint32_t>(request.prompt.size()),
+                         transport_deadline, cancellation_event.get());
+    }
 
-  std::string debug(response_header.debug_size, '\0');
-  if (io == PipeIoResult::kOk && response_header.debug_size > 0) {
-    io = ReadAllUntil(pipe.get(), debug.data(), response_header.debug_size,
+    if (io == PipeIoResult::kOk && kind == zenz::kZenzWireKindDraft) {
+      io = WriteAllUntil(pipe.get(), request.mozc_value.data(), extra,
+                         transport_deadline, cancellation_event.get());
+    }
+    if (io != PipeIoResult::kOk) {
+      response.ok = false;
+      response.timeout = io == PipeIoResult::kTimeout;
+      response.debug =
+          response.timeout ? "pipe_write_timeout" : "pipe_write_failed";
+      return response;
+    }
+
+    ZenzWireResponseHeader response_header = {};
+    io = ReadAllUntil(pipe.get(), &response_header, sizeof(response_header),
                       transport_deadline, cancellation_event.get());
-  }
+    if (io != PipeIoResult::kOk) {
+      response.ok = false;
+      response.timeout = io == PipeIoResult::kTimeout;
+      response.debug =
+          response.timeout ? "pipe_read_header_timeout"
+                           : "pipe_read_header_failed";
+      return response;
+    }
 
-  if (io != PipeIoResult::kOk) {
-    response.ok = false;
-    response.timeout = io == PipeIoResult::kTimeout;
-    response.debug =
-        response.timeout ? "pipe_read_payload_timeout"
-                         : "pipe_read_payload_failed";
-    return response;
-  }
+    if (response_header.magic != kZenzWireMagic ||
+        response_header.version != kZenzWireVersion ||
+        response_header.kind != kZenzWireKindResponse ||
+        response_header.generation != request.generation) {
+      response.ok = false;
+      response.debug = "pipe_response_header_invalid";
+      return response;
+    }
+    if (response_header.value_size > kMaxResponseValueBytes ||
+        response_header.debug_size > kMaxResponseDebugBytes) {
+      response.ok = false;
+      response.debug = "pipe_response_payload_too_large";
+      return response;
+    }
+
+    std::string value(response_header.value_size, '\0');
+    if (response_header.value_size > 0) {
+      io = ReadAllUntil(pipe.get(), value.data(), response_header.value_size,
+                        transport_deadline, cancellation_event.get());
+    }
+
+    std::string debug(response_header.debug_size, '\0');
+    if (io == PipeIoResult::kOk && response_header.debug_size > 0) {
+      io = ReadAllUntil(pipe.get(), debug.data(), response_header.debug_size,
+                        transport_deadline, cancellation_event.get());
+    }
+
+    if (io != PipeIoResult::kOk) {
+      response.ok = false;
+      response.timeout = io == PipeIoResult::kTimeout;
+      response.debug =
+          response.timeout ? "pipe_read_payload_timeout"
+                           : "pipe_read_payload_failed";
+      return response;
+    }
 
 #if defined(_WIN32)
-  ZenzPipeDebugOutput(
-      std::wstring(L"Convert response status=")
-          .append(std::to_wstring(response_header.status))
-          .append(L" latency_msec=")
-          .append(std::to_wstring(response_header.latency_msec))
-          .append(L" ")
-          .append(RedactedStatsWide(L"value", value.size()))
-          .append(L" ")
-          .append(RedactedStatsWide(L"debug", debug.size())));
+    ZenzPipeDebugOutput(
+        std::wstring(L"Convert response status=")
+            .append(std::to_wstring(response_header.status))
+            .append(L" latency_msec=")
+            .append(std::to_wstring(response_header.latency_msec))
+            .append(L" ")
+            .append(RedactedStatsWide(L"value", value.size()))
+            .append(L" ")
+            .append(RedactedStatsWide(L"debug", debug.size())));
 #endif
 
-  response.ok = response_header.status == kZenzWireStatusOk;
-  response.timeout = response_header.status == kZenzWireStatusTimeout;
-  response.value = std::move(value);
-  response.debug = std::move(debug);
-  response.latency = absl::Now() - start;
-  return response;
+    response.ok = response_header.status == kZenzWireStatusOk;
+    response.timeout = response_header.status == kZenzWireStatusTimeout;
+    response.value = std::move(value);
+    response.debug = std::move(debug);
+    response.latency = absl::Now() - start;
+    return response;
+  };
+#if defined(_M_X64) && !defined(_M_ARM64EC)
+  uint16_t kind = kZenzWireKindRequest;
+  uint32_t extra = 0;
+  if (request.use_spec_score && request.rank_threshold_1e4 <= zenz::kZenzMaxRankThreshold) {
+    kind = zenz::kZenzWireKindScore;
+    extra = request.rank_threshold_1e4;
+  } else if (request.use_spec_draft && !request.mozc_value.empty() &&
+             request.mozc_value.size() <= zenz::kZenzMaxDraftBytes) {
+    kind = zenz::kZenzWireKindDraft;
+    extra = static_cast<uint32_t>(request.mozc_value.size());
+  }
+  if (kind != kZenzWireKindRequest) {
+    auto reply = exchange(kind, extra);
+    // A pre-upgrade scorer may close immediately after reading the header.
+    // Reconnect and authenticate once, sharing the original deadline.
+    if (reply.ok || reply.timeout || IsStopRequested() ||
+        (reply.debug != "bad_request_header" && reply.debug != "pipe_write_failed" &&
+         reply.debug != "pipe_read_header_failed" && reply.debug != "pipe_read_payload_failed") ||
+        !RemainingMsec(transport_deadline)) return reply;
+  }
+#endif
+  return exchange(kZenzWireKindRequest, 0);
 #endif  // _WIN32
 }
 

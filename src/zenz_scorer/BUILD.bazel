@@ -40,7 +40,12 @@ mozc_cc_test(
     name = "spec_response_test",
     size = "small",
     srcs = ["spec_response_test.cc"],
-    target_compatible_with = _POSIX,
+    target_compatible_with = select({
+        "@platforms//os:windows": [],
+        "@platforms//os:macos": [],
+        "@platforms//os:linux": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
     deps = [":spec_response_cpp", "//testing:gunit_main"] + select({
         "@platforms//os:macos": [":spec_response"],
         "//conditions:default": [],
@@ -200,6 +205,20 @@ mozc_cc_test(
     ],
 )
 
+config_setting(
+    name = "windows_x64",
+    constraint_values = ["@platforms//os:windows", "@platforms//cpu:x86_64"],
+)
+
+# Use the same scheduler, budgets and grammar recheck, with WinHTTP transport.
+mozc_cc_library(
+    name = "windows_backend",
+    srcs = ["llama_backend.cc"],
+    hdrs = ["llama_backend.h", "llama_http_client.h", "posix_server.h"],
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_64"],
+    deps = ["//zenz:typo_batch", "//zenz:wire_protocol"],
+)
+
 mozc_cc_binary(
     name = "mozc_zenz_scorer",
     srcs = select({
@@ -228,6 +247,9 @@ mozc_cc_binary(
     }),
     visibility = ["//visibility:public"],
     deps = ["//zenz:wire_protocol"] + select({
+        ":windows_x64": [":windows_backend", ":spec_response_cpp", "//zenz:cpu"],
+        "//conditions:default": [],
+    }) + select({
         "@platforms//os:linux": [
             ":posix_runtime",
             "//zenz:cpu",

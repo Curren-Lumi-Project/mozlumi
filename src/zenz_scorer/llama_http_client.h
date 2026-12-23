@@ -42,6 +42,23 @@ struct LlamaHttpCompletionRequest {
   std::vector<SpecScoreJob> score_jobs;
 };
 
+// Share the wire representation across WinHTTP and the POSIX transport.
+template <class Escape>
+std::string BuildSpecBody(const LlamaHttpCompletionRequest& request, Escape escape) {
+  std::string body = "{\"timeout_ms\":" + std::to_string(request.timeout_msec);
+  if (!request.draft.empty()) {
+    return body + ",\"prompt\":\"" + escape(request.prompt) +
+           "\",\"draft\":\"" + escape(request.draft) + "\"}";
+  }
+  body += ",\"jobs\":[";
+  for (const SpecScoreJob& job : request.score_jobs) {
+    if (body.back() != '[') body += ',';
+    body += "{\"prompt\":\"" + escape(job.prompt) +
+            "\",\"forced\":\"" + escape(job.forced) + "\"}";
+  }
+  return body + "]}";
+}
+
 struct LlamaHttpTokenLogprob {
   size_t bytes = 0;
   double logprob = 0.0;

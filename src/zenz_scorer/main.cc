@@ -24,6 +24,12 @@
 #include <thread>
 #include <vector>
 
+#if defined(_M_X64) && !defined(_M_ARM64EC)
+#include "zenz/zenz_cpu.h"
+#include "zenz_scorer/llama_backend.h"
+#include "zenz_scorer/llama_http_client.h"
+#include "zenz_scorer/spec_response.h"
+#endif
 #include "zenz/zenz_typo_batch.h"
 #include "zenz/zenz_wire_protocol.h"
 #include "zenz_scorer/synchronous_io_deadline.h"
@@ -279,6 +285,50 @@ bool FileExists(const std::wstring& path) {
          (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
 }
 
+#if defined(_M_X64) && !defined(_M_ARM64EC)
+int PhysicalThreadLimit() {
+  DWORD bytes = 0;
+  GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &bytes);
+  if (!bytes) return kDefaultThreads;
+  std::vector<BYTE> buf(bytes);
+  if (!GetLogicalProcessorInformationEx(RelationProcessorCore,
+          reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data()),
+          &bytes)) return kDefaultThreads;
+  int cores = 0;
+  for (DWORD i = 0; i < bytes && cores < 4;) {
+    const auto* entry = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(
+        buf.data() + i);
+    if (!entry->Size || entry->Size > bytes - i) break;
+    if (entry->Relationship == RelationProcessorCore) ++cores;
+    i += entry->Size;
+  }
+  return cores ? cores : kDefaultThreads;
+}
+
+// Environment blocks must be sorted, double-NUL terminated and must retain
+// special drive entries. Do not mutate process-wide state on a worker thread.
+std::vector<wchar_t> SpecEnvironment() {
+  wchar_t* env = GetEnvironmentStringsW();
+  if (!env) return {};
+  constexpr wchar_t key[] = L"MOZLUMI_SPEC_V1=";
+  std::vector<std::wstring> entries{L"MOZLUMI_SPEC_V1=1"};
+  for (auto* p = env; *p; p += wcslen(p) + 1) {
+    if (_wcsnicmp(p, key, wcslen(key)) != 0) entries.emplace_back(p);
+  }
+  FreeEnvironmentStringsW(env);
+  std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+    return _wcsicmp(a.c_str(), b.c_str()) < 0;
+  });
+  std::vector<wchar_t> block;
+  for (const auto& entry : entries) {
+    block.insert(block.end(), entry.begin(), entry.end());
+    block.push_back(0);
+  }
+  block.push_back(0);
+  return block;
+}
+#endif
+
 Options LoadOptions() {
   Options options;
 
@@ -309,7 +359,11 @@ Options LoadOptions() {
       64,
       kMaxCtx);
   options.threads = std::clamp(
+#if defined(_M_X64) && !defined(_M_ARM64EC)
+      GetEnvInt(L"MOZC_ZENZ_THREADS", PhysicalThreadLimit()),
+#else
       GetEnvInt(L"MOZC_ZENZ_THREADS", kDefaultThreads),
+#endif
       1,
       kMaxThreads);
   options.n_predict = std::clamp(
@@ -1107,14 +1161,26 @@ bool LaunchLlamaServer(const Options& options,
 
   const std::wstring work_dir = GetExeDirectory();
 
+#if defined(_M_X64) && !defined(_M_ARM64EC)
+  auto environment = SpecEnvironment();
+  if (environment.empty()) {
+    *error = L"environment_failed";
+    return false;
+  }
+#endif
   if (!CreateProcessW(
           options.llama_server_path.c_str(),
           cmd_buffer.data(),
           nullptr,
           nullptr,
           FALSE,
+#if defined(_M_X64) && !defined(_M_ARM64EC)
+          CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+          environment.data(),
+#else
           CREATE_NO_WINDOW,
           nullptr,
+#endif
           work_dir.c_str(),
           &startup,
           &process)) {
@@ -1145,7 +1211,7 @@ bool HttpPostLlamaCompletionBody(
     const std::string& body,
     uint32_t timeout_msec,
     std::string* response_body_out,
-    std::string* debug) {
+    std::string* debug, const wchar_t* endpoint = L"/completion") {
   response_body_out->clear();
   debug->clear();
 
@@ -1179,7 +1245,7 @@ bool HttpPostLlamaCompletionBody(
   HINTERNET request = WinHttpOpenRequest(
       connect,
       L"POST",
-      L"/completion",
+      endpoint,
       nullptr,
       WINHTTP_NO_REFERER,
       WINHTTP_DEFAULT_ACCEPT_TYPES,
@@ -1239,6 +1305,18 @@ bool HttpPostLlamaCompletionBody(
     return false;
   }
 
+#if defined(_M_X64) && !defined(_M_ARM64EC)
+  DWORD status = 0;
+  DWORD status_size = sizeof(status);
+  if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                           nullptr, &status, &status_size, nullptr) || status != 200) {
+    WinHttpCloseHandle(request);
+    WinHttpCloseHandle(connect);
+    WinHttpCloseHandle(session);
+    *debug = "http_status_" + std::to_string(status);
+    return false;
+  }
+#endif
   std::string response_body;
 
   while (true) {
@@ -1407,6 +1485,48 @@ bool HttpPostCompletion(
   result.ok = true;
   return result;
 }
+
+#if defined(_M_X64) && !defined(_M_ARM64EC)
+}  // namespace
+
+namespace mozc::zenz_scorer {
+LlamaHttpCompletionResponse PostLlamaHttpCompletion(
+    const LlamaHttpCompletionRequest& req) {
+  Options options;
+  options.api_key = req.api_key;
+  options.n_predict = req.n_predict;
+  LlamaHttpCompletionResponse result;
+  if (!req.draft.empty() || !req.score_jobs.empty()) {
+    const bool generate = !req.draft.empty();
+    std::string json;
+    if (!HttpPostLlamaCompletionBody(options, req.port,
+            BuildSpecBody(req, JsonEscapeUtf8), req.timeout_msec, &json, &result.debug,
+            generate ? L"/mozlumi/v1/generate" : L"/mozlumi/v1/score") ||
+        !ParseSpecResponseCpp(json, req.score_jobs.size(), &result.value,
+                              &result.scores)) return result;
+    if (generate) {
+      result.value = CleanGeneratedText(result.value, req.max_output_chars);
+      if (result.value.empty()) return result;
+    }
+    result.debug = generate ? "spec_generate" : "spec_score";
+  } else if (!req.grammar.empty()) {
+    auto reply = HttpPostScoringCompletion(options, req.port,
+        {req.prompt, req.grammar, req.n_predict, req.timeout_msec});
+    if (!reply.ok) return result;
+    result.value = std::move(reply.content);
+    for (const auto& token : reply.tokens)
+      result.token_logprobs.push_back({token.bytes, token.logprob});
+  } else if (!HttpPostCompletion(options, req.port, req.prompt, req.timeout_msec,
+                                  req.max_output_chars, &result.value, &result.debug)) {
+    return result;
+  }
+  result.status = LlamaHttpCompletionStatus::kOk;
+  return result;
+}
+}  // namespace mozc::zenz_scorer
+
+namespace {
+#endif
 
 void LogLlamaProcessExit(const wchar_t* prefix,
                          int attempt,
@@ -1703,7 +1823,13 @@ void HandleClient(HANDLE pipe, const Options& options, PipeDeadline deadline) {
 
   if (request_header.magic != kZenzWireMagic ||
       request_header.version != kZenzWireVersion ||
+#if defined(_M_X64) && !defined(_M_ARM64EC)
+      (request_header.kind != kZenzWireKindRequest &&
+       request_header.kind != mozc::zenz::kZenzWireKindDraft &&
+       request_header.kind != mozc::zenz::kZenzWireKindScore)) {
+#else
       request_header.kind != kZenzWireKindRequest) {
+#endif
     SendResponse(pipe, request_header.generation, kZenzWireStatusError, 0, "",
                  "bad_request_header", deadline);
     return;
@@ -1736,7 +1862,29 @@ void HandleClient(HANDLE pipe, const Options& options, PipeDeadline deadline) {
       kMaxOutputChars);
 
   std::string prompt(request_header.prompt_size, '\0');
+#if defined(_M_X64) && !defined(_M_ARM64EC)
+  mozc::zenz_scorer::PosixZenzRequest extended;
+  if (request_header.kind != kZenzWireKindRequest) {
+    uint32_t extra = 0;
+    extended.spec_score = request_header.kind == mozc::zenz::kZenzWireKindScore;
+    deadline = std::min(deadline, PipeDeadline::clock::now() +
+                                  std::chrono::milliseconds(timeout_msec));
+    if (!ReadAll(pipe, &extra, sizeof(extra), deadline) ||
+        (extended.spec_score ? extra > mozc::zenz::kZenzMaxRankThreshold
+                             : extra == 0 || extra > mozc::zenz::kZenzMaxDraftBytes)) {
+      SendResponse(pipe, request_header.generation, kZenzWireStatusError, 0, "",
+                   "bad_extension", deadline);
+      return;
+    }
+    if (extended.spec_score) extended.rank_threshold_1e4 = extra;
+    else extended.draft.resize(extra);
+  }
+  if (!ReadAll(pipe, prompt.data(), request_header.prompt_size, deadline) ||
+      (!extended.draft.empty() && !ReadAll(pipe, extended.draft.data(),
+                                            static_cast<uint32_t>(extended.draft.size()), deadline))) {
+#else
   if (!ReadAll(pipe, prompt.data(), request_header.prompt_size, deadline)) {
+#endif
     SendResponse(pipe, request_header.generation, kZenzWireStatusError, 0, "",
                  "failed_to_read_prompt", deadline);
     return;
@@ -1754,6 +1902,21 @@ void HandleClient(HANDLE pipe, const Options& options, PipeDeadline deadline) {
                  latency, "", debug, deadline);
     return;
   }
+
+#if defined(_M_X64) && !defined(_M_ARM64EC)
+  if (request_header.kind != kZenzWireKindRequest) {
+    extended.prompt = std::move(prompt);
+    extended.generation = request_header.generation;
+    extended.max_output_chars = max_output_chars;
+    extended.timeout_msec = RemainingMsec(deadline);
+    auto backend = mozc::zenz_scorer::CreateLlamaHttpBackend(
+        {port, options.api_key, options.n_predict});
+    auto result = backend(extended);
+    SendResponse(pipe, extended.generation, result.status, GetTickCount() - start,
+                 result.value, result.debug, deadline);
+    return;
+  }
+#endif
 
   // Mozlumi: a typo batch (the AI rank, its checks and the Zenz typo choice)
   // is scored job by job, as on macOS (llama_backend.cc RunTypoBatch).
@@ -1924,6 +2087,9 @@ int RunServer(const Options& options) {
 }  // namespace
 
 int wmain() {
+#if defined(_M_X64) && !defined(_M_ARM64EC)
+  if (!mozc::zenz::HasZenzCpu()) return 1;
+#endif
   ::SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
 
   WSADATA winsock_data = {};

@@ -8206,6 +8206,7 @@ void Session::MaybeScheduleAiCandidates(commands::Command* command) {
   request.left_context = assembled_context.left.prompt_context;
   request.mozc_value = mozc_value;
 #if (defined(__APPLE__) && !TARGET_OS_IPHONE) || \
+    (defined(_WIN32) && defined(_M_X64) && !defined(_M_ARM64EC)) || \
     (defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS))
   request.use_spec_draft = true;
 #endif
@@ -8938,6 +8939,7 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
   request.key = prepared.key;
   request.prompt = std::move(batch_prompt);
 #if (defined(__APPLE__) && !TARGET_OS_IPHONE) || \
+    (defined(_WIN32) && defined(_M_X64) && !defined(_M_ARM64EC)) || \
     (defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS))
   request.use_spec_score = true;
   // Only a whole-sentence pair belongs to the promotion decision. The
@@ -9637,6 +9639,7 @@ void Session::MaybeScheduleTypoZenz(commands::Command* command) {
   request.key = typed_key;
   request.prompt = zenz::EncodeZenzTypoBatchPrompt(prefix, forced);
 #if (defined(__APPLE__) && !TARGET_OS_IPHONE) || \
+    (defined(_WIN32) && defined(_M_X64) && !defined(_M_ARM64EC)) || \
     (defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS))
   request.use_spec_score = true;
 #endif
