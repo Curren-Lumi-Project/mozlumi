@@ -72,8 +72,12 @@ function Query-Worker($version, $kind, $text, $draft, $margin, $jobs, $scoreBudg
         ($jobs -and $workerMs -ge ($budget-150) -and
         ([regex]::Matches($debug,'grammar_budget=').Count -lt $jobs)))) { $status = 2 }
     if (!$status -and !$value) { $status = 1 }
-    $spec = $debug -match 'spec'
-    [pscustomobject]@{ms=[math]::Round($ms,3); status=$status; text=$value; scores=$scores; spec=$spec; trace=$debug; workerMs=$workerMs}
+    # Only the response tag records success. A trace with spec_budget
+    # can also describe an unsuccessful attempt followed by fallback.
+    $tag = ($debug -split ';',2)[0]
+    $spec = !$status -and $tag -match '^(spec_generate|typo_batch_\d+_of_\d+_spec(_recheck)?)$'
+    $late = $ms -gt $budget
+    [pscustomobject]@{ms=[math]::Round($ms,3); status=$status; text=$value; scores=$scores; spec=$spec; late=$late; trace=$debug; workerMs=$workerMs}
 }
 function Save-Stats($subset,$label,$phase) {
     if (!$subset.Count) { $summary.Add("$label $phase n=0"); return }
@@ -83,9 +87,11 @@ function Save-Stats($subset,$label,$phase) {
     $timeouts = @($samples | Where-Object status -eq 2).Count
     $errors = @($samples | Where-Object status -eq 1).Count
     $fast = @($samples | Where-Object { !$_.status -and $_.ms -le 300 }).Count
+    $late = @($samples | Where-Object { $_.late -and !$_.status }).Count
+    $spec = @($samples | Where-Object spec -eq $true).Count
     $p95 = $times[[math]::Ceiling(.95*$times.Count)-1]
-    $summary.Add(('{0} {1} n={2} mean={3:F2} p95={4:F2} max={5:F2} ms timeout={6} error={7} <=300ms={8:F2}%' -f
-                  $label,$phase,$times.Count,$stats.Average,$p95,$stats.Maximum,$timeouts,$errors,(100*$fast/$times.Count)))
+    $summary.Add(('{0} {1} n={2} mean={3:F2} p95={4:F2} max={5:F2} ms timeout={6} error={7} <=300ms={8:F2}% late_success={9} spec_success={10}' -f
+                  $label,$phase,$times.Count,$stats.Average,$p95,$stats.Maximum,$timeouts,$errors,(100*$fast/$times.Count),$late,$spec))
 }
 function Stop-Worker($v) {
     $worker = $workers[$v]
@@ -168,6 +174,7 @@ try {
     $physical = ($cpu | Measure-Object NumberOfCores -Sum).Sum
     $logical = [int]($cpu | Measure-Object NumberOfLogicalProcessors -Sum).Sum
     if ($logical -lt 1) { throw "Unknown CPU topology" }
+    $summary.Add('timeout=failed requests; late_success=completed after request budget (single phases only); pair=generate+rank')
     $summary.Add("CPU=$($cpu.Name -join ', ') physical=$physical logical=$logical")
     $counts = @(@([math]::Min(4,$logical), [math]::Min(2,$logical)) | Select-Object -Unique)
     $total = 800 * $counts.Count
@@ -236,7 +243,7 @@ try {
                     $rows.Add([pscustomobject]@{
                         id=$item.index; v=$v; threads=$actual; trial=$trial; length=$length; bucket=$bucket
                         draft=(Digest $draft); hit=$hit; winner=$winner; generate=$g; rank=$r; typo=$t
-                        pair=[pscustomobject]@{ms=[math]::Round($pair.Elapsed.TotalMilliseconds,3); status=$pairStatus}
+                        pair=[pscustomobject]@{ms=[math]::Round($pair.Elapsed.TotalMilliseconds,3); status=$pairStatus; late=$false; spec=($g.spec -and $r.spec)}
                     })
                     if (($i+1)%10 -eq 0) {
                         $eta = [math]::Ceiling(($total-$rows.Count)*$clock.Elapsed.TotalSeconds/$rows.Count)

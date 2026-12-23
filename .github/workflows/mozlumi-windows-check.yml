@@ -163,7 +163,7 @@ jobs:
           if ($env:CHECK_COMMAND -eq 'test') {
             & bazelisk clean
             if ($LASTEXITCODE) { throw "clean failed" }
-            & bazelisk test -c dbg @common --test_output=errors @targets
+            & bazelisk test -c dbg @common --nocache_test_results --test_output=errors @targets
           } else {
             & bazelisk clean
             if ($LASTEXITCODE) { throw "clean failed" }
