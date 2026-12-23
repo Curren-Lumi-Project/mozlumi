@@ -45,10 +45,14 @@ int main(int argc, char** argv) {
       std::cout << (client->IsAvailable() ? "yes" : "no") << std::endl;
       continue;
     }
-    if (op == "burst") {
+    if (op == "burst" || op == "orange") {
       output->set_ai_candidate_applied(false);
       output->set_ai_candidate_available(true);
       if (!client->ExecCommand(command)) return 2;
+    }
+    if (op == "orange") {
+      std::cout << "sent" << std::endl;
+      continue;
     }
     output->set_ai_candidate_available(false);
     output->set_ai_candidate_applied(true);

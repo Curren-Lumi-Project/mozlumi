@@ -30,6 +30,13 @@ jobs:
           path: before-restart
           sparse-checkout: src/renderer
           persist-credentials: false
+      - name: Get Build 123 launcher for the slow-start control
+        uses: actions/checkout@v6
+        with:
+          ref: 3c3dfed406bc1951aa2213d8a4c789ae9a8db9bf
+          path: before-delay
+          sparse-checkout: src/renderer
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -48,8 +55,8 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
-          run-id: 51265788873
-          artifact-ids: 17636850807
+          run-id: 51275763282
+          artifact-ids: 17641555013
           merge-multiple: true
           path: out/previous
       - name: Install, check IBus and conversions, then remove in a new Debian 13

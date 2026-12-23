@@ -43,6 +43,17 @@ package_targets=(//zenz_scorer:mozc_zenz_guard //zenz_scorer:mozc_zenz_scorer //
   mkdir -p ../out
   install -m755 bazel-bin/unix/ibus/installed_renderer_probe ../out/old_renderer_probe
 )
+(
+  saved=$(mktemp -d)
+  cp renderer/renderer_client.{h,cc} renderer/linux_renderer_restart.h "$saved/"
+  trap 'cp "$saved"/renderer_client.{h,cc} "$saved"/linux_renderer_restart.h renderer/' EXIT
+  cp ../before-delay/src/renderer/{renderer_client.h,renderer_client.cc,linux_renderer_restart.h} renderer/
+  bazelisk clean
+  bazelisk build "${opts[@]}" //unix/ibus:installed_renderer_probe
+  install -m755 bazel-bin/unix/ibus/installed_renderer_probe ../out/probe123
+)
+bazelisk clean
+cc -shared -fPIC ../tools/linux/renderer_delay.c -ldl -o ../out/renderer_delay.so
 # Prove that the pixel assertion detects the original bug, using the exact
 # Build 121 renderer with the same test and Qt platform plugin.
 (

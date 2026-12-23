@@ -155,6 +155,68 @@ def start_probe(name):
                             stdout=subprocess.PIPE, text=True, **owner)
 
 
+def slow_launch(screen, build):
+    marker = home / "listen.time"
+    for delay in (0, 2, 5, 10):
+        args = {**owner, "env": dict(owner["env"], LD_PRELOAD="/out/renderer_delay.so",
+                                     PROBE_DELAY=str(delay))}
+        binary = "/out/probe123" if build == 123 else "/out/installed_renderer_probe"
+        with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, **args) as probe:
+            for phase in ("initial", "recovery"):
+                marker.unlink(missing_ok=True)
+                t0 = time.monotonic()
+                assert request(probe, "orange" if delay else "burst") == "sent"
+                # First wait until launch has started, then replace the pending
+                # display. Never send a second update after readiness on 124.
+                if delay:
+                    time.sleep(.12)
+                    sent = time.monotonic()
+                    assert request(probe, "burst") == "sent"
+                    assert time.monotonic() - sent < .25
+                while not marker.exists() or not marker.stat().st_size:
+                    assert time.monotonic() - t0 < delay + 8, processes()
+                    time.sleep(.005)
+                pid, start, ready = marker.read_text().split()
+                assert float(ready) - float(start) >= delay - .01
+                while not rendered(screen):
+                    elapsed = time.monotonic() - float(ready)
+                    assert elapsed < (35 if build == 123 else .5), (phase, delay, elapsed)
+                    # Mimic continued input on the old client once the 0.5s
+                    # deadline has passed, to measure the end of its cooldown.
+                    if build == 123 and elapsed > .5:
+                        assert request(probe, "show") == "sent"
+                    time.sleep(.015)
+                now = time.monotonic()
+                lag = now - float(ready)
+                print(f"DISPLAY build={build} phase={phase} delay={delay} "
+                      f"to_display={now-t0:.3f} ready_to_display={lag:.3f}", flush=True)
+                assert (lag > .5) == (build == 123 and delay > 0)
+                assert request(probe, "ready") == "yes"
+                crash(int(pid))
+            probe.stdin.close()
+            assert probe.wait(timeout=10) == 0
+
+
+def crash_loop(screen):
+    with start_probe("installed_renderer_probe") as probe:
+        crash(show(probe, screen))
+        for attempt in range(5):
+            if attempt:
+                time.sleep(30)
+            crash(show(probe, screen))
+            assert request(probe, "show") == "sent"
+            time.sleep(.5)
+            assert not renderer_pids(), "ignored cooldown"
+        time.sleep(30)
+        assert request(probe, "show") == "sent"
+        time.sleep(1)
+        assert not renderer_pids(), "sixth restart"
+        print("Crash loop stopped after five recoveries, 30s spacing", flush=True)
+        probe.stdin.close()
+        assert probe.wait(timeout=10) == 0
+
+
 def verify_renderer_and_upgrade(screen, work):
     with start_probe("old_renderer_probe") as old_probe:
         crash(show(old_probe, screen))
@@ -180,9 +242,9 @@ def verify_renderer_and_upgrade(screen, work):
         third = show(probe, screen)
         assert third not in (first, second)
         print("Upgrade recovery on same RendererClient", probe.pid, flush=True)
+        crash(third)
         probe.stdin.close()
         assert probe.wait(timeout=10) == 0
-        os.kill(third, signal.SIGTERM)
 
 
 def upgrade(work):
@@ -195,7 +257,7 @@ def upgrade(work):
                 if line.strip() == "UPGRADE_READY":
                     break
             else:
-                raise RuntimeError("could not prepare Build 122")
+                raise RuntimeError("could not prepare Build 123")
             before = hashes()
             old = processes()
             print("running before upgrade", old, flush=True)
@@ -233,7 +295,10 @@ with tempfile.TemporaryDirectory(dir="/var/lib") as work:
                     break
                 time.sleep(.05)
             screen = display.Display(":88")
+            slow_launch(screen, 123)
             verify_renderer_and_upgrade(screen, Path(work))
+            slow_launch(screen, 124)
+            crash_loop(screen)
             screen.close()
         finally:
             xvfb.terminate()
