@@ -171,7 +171,8 @@ class QtWindowManager {
   void ApplyStyleToWidgets();
 
   void UpdateBadge(const commands::RendererCommand& command, const Rect* list);
-  QLabel* badge_ = nullptr;
+  QWidget* badge_ = nullptr;
+  QLabel* badge_label_ = nullptr;
   QTableWidget *candidates_ = nullptr;
   QTableWidget *infolist_ = nullptr;
   CandidateTableDelegate *candidate_delegate_ = nullptr;

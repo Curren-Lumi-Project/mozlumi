@@ -368,12 +368,15 @@ void QtWindowManager::Initialize() {
 
   candidates_ = new QTableWidget();
   initialize_table(candidates_);
-  badge_ = new QLabel(candidates_, Qt::ToolTip | Qt::FramelessWindowHint |
+  badge_ = new QWidget(candidates_, Qt::ToolTip | Qt::FramelessWindowHint |
                       Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput);
   badge_->setAttribute(Qt::WA_TranslucentBackground);
   badge_->setAttribute(Qt::WA_ShowWithoutActivating);
-  badge_->setTextFormat(Qt::PlainText);
-  badge_->setAlignment(Qt::AlignCenter);
+  // A translucent top-level widget has WA_NoSystemBackground. Let a
+  // separate child paint the rounded fill, leaving the corners transparent.
+  badge_label_ = new QLabel(badge_);
+  badge_label_->setTextFormat(Qt::PlainText);
+  badge_label_->setAlignment(Qt::AlignCenter);
   candidate_delegate_ = new CandidateTableDelegate(candidates_);
   candidates_->setItemDelegate(candidate_delegate_);
   page_indicator_ = new CandidatePageIndicator(candidates_);
@@ -1143,8 +1146,13 @@ void QtWindowManager::UpdateBadge(const commands::RendererCommand& command,
   font.setPixelSize(std::clamp<int>(style.font_size(), 8, 24));
   const int height = std::clamp<int>(style.height(), 12, 100);
   const int border = std::clamp<int>(style.border_width(), 0, 5);
-  const int width = circle ? height : std::max(std::clamp<int>(style.width(), 12, 240),
-      QFontMetrics(font).horizontalAdvance(title) + 10 + 2 * border);
+  const QFontMetrics metrics(font);
+  const int padding = symbol ? 16 : 28;
+  int width = circle ? height : std::clamp<int>(style.width(), 12, 240);
+  if (!circle && !title.isEmpty()) {
+    width = std::min(360, std::max(width, metrics.horizontalAdvance(title) + padding));
+    title = metrics.elidedText(title, Qt::ElideRight, width - padding);
+  }
   const auto area = VirtualRect::FromNativeRect(GetRect(command.preedit_rectangle()));
   Rect position;
   if (!PlaceConversionStatusIndicator(area.GetRect(), nullptr, list,
@@ -1155,14 +1163,15 @@ void QtWindowManager::UpdateBadge(const commands::RendererCommand& command,
   const int radius = circle || style.shape() == C::CONVERSION_STATUS_PILL
       ? std::min(width, height) / 2
       : std::clamp<int>(style.corner_radius(), 0, std::min(width, height) / 2);
-  badge_->setStyleSheet(QStringLiteral(
+  badge_label_->setStyleSheet(QStringLiteral(
       "background-color:%1;color:%2;border:%3px solid %4;border-radius:%5px;")
       .arg(QColor::fromRgb(ConversionStatusColor(state, style)).name())
       .arg(QColor::fromRgb(style.text_color()).name()).arg(border)
       .arg(QColor::fromRgb(style.border_color()).name()).arg(radius));
   badge_->setWindowOpacity(std::clamp(style.opacity_percent(), 20u, 100u) / 100.0);
-  badge_->setFont(font);
-  badge_->setText(title);
+  badge_label_->setFont(font);
+  badge_label_->setText(title);
+  badge_label_->setGeometry(0, 0, width, height);
   badge_->setGeometry(position.Left(), position.Top(), width, height);
   badge_->show();
 }

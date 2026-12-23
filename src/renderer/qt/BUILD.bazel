@@ -166,6 +166,21 @@ mozc_cc_qt_library(
     ],
 )
 
+mozc_cc_test(
+    name = "badge_test",
+    size = "small",
+    srcs = ["badge_test.cc"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        ":qt_window_manager",
+        "//config:config_handler",
+        "//protocol:config_cc_proto",
+        "//protocol:renderer_cc_proto",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+    ],
+)
+
 build_test(
     name = "qt_build_test",
     target_compatible_with = ["@platforms//os:linux"],
