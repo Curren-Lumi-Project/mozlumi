@@ -23,6 +23,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 MODEL = "zenz-v3.2-small-Q5_K_M.gguf"
+CONTEXT = "\uee02"
 READING = "\uee00"
 OUTPUT = "\uee01"
 CPU_FLAGS = {"sse4_2", "avx", "avx2", "fma", "f16c", "bmi2"}
@@ -96,8 +97,8 @@ def load_cases(name, expected):
     if len(cases) != expected or len({row[0] for row in cases if row}) != expected:
         raise ValueError(f"Expected {expected} unique case IDs in {name}")
     for row in cases:
-        if (len(row) != 5 or not all(row[:4]) or row[1].count(READING) != 1
-                or not row[1].endswith(OUTPUT)):
+        if (len(row) != 5 or not all(row[:4]) or not row[1].startswith(CONTEXT)
+                or row[1].count(READING) != 1 or not row[1].endswith(OUTPUT)):
             raise ValueError(f"Bad case format in {name}")
     if not any(row[4] for row in cases):
         raise ValueError("Missing two-candidate ranking cases")
@@ -286,7 +287,7 @@ def benchmark(threads, cases, scratch, smoke, production_budget):
                         smoke,
                     ))
                 batches["typo_5"].append(measure(
-                    server, case, lambda: score(server, READING,
+                    server, case, lambda: score(server, CONTEXT + READING,
                                                 [r + OUTPUT for r in TYPO_READINGS], score_ms),
                     smoke,
                 ))
@@ -311,7 +312,7 @@ def probe_avx2(scratch):
     with Server(2, scratch, ("/usr/bin/qemu-x86_64", "-cpu", "Haswell,-avx2")) as server:
         try:
             server.wait_ready()
-            generate(server, READING + "アサノヒカリ" + OUTPUT, "朝の光", 2000)
+            generate(server, CONTEXT + READING + "アサノヒカリ" + OUTPUT, "朝の光", 2000)
         except (ServerExit, OSError, HttpError, http.client.HTTPException) as exc:
             time.sleep(0.2)
             status = server.process.poll()
