@@ -184,6 +184,33 @@ void CapturePreviews(ConfigDialog& dialog, const QString& output_dir) {
 
 using ConversionStatusConfigTest = testing::TestWithTempUserProfile;
 
+#if defined(__linux__)
+TEST_F(ConversionStatusConfigTest, LinuxOnlyOffersAvailableFeatures) {
+  qputenv("QT_QPA_PLATFORM", "offscreen");
+  int argc = 1;
+  char program[] = "linux_config_dialog_test";
+  char* argv[] = {program, nullptr};
+  QApplication app(argc, argv);
+  LocalConfigClientFactory factory;
+  ConfigDialog dialog;
+  for (const char* name : {"aiConversionCheckBox", "aiCandidateFirstCheckBox",
+                           "aiCandidateAutoFirstCheckBox", "aiAutoFirstStrengthRow",
+                           "enterCommitCandidateRow", "editZenzFeedbackButton",
+                           "zenzLiveCorrectionTopicLineEdit", "updateCheckGroup"}) {
+    SCOPED_TRACE(name);
+    QWidget* control = dialog.findChild<QWidget*>(QString::fromLatin1(name));
+    ASSERT_NE(control, nullptr);
+    EXPECT_TRUE(control->isHidden());
+  }
+  for (const char* name : {"typingCorrectionCheckBox", "typoConversionCheckBox"}) {
+    SCOPED_TRACE(name);
+    QWidget* control = dialog.findChild<QWidget*>(QString::fromLatin1(name));
+    ASSERT_NE(control, nullptr);
+    EXPECT_FALSE(control->isHidden());
+    EXPECT_TRUE(control->isEnabled());
+  }
+}
+#else
 TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
   qputenv("QT_QPA_PLATFORM", "offscreen");
   const auto plugin = qgetenv("MOZLUMI_QT_OFFSCREEN_PLUGIN");
@@ -279,6 +306,8 @@ TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
         CapturePreviews(reloaded, output.filePath("status-previews")));
   }
 }
+
+#endif  // __linux__
 
 }  // namespace
 }  // namespace mozc::gui

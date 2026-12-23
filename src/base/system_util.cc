@@ -85,12 +85,16 @@ namespace {
 
 #if defined(MOZC_SERVER_DIR)
 constexpr absl::string_view kMozcServerDir = MOZC_SERVER_DIR;
+#elif defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+constexpr absl::string_view kMozcServerDir = "/usr/lib/mozlumi";
 #else  // MOZC_SERVER_DIR
 constexpr absl::string_view kMozcServerDir = "/usr/lib/mozc";
 #endif  // MOZC_SERVER_DIR
 
 #if defined(MOZC_DOCUMENT_DIR)
 constexpr absl::string_view kMozcDocumentDir = MOZC_DOCUMENT_DIR;
+#elif defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+constexpr absl::string_view kMozcDocumentDir = "/usr/share/doc/ibus-mozlumi";
 #else  // MOZC_DOCUMENT_DIR
 constexpr absl::string_view kMozcDocumentDir = "/usr/lib/mozc/documents";
 #endif  // MOZC_DOCUMENT_DIR
@@ -150,6 +154,14 @@ std::string UserProfileDirectoryImpl::GetDir() {
     return dir_;
   }
   const std::string dir = GetUserProfileDirectory();
+  if constexpr (port::IsLinux()) {
+    // A new account need not have an XDG configuration directory yet.
+    const std::string parent = FileUtil::Dirname(dir);
+    if (absl::Status s = FileUtil::CreateDirectory(parent);
+        !s.ok() && !absl::IsAlreadyExists(s)) {
+      LOG(ERROR) << "Failed to create configuration directory: " << s;
+    }
+  }
   if (absl::Status s = FileUtil::CreateDirectory(dir);
       !s.ok() && !absl::IsAlreadyExists(s)) {
     LOG(ERROR) << "Failed to create directory: " << dir << ": " << s;
@@ -337,7 +349,7 @@ std::string UserProfileDirectoryImpl::GetUserProfileDirectory() const {
 #endif  //  GOOGLE_JAPANESE_INPUT_BUILD
 
 #elif defined(__linux__)
-    // Keep Mozkey's Linux profile separate from upstream Mozc.  In
+    // Keep the Linux profile separate from Mozc and Mozkey.  In
     // particular, never adopt ~/.mozc even if it exists.  No automatic
     // migration of existing Mozc history or user dictionaries is performed.
     // https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html
@@ -350,14 +362,14 @@ std::string UserProfileDirectoryImpl::GetUserProfileDirectory() const {
           << "Can't get passwd entry for uid " << uid << ".";
       CHECK_LT(0, strlen(pw.pw_dir))
           << "Home directory for uid " << uid << " is not set.";
-      return FileUtil::JoinPath(pw.pw_dir, ".mozkey");
+      return FileUtil::JoinPath(pw.pw_dir, ".config/mozlumi");
     }
 
     const std::string xdg_config_home = Environ::GetEnv("XDG_CONFIG_HOME");
     if (!xdg_config_home.empty()) {
-      return FileUtil::JoinPath(xdg_config_home, "mozkey");
+      return FileUtil::JoinPath(xdg_config_home, "mozlumi");
     }
-    return FileUtil::JoinPath(home, ".config/mozkey");
+    return FileUtil::JoinPath(home, ".config/mozlumi");
 
 #else  // Supported platforms
     LOG(ERROR) << "Undefined target platform.";

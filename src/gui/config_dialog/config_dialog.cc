@@ -362,6 +362,8 @@ QLabel *InsertDescriptionAfter(QCheckBox *check_box, const QString &text) {
   InsertWidgetAfter(check_box, label);
   return label;
 }
+QString StatusUiText(const char* english, const char* japanese);
+
 #ifdef _WIN32
 void NotifyDisplayAttributeUpdate();
 #endif  // _WIN32
@@ -1263,6 +1265,31 @@ ConfigDialog::ConfigDialog()
       widget->hide();
     }
   }
+
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+  // The IBus edition has no scorer or feedback store. Hide both the .ui
+  // controls and the dynamically inserted descriptions and ranking rows.
+  for (QWidget *widget : inputAssistanceGroup->findChildren<QWidget *>()) {
+    if (widget->objectName().startsWith(QStringLiteral("zenz"))) {
+      widget->hide();
+    }
+  }
+  aiConversionCheckBox->hide();
+  ai_conversion_description_label->hide();
+  ai_candidate_first_checkbox_->hide();
+  ai_candidate_first_description_label->hide();
+  ai_candidate_auto_first_checkbox_->hide();
+  ai_candidate_auto_first_description_label->hide();
+  ai_auto_first_strength_combobox_->parentWidget()->hide();
+  strength_description->hide();
+  enter_commit_candidate_combobox_->parentWidget()->hide();
+  enter_commit_candidate_description_label->hide();
+  editZenzFeedbackButton->hide();
+  incognitoModeMessage->setText(StatusUiText(
+      "Temporarily disable conversion personalization, history-based "
+      "suggestions and the user dictionary",
+      "変換の学習、履歴に基づくサジェスト、ユーザー辞書を一時的に無効にします"));
+#endif
 
   GuiUtil::ReplaceWidgetLabels(this);
 

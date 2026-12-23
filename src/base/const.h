@@ -34,6 +34,9 @@ namespace mozc {
 #ifdef GOOGLE_JAPANESE_INPUT_BUILD
 inline constexpr char kProductNameInEnglish[] = "Google Japanese Input";
 #define kProductPrefix "GoogleJapaneseInput"
+#elif defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+inline constexpr char kProductNameInEnglish[] = "Mozlumi";
+#define kProductPrefix "Mozlumi"
 #else  // GOOGLE_JAPANESE_INPUT_BUILD
 inline constexpr char kProductNameInEnglish[] = "Mozc";
 #define kProductPrefix "Mozc"
@@ -158,15 +161,15 @@ inline constexpr char kEventPathPrefix[] = "GoogleJapaneseInput.event.";
 #else   // GOOGLE_JAPANESE_INPUT_BUILD
 inline constexpr char kEventPathPrefix[] = "Mozc.event.";
 #endif  // GOOGLE_JAPANESE_INPUT_BUILD
-#else   // __linux__ including __ANDROID__
+#elif defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+inline constexpr char kMozcServerName[] = "mozlumi_server";
+inline constexpr char kMozcRenderer[] = "mozlumi_renderer";
+inline constexpr char kMozcTool[] = "mozlumi_tool";
+inline constexpr char kEventPathPrefix[] = "mozlumi.event.";
+#else
 inline constexpr char kMozcServerName[] = "mozc_server";
 inline constexpr char kMozcRenderer[] = "mozc_renderer";
-// Keep Android/ChromeOS and the other platforms' event names unchanged.
-#if defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
-inline constexpr char kEventPathPrefix[] = "mozkey.event.";
-#else
 inline constexpr char kEventPathPrefix[] = "mozc.event.";
-#endif  // Linux Mozkey
 inline constexpr char kMozcTool[] = "mozc_tool";
 #endif  // _WIN32, __APPLE__, or else
 

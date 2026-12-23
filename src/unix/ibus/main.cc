@@ -37,11 +37,9 @@
 #include "absl/flags/flag.h"
 #include "absl/log/check.h"
 #include "base/init_mozc.h"
-#include "base/version.h"
 #include "unix/ibus/engine_registrar.h"
 #include "unix/ibus/ibus_config.h"
 #include "unix/ibus/mozc_engine.h"
-#include "unix/ibus/path_util.h"
 
 ABSL_FLAG(bool, ibus, false, "The engine is started by ibus-daemon");
 ABSL_FLAG(bool, xml, false, "Output xml data for the engine.");
@@ -66,10 +64,10 @@ void OnDisconnected(IBusBus* bus, void* null_data) { IbusWrapper::Quit(); }
 // Creates a IBusComponent object and add engine(s) to the object.
 IbusComponentWrapper GetIbusComponent() {
   IbusComponentWrapper component(kComponentName, kComponentDescription,
-                                 mozc::Version::GetMozcVersion(),
+                                 kComponentVersion,
                                  kComponentLicense, kComponentAuthor,
                                  kComponentHomepage, "", kComponentTextdomain);
-  const std::string icon_path = GetIconPath(kEngineIcon);
+  const std::string icon_path = kEngineIcon;
 
   mozc::IbusConfig ibus_config;
   ibus_config.Initialize();

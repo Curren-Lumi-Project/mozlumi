@@ -112,8 +112,16 @@ bool IsZenzClientDisabledForTest() {
   return g_zenz_client_disabled_for_test.load();
 }
 
+bool IsZenzPlatformSupported() {
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+  return false;
+#else
+  return true;
+#endif
+}
+
 std::unique_ptr<ZenzClient> CreateZenzClient() {
-  if (g_zenz_client_disabled_for_test.load()) {
+  if (!IsZenzPlatformSupported() || IsZenzClientDisabledForTest()) {
     return nullptr;
   }
 #if defined(__APPLE__) && TARGET_OS_OSX
