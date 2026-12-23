@@ -21,7 +21,8 @@ as a proof that a malicious or compromised process cannot access the Internet.
    shared-runtime C/C++/Objective-C sources for network client APIs and
    unexpected IP socket use; checks critical loopback/secure-input contracts.
    The Windows-only `src/zenz_scorer/main.cc` is excluded **only** while
-   Bazel explicitly maps `main_posix.cc` to macOS and `main.cc` to Windows;
+   Bazel explicitly maps `main_posix.cc` to Linux and macOS and `main.cc` to
+   Windows;
    changing that platform mapping fails the source gate.
    Changes to the allowlisted networking source files require manual review.
    This is intentionally not a full transitive dependency audit.

@@ -79,6 +79,7 @@ class SourceGateTest(unittest.TestCase):
             build.write_text('''mozc_cc_binary(
     name = "mozc_zenz_scorer",
     srcs = select({
+        "@platforms//os:linux": ["main_posix.cc"],
         "@platforms//os:macos": ["main_posix.cc"],
         "@platforms//os:windows": ["main.cc", "header.h"],
     }),
@@ -86,11 +87,13 @@ class SourceGateTest(unittest.TestCase):
 ''', encoding="utf-8")
             violations, _ = source_gate.check_source(root)
             self.assertFalse(any("entrypoint contract missing" in v for v in violations))
-            build.write_text(build.read_text(encoding="utf-8").replace(
-                '"@platforms//os:macos": ["main_posix.cc"]',
-                '"@platforms//os:macos": ["main.cc"]'), encoding="utf-8")
-            violations, _ = source_gate.check_source(root)
-            self.assertTrue(any("entrypoint contract missing" in v for v in violations))
+            good = build.read_text(encoding="utf-8")
+            for platform in ("linux", "macos"):
+                build.write_text(good.replace(
+                    f'"@platforms//os:{platform}": ["main_posix.cc"]',
+                    f'"@platforms//os:{platform}": ["main.cc"]'), encoding="utf-8")
+                violations, _ = source_gate.check_source(root)
+                self.assertTrue(any("entrypoint contract missing" in v for v in violations))
 
     def test_contract_breaks_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:

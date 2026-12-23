@@ -29,7 +29,7 @@ INET_ALLOWED = {
     "src/zenz_scorer/llama_server_process.cc",
     "src/zenz_scorer/llama_http_client.cc",
 }
-# main.cc is the Windows-only entry point. macOS uses main_posix.cc.
+# main.cc is the Windows-only entry point. Linux and macOS use main_posix.cc.
 # The Bazel source mapping below is checked fail-closed to prevent this explicit
 # exclusion from silently becoming unsafe after a platform mapping change.
 WINDOWS_ONLY_SOURCES = {"src/zenz_scorer/main.cc"}
@@ -37,6 +37,7 @@ ENTRYPOINT_BUILD = "src/zenz_scorer/BUILD.bazel"
 ENTRYPOINT_CONTRACT = re.compile(
     r'mozc_cc_binary\(\s*name\s*=\s*"mozc_zenz_scorer"\s*,\s*'
     r'srcs\s*=\s*select\(\{\s*'
+    r'"@platforms//os:linux"\s*:\s*\[\s*"main_posix\.cc"\s*\]\s*,\s*'
     r'"@platforms//os:macos"\s*:\s*\[\s*"main_posix\.cc"\s*\]\s*,\s*'
     r'"@platforms//os:windows"\s*:\s*\[\s*"main\.cc"\s*,',
     re.MULTILINE,
@@ -127,7 +128,7 @@ def check_source(root: Path) -> tuple[list[str], int]:
         build.read_text(encoding="utf-8", errors="replace")
     ) is None:
         violations.append(
-            f"{ENTRYPOINT_BUILD}: macOS/Windows scorer entrypoint contract missing"
+            f"{ENTRYPOINT_BUILD}: Linux/macOS/Windows scorer entrypoint contract missing"
         )
     if files == 0:
         violations.append("no runtime sources inspected")
