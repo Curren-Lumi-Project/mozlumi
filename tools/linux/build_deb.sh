@@ -24,6 +24,7 @@ opts=(--config=oss_linux --config=release_build --jobs=3 --disk_cache="$HOME/act
 test_targets=(
   //zenz_scorer:spec_response_test //zenz_scorer:posix_server_test
   //zenz:zenz_unix_socket_path_test //zenz:zenz_wire_protocol_test //zenz:zenz_typo_batch_test
+  //renderer/qt:badge_test //gui/update_dialog:linux_update_test
   //renderer:conversion_status_indicator_test //renderer/qt:qt_candidate_footer_test
   //gui/config_dialog:linux_config_dialog_test
   //unix/ibus:all //ipc:linux_mozkey_namespace_test //base:system_util_test
@@ -31,6 +32,19 @@ test_targets=(
   //prediction:roman_typo_corrector_test //prediction:roman_typo_candidates_test
 )
 package_targets=(//zenz_scorer:mozc_zenz_guard //zenz_scorer:mozc_zenz_scorer //:package //unix/ibus:installed_server_probe)
+# Prove that the pixel assertion detects the original bug, using the exact
+# Build 121 renderer with the same test and Qt platform plugin.
+(
+  saved=$(mktemp -d)
+  cp renderer/qt/qt_window_manager.{h,cc} "$saved/"
+  trap 'cp "$saved"/qt_window_manager.{h,cc} renderer/qt/' EXIT
+  cp ../before-badge/src/renderer/qt/qt_window_manager.{h,cc} renderer/qt/
+  bazelisk clean
+  if bazelisk test "${opts[@]}" --test_output=errors //renderer/qt:badge_test > "$saved/old.log" 2>&1; then
+    echo "Expected the Build 121 badge pixel test to fail"; exit 1
+  fi
+  grep -F 'badge background pixels' "$saved/old.log" || { tail -60 "$saved/old.log"; exit 1; }
+)
 bazelisk clean
 # Compile all targets before testing so independent compiler errors appear in
 # the same CI run. Keep the tests and final clean package build below.

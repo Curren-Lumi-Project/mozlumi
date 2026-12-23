@@ -32,6 +32,13 @@ bool Convert(mozc::client::Client& client, std::string_view reading,
   key.set_activated(true);
   key.set_mode(mozc::commands::HIRAGANA);
   for (const char c : reading) {
+    if (std::getenv("MOZLUMI_PROBE_SEED") && c == 'g') {
+      // Leave "niho" uncommitted across the live package replacement.
+      if (!output.has_preedit() || !client.SyncData()) return false;
+      std::cout << "UPGRADE_READY" << std::endl;
+      std::string response;
+      if (!std::getline(std::cin, response) || response != "continue") return false;
+    }
     key.set_key_code(c);
     if (!client.SendKey(key, &output) || !output.consumed()) return false;
   }
@@ -99,7 +106,31 @@ int main(int argc, char** argv) {
   if (!client.GetConfig(&config)) return EXIT_FAILURE;
   if (std::getenv("MOZLUMI_PROBE_SEED")) {
     config.set_suggestions_size(6);
-    if (!client.SetConfig(config)) return EXIT_FAILURE;
+    config.set_use_ai_conversion(true);
+    if (!client.SetConfig(config) ||
+        !Convert(client, "densya", "電車", true) ||
+        !Convert(client, "nihongo", "日本語", true)) return EXIT_FAILURE;
+    if (!client.GetConfig(&config) || config.suggestions_size() != 6 ||
+        !config.use_ai_conversion()) return EXIT_FAILURE;
+    // Exercise the shipped Linux keymap, not just the help text.
+    Output output;
+    KeyEvent key;
+    key.set_activated(true);
+    key.set_mode(mozc::commands::HIRAGANA);
+    for (char c : std::string("nihongo")) {
+      key.set_key_code(c);
+      if (!client.SendKey(key, &output) || !output.consumed()) return EXIT_FAILURE;
+    }
+    key.clear_key_code();
+    key.add_modifier_keys(KeyEvent::CTRL);
+    key.set_special_key(KeyEvent::TAB);
+    if (!client.SendKey(key, &output) || !output.consumed() ||
+        !output.has_callback() || !output.zenz_live_correction_pending()) {
+      std::cerr << "Ctrl+Tab did not schedule Zenz\n";
+      return EXIT_FAILURE;
+    }
+    std::cout << "Restored preedit, settings and Ctrl+Tab OK" << std::endl;
+    return client.Shutdown() ? EXIT_SUCCESS : EXIT_FAILURE;
   } else if (std::getenv("MOZLUMI_PROBE_AI")) {
     if (!config.use_ai_conversion()) return EXIT_FAILURE;
     for (int i = 0; i < 2; ++i) {

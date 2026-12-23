@@ -8,24 +8,19 @@ sha256sum -c "$deb.sha256"
 apt-get update
 previous=(previous/*.deb)
 [[ ${#previous[@]} == 1 ]]
-echo "87bf7ba33fb57478cb139b039e846b6511e771790822a39f30e4355ab80d5215  ${previous[0]}" | sha256sum -c -
+echo "71cbeb15d093c113d7054a4145ecb4bbf0991fc0d12aa56695c5ecd6c250fb60  ${previous[0]}" | sha256sum -c -
 apt-get install -y --no-install-recommends "./${previous[0]}"
 useradd -m ime-test
-runuser -u ime-test -- bash -euo pipefail <<'SEED'
-cd "$HOME"
-export XDG_CONFIG_HOME="$HOME/.config" XDG_RUNTIME_DIR="$HOME/runtime"
-mkdir -m700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME"
-MOZLUMI_PROBE_SEED=1 timeout 45s /out/installed_server_probe
-cd .config/mozlumi
-ls -l
-test -s segment.db
-test -s config1.db
-sha256sum config1.db segment.db > "$HOME/upgrade.sha256"
-SEED
-# Use only the local archive. dpkg must be able to configure it without
-# fetching anything, then apt-get check verifies the dependency closure.
-dpkg -i "/out/$deb"
-(cd /home/ime-test/.config/mozlumi && sha256sum -c /home/ime-test/upgrade.sha256)
+apt-get install -y --no-install-recommends python3 xvfb xauth
+timeout 300s python3 -u /work/tools/linux/verify_upgrade.py "/out/$deb" "$version-$build"
+units=/usr/lib/systemd/user
+files=("$units/mozlumi-update.timer" "$units/mozlumi-update.service"
+       "$units/graphical-session.target.wants/mozlumi-update.timer"
+       /usr/share/polkit-1/actions/org.mozlumi.update.policy
+       /usr/lib/mozlumi/{install-update,update-terminal,finish-upgrade})
+for file in "${files[@]}"; do test -s "$file"; done
+test -L "$units/graphical-session.target.wants/mozlumi-update.timer"
+[[ $(stat -c '%u:%g:%a' /usr/lib/mozlumi/install-update) == 0:0:755 ]]
 du -sk /usr/lib/mozlumi
 (cd /usr/lib/mozlumi && sha256sum -c /out/linux-ai-runtime/llama-server.sha256)
 echo '29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673  /usr/lib/mozlumi/models/zenz-v3.2-small-Q5_K_M.gguf' | sha256sum -c -
@@ -59,6 +54,15 @@ for i in {1..30}; do
 done
 for engine in mozlumi-jp mozlumi-on mozlumi-off; do grep -F "$engine" engines; done
 trace=(strace -f -s 0 -e trace=connect,bind,sendto,sendmsg,sendmmsg)
+state="$XDG_CONFIG_HOME/mozlumi"
+touch "$state/update_check_disabled"
+timeout 10s "${trace[@]}" -o auto-off.trace /usr/lib/mozlumi/mozlumi_tool --mode=update_check_auto
+test ! -e "$state/update_last_check"
+rm "$state/update_check_disabled"
+date +%s > "$state/update_last_check"
+timeout 10s "${trace[@]}" -o auto-recent.trace /usr/lib/mozlumi/mozlumi_tool --mode=update_check_auto
+if grep 'AF_INET' auto-off.trace auto-recent.trace; then exit 1; fi
+echo 'No IP traffic when disabled or checked recently'
 MOZLUMI_DISABLE_AI_CPU=1 timeout 45s "${trace[@]}" -o disabled.trace /out/installed_server_probe
 if grep 'AF_INET' disabled.trace; then exit 1; fi
 mv "$XDG_CONFIG_HOME/mozlumi" "$HOME/upgraded"
@@ -94,4 +98,6 @@ test ! -e /usr/share/ibus/component/mozlumi.xml
 test ! -e /usr/lib/ibus-mozlumi/ibus-engine-mozlumi
 test ! -e /usr/lib/mozlumi/mozlumi_server
 test ! -e /usr/lib/mozlumi/llama-server
+for file in "${files[@]}"; do test ! -e "$file"; test ! -L "$file"; done
+echo 'timer, policy and helpers removed'
 grep -Fx keep /home/ime-test/.config/mozlumi/profile-marker

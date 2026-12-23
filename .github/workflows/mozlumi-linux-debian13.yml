@@ -16,6 +16,13 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Fetch the Build 121 renderer for the negative control
+        uses: actions/checkout@v6
+        with:
+          ref: c464cf3ab00de04a973805238eb95d64d3c0ba32
+          path: before-badge
+          sparse-checkout: src/renderer/qt
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -34,8 +41,8 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
-          run-id: 51213408789
-          artifact-ids: 17614611981
+          run-id: 51237631371
+          artifact-ids: 17623834440
           merge-multiple: true
           path: out/previous
       - name: Install, check IBus and conversions, then remove in a new Debian 13
