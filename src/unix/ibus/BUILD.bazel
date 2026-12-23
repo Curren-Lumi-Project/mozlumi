@@ -434,3 +434,18 @@ mozc_cc_binary(
         "//protocol:config_cc_proto",
     ],
 )
+
+mozc_cc_binary(
+    name = "installed_renderer_probe",
+    testonly = True,
+    srcs = ["installed_renderer_probe.cc"],
+    tags = ["manual"],
+    target_compatible_with = _IBUS_TEST_HOSTS,
+    deps = [
+        "//base:init_mozc",
+        "//base:system_util",
+        "//protocol:commands_cc_proto",
+        "//protocol:renderer_cc_proto",
+        "//renderer:renderer_client",
+    ],
+)

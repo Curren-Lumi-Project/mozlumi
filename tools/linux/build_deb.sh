@@ -24,14 +24,25 @@ opts=(--config=oss_linux --config=release_build --jobs=3 --disk_cache="$HOME/act
 test_targets=(
   //zenz_scorer:spec_response_test //zenz_scorer:posix_server_test
   //zenz:zenz_unix_socket_path_test //zenz:zenz_wire_protocol_test //zenz:zenz_typo_batch_test
-  //renderer/qt:badge_test //gui/update_dialog:linux_update_test
+  //renderer:renderer_client_test //renderer/qt:badge_test //gui/update_dialog:linux_update_test
   //renderer:conversion_status_indicator_test //renderer/qt:qt_candidate_footer_test
   //gui/config_dialog:linux_config_dialog_test
   //unix/ibus:all //ipc:linux_mozkey_namespace_test //base:system_util_test
   //session:ai_history_test //session:zenz_client_factory_test
   //prediction:roman_typo_corrector_test //prediction:roman_typo_candidates_test
 )
-package_targets=(//zenz_scorer:mozc_zenz_guard //zenz_scorer:mozc_zenz_scorer //:package //unix/ibus:installed_server_probe)
+package_targets=(//zenz_scorer:mozc_zenz_guard //zenz_scorer:mozc_zenz_scorer //:package //unix/ibus:installed_server_probe //unix/ibus:installed_renderer_probe)
+# Pair the exact old client with the same display probe as the new one.
+(
+  saved=$(mktemp -d)
+  cp renderer/renderer_client.{h,cc} "$saved/"
+  trap 'cp "$saved"/renderer_client.{h,cc} renderer/' EXIT
+  cp ../before-restart/src/renderer/renderer_client.{h,cc} renderer/
+  bazelisk clean
+  bazelisk build "${opts[@]}" //unix/ibus:installed_renderer_probe
+  mkdir -p ../out
+  install -m755 bazel-bin/unix/ibus/installed_renderer_probe ../out/old_renderer_probe
+)
 # Prove that the pixel assertion detects the original bug, using the exact
 # Build 121 renderer with the same test and Qt platform plugin.
 (

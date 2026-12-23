@@ -8,10 +8,10 @@ sha256sum -c "$deb.sha256"
 apt-get update
 previous=(previous/*.deb)
 [[ ${#previous[@]} == 1 ]]
-echo "71cbeb15d093c113d7054a4145ecb4bbf0991fc0d12aa56695c5ecd6c250fb60  ${previous[0]}" | sha256sum -c -
+echo "6b54b91bc74f5ca795e2d32e6c541f7695c45d044c5824931f17e9c7bfefa82d  ${previous[0]}" | sha256sum -c -
 apt-get install -y --no-install-recommends "./${previous[0]}"
 useradd -m ime-test
-apt-get install -y --no-install-recommends python3 xvfb xauth
+apt-get install -y --no-install-recommends python3 python3-xlib xvfb xauth
 timeout 300s python3 -u /work/tools/linux/verify_upgrade.py "/out/$deb" "$version-$build"
 units=/usr/lib/systemd/user
 files=("$units/mozlumi-update.timer" "$units/mozlumi-update.service"

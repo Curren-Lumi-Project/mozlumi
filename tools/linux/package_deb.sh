@@ -6,7 +6,7 @@ root=$PWD
 source tools/linux/version.sh
 name=$deb
 mkdir -p out
-install -m755 src/bazel-bin/unix/ibus/installed_server_probe out/
+install -m755 src/bazel-bin/unix/ibus/installed_{server,renderer}_probe out/
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 pkg="$work/ibus-mozlumi"
