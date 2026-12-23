@@ -56,6 +56,10 @@
 #include "ipc/named_event.h"
 #include "protocol/renderer_command.pb.h"
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#include "renderer/linux_renderer_restart.h"
+#endif
+
 #ifdef __APPLE__
 #include "base/mac/mac_util.h"
 #endif  // __APPLE__
@@ -113,6 +117,17 @@ class RendererLauncher : public RendererLauncherInterface {
       absl::string_view name, absl::string_view path,
       bool disable_renderer_path_check,
       IPCClientFactoryInterface* ipc_client_factory_interface) override {
+#if defined(__linux__) && !defined(__ANDROID__)
+    {
+      absl::MutexLock l(mu_);
+      if (renderer_status_ == RendererStatus::RENDERER_LAUNCHING ||
+          renderer_status_ == RendererStatus::RENDERER_FATAL) return;
+      if (renderer_status_ != RendererStatus::RENDERER_UNKNOWN &&
+          !restart_.TryRestart(Clock::GetAbslTime(), kRetryIntervalTime,
+                               kMaxErrorTimes)) return;
+      renderer_status_ = RendererStatus::RENDERER_LAUNCHING;
+    }
+#else
     if (Status() == RendererStatus::RENDERER_LAUNCHING ||
         Status() == RendererStatus::RENDERER_READY ||
         Status() == RendererStatus::RENDERER_TIMEOUT) {
@@ -121,6 +136,7 @@ class RendererLauncher : public RendererLauncherInterface {
       return;
     }
     SetStatus(RendererStatus::RENDERER_LAUNCHING);
+#endif
     name_ = name;
     path_ = path;
     disable_renderer_path_check_ = disable_renderer_path_check;
@@ -130,6 +146,16 @@ class RendererLauncher : public RendererLauncherInterface {
     }
     launcher_.emplace([this] { ThreadMain(); });
   }
+
+#if defined(__linux__) && !defined(__ANDROID__)
+  void OnConnected(uint32_t pid) override ABSL_LOCKS_EXCLUDED(mu_) {
+    absl::MutexLock l(mu_);
+    restart_.Track(pid);
+    restart_.Connected(Clock::GetAbslTime(), kRetryIntervalTime);
+    pending_command_.reset();
+    renderer_status_ = RendererStatus::RENDERER_READY;
+  }
+#endif
 
   bool ForceTerminateRenderer(absl::string_view name) override {
     return IPCClient::TerminateServer(name);
@@ -192,9 +218,14 @@ class RendererLauncher : public RendererLauncherInterface {
     // ignore NOOP|SHUTDOWN
     if (command.type() == commands::RendererCommand::UPDATE) {
       absl::MutexLock l(mu_);
+#if defined(__linux__) && !defined(__ANDROID__)
+      // The latest update supersedes even a queued show/hide transition.
+      pending_command_ = command;
+#else
       if (!pending_command_.has_value()) {
         pending_command_ = command;
       }
+#endif
     }
   }
 
@@ -259,6 +290,12 @@ class RendererLauncher : public RendererLauncherInterface {
       return;
     }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+    {
+      absl::MutexLock l(mu_);
+      restart_.Track(pid);
+    }
+#endif
     if (listener_is_available) {
       const int ret = listener.WaitEventOrProcess(kRendererWaitTimeout, pid);
       switch (ret) {
@@ -297,6 +334,26 @@ class RendererLauncher : public RendererLauncherInterface {
   }
 
   void FlushPendingCommand() ABSL_LOCKS_EXCLUDED(mu_) {
+#if defined(__linux__) && !defined(__ANDROID__)
+    // Older Qt renderers signal before their IPC thread binds. Don't lose
+    // the first display; let further updates replace it during the wait.
+    for (int i = 0; i < 50; ++i) {
+      auto client = CreateIPCClient();
+      {
+        absl::MutexLock l(mu_);
+        if (client && client->Connected()) {
+          restart_.Track(client->GetServerProcessId());
+          if (pending_command_) CallCommand(client.get(), *pending_command_);
+          pending_command_.reset();
+          renderer_status_ = RendererStatus::RENDERER_READY;
+          return;
+        }
+        if (!restart_.Alive()) break;
+      }
+      absl::SleepFor(absl::Milliseconds(20));
+    }
+    SetStatus(RendererStatus::RENDERER_TIMEOUT);
+#else
     absl::MutexLock l(mu_);
     if (ipc_client_factory_interface_ != nullptr &&
         pending_command_.has_value()) {
@@ -312,6 +369,7 @@ class RendererLauncher : public RendererLauncherInterface {
     // RendererClint checks the status AGAIN after SetPendingCommand.
     renderer_status_ = RendererStatus::RENDERER_READY;
     error_times_ = 0;
+#endif
   }
 
   std::unique_ptr<IPCClientInterface> CreateIPCClient() const {
@@ -324,6 +382,9 @@ class RendererLauncher : public RendererLauncherInterface {
     return ipc_client_factory_interface_->NewClient(name_, path_);
   }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+  LinuxRendererRestart restart_ ABSL_GUARDED_BY(mu_);
+#endif
   std::string name_;
   std::string path_;
   absl::Time last_launch_time_ = absl::UnixEpoch();
@@ -444,10 +505,17 @@ bool RendererClient::ExecCommand(const commands::RendererCommand& command) {
     // We don't need to send HIDE if the renderer is not running
     if (command.type() == commands::RendererCommand::UPDATE &&
         (!is_window_visible_ || !command.has_output())) {
+#if defined(__linux__) && !defined(__ANDROID__)
+      // Supersede an earlier show queued during a restart cooldown.
+      renderer_launcher->SetPendingCommand(command);
+#endif
       LOG(WARNING) << "Discards a HIDE command since the "
                    << "renderer is not running";
       return true;
     }
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (client->GetLastIPCError() == IPC_INVALID_SERVER) return false;
+#endif
     LOG(WARNING) << "cannot connect to renderer. restarting";
     renderer_launcher->SetPendingCommand(command);
     renderer_launcher->StartRenderer(name_, SystemUtil::GetRendererPath(),
@@ -487,6 +555,9 @@ bool RendererClient::ExecCommand(const commands::RendererCommand& command) {
     return true;
   }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+  renderer_launcher->OnConnected(client->GetServerProcessId());
+#endif
   CallCommand(client.get(), command);
 
   return true;

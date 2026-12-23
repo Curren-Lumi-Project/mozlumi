@@ -47,9 +47,37 @@
 #include "protocol/renderer_command.pb.h"
 #include "testing/gunit.h"
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <unistd.h>
+#include "renderer/linux_renderer_restart.h"
+#endif
+
 namespace mozc {
 namespace renderer {
 namespace {
+
+#if defined(__linux__) && !defined(__ANDROID__)
+TEST(LinuxRendererRestartTest, SlowProcessIsNotRestarted) {
+  LinuxRendererRestart guard;
+  guard.Track(getpid());
+  EXPECT_FALSE(guard.TryRestart(absl::UnixEpoch(), absl::Seconds(30), 5));
+}
+
+TEST(LinuxRendererRestartTest, RapidDeathsEvenAfterReady) {
+  LinuxRendererRestart guard;
+  auto now = absl::UnixEpoch();
+  const auto interval = absl::Seconds(30);
+  for (int i = 0; i < 5; ++i) {
+    EXPECT_TRUE(guard.TryRestart(now, interval, 5));
+    guard.Connected(now + absl::Seconds(1), interval);
+    EXPECT_FALSE(guard.TryRestart(now + interval - absl::Milliseconds(1), interval, 5));
+    now += interval;
+  }
+  EXPECT_FALSE(guard.TryRestart(now, interval, 5));
+  guard.Connected(now, interval);
+  EXPECT_TRUE(guard.TryRestart(now, interval, 5));
+}
+#endif
 
 constexpr char kTestServiceName[] = "renderer_test";
 
