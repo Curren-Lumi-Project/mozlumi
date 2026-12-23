@@ -12,6 +12,13 @@ mozc_cc_library(
     ],
 )
 
+mozc_cc_test(
+    name = "zenz_cpu_test",
+    size = "small",
+    srcs = ["zenz_cpu_test.cc"],
+    deps = [":cpu", "//testing:gunit_main"],
+)
+
 mozc_cc_library(
     name = "wire_protocol",
     hdrs = ["zenz_wire_protocol.h"],

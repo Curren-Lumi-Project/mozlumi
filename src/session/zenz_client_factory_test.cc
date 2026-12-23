@@ -51,7 +51,8 @@ TEST(ZenzClientFactoryTest, DisabledForTest) {
 
 TEST(ZenzClientFactoryTest, CreatesCurrentPlatformClient) {
   std::unique_ptr<ZenzClient> client = CreateZenzClient();
-#if defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+#if (defined(_WIN32) && defined(_M_X64) && !defined(_M_ARM64EC)) || \
+    (defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS))
   EXPECT_EQ(client != nullptr, IsZenzPlatformSupported());
   if (client) EXPECT_TRUE(client->IsAvailable());
 #else

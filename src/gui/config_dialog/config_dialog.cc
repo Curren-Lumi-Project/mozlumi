@@ -1267,7 +1267,8 @@ ConfigDialog::ConfigDialog()
     }
   }
 
-#if defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+#if (defined(_WIN32) && defined(_M_X64) && !defined(_M_ARM64EC)) || \
+    (defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS))
   if (!zenz::HasZenzCpu()) {
     aiConversionCheckBox->setEnabled(false);
     editZenzFeedbackButton->setEnabled(false);
@@ -1275,6 +1276,8 @@ ConfigDialog::ConfigDialog()
         QStringLiteral("この PC の CPU では AI を使えません"));
     update_ai_options();
   }
+#endif
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
   incognitoModeMessage->setText(StatusUiText(
       "Temporarily disable conversion personalization, history-based "
       "suggestions and the user dictionary",

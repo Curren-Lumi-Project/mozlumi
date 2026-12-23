@@ -7,8 +7,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <thread>
-#include "zenz/zenz_cpu.h"
 #endif
+#include "zenz/zenz_cpu.h"
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -146,7 +146,8 @@ bool IsZenzClientDisabledForTest() {
 }
 
 bool IsZenzPlatformSupported() {
-#if defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+#if (defined(_WIN32) && defined(_M_X64) && !defined(_M_ARM64EC)) || \
+    (defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS))
   return zenz::HasZenzCpu();
 #else
   return true;
