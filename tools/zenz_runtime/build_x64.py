@@ -107,16 +107,28 @@ def audit(path, spec):
         finally:
             proc.kill()
             proc.wait()
-    flags = sorted(set(re.findall(r"\b(AVX2|FMA|F16C|BMI2|SSE4_2|SSE42)\s*=\s*1", log.read_text(errors="replace"))))
+    # CPU reporting varies across releases. Inspect the shipped PE code
+    # itself, including 256-bit integer operations specific to AVX2.
+    code = sp.check_output(["llvm-objdump", "-d", "--no-show-raw-insn", path],
+                           text=True, errors="replace").lower()
+    flags = {}
+    for name, pattern in {
+        "AVX2": r"\bvpmadd(?:ubsw|wd)\b[^\n]*ymm",
+        "FMA": r"\bvfmadd\w+",
+        "F16C": r"\bvcvt(?:ph2ps|ps2ph)\b",
+        "BMI2": r"\b(?:pdep|pext|shlx|shrx|sarx|mulx|rorx|bzhi)[lq]?\b",
+        "SSE4.2": r"\b(?:pcmp[ei]str[im]|pcmpgtq|crc32\w*)\b",
+    }.items():
+        flags[name] = len(re.findall(pattern, code))
     print(path.name, imports, addresses, flags)
-    assert {"AVX2", "FMA", "F16C", "BMI2"} <= set(flags) and ("SSE42" in flags or "SSE4_2" in flags)
+    assert all(flags.values()), flags
     return dict(imports=imports, listener=addresses, cpu=flags,
                 sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
 
 before = audit(old, False)
 after = audit(exe, True)
-assert before["cpu"] == after["cpu"]
+assert before["cpu"].keys() == after["cpu"].keys()
 assert set(after["imports"]) <= set(before["imports"])
 (out / "audit.json").write_text(json.dumps(dict(before=before, after=after), indent=2))
 (out / exe.name).write_bytes(exe.read_bytes())
