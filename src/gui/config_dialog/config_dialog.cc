@@ -102,6 +102,7 @@
 #include "base/system_util.h"
 #include "client/client.h"
 #include "config/config_handler.h"
+#include "zenz/zenz_cpu.h"
 #include "gui/base/util.h"
 #include "gui/config_dialog/keymap_editor.h"
 #include "gui/config_dialog/roman_table_editor.h"
@@ -959,7 +960,7 @@ ConfigDialog::ConfigDialog()
 
   // Keep the user's choices when AI conversion or context ranking is inactive.
   const auto update_ai_options = [=, this] {
-    const bool ai = aiConversionCheckBox->isChecked();
+    const bool ai = aiConversionCheckBox->isEnabled() && aiConversionCheckBox->isChecked();
     // MaybeScheduleAiRank skips context ranking when AI always goes first.
     const bool rank = ai && !ai_candidate_first_checkbox_->isChecked();
     const bool strength = rank && ai_candidate_auto_first_checkbox_->isChecked();
@@ -1267,24 +1268,13 @@ ConfigDialog::ConfigDialog()
   }
 
 #if defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
-  // The IBus edition has no scorer or feedback store. Hide both the .ui
-  // controls and the dynamically inserted descriptions and ranking rows.
-  for (QWidget *widget : inputAssistanceGroup->findChildren<QWidget *>()) {
-    if (widget->objectName().startsWith(QStringLiteral("zenz"))) {
-      widget->hide();
-    }
+  if (!zenz::HasZenzCpu()) {
+    aiConversionCheckBox->setEnabled(false);
+    editZenzFeedbackButton->setEnabled(false);
+    ai_conversion_description_label->setText(
+        QStringLiteral("この PC の CPU では AI を使えません"));
+    update_ai_options();
   }
-  aiConversionCheckBox->hide();
-  ai_conversion_description_label->hide();
-  ai_candidate_first_checkbox_->hide();
-  ai_candidate_first_description_label->hide();
-  ai_candidate_auto_first_checkbox_->hide();
-  ai_candidate_auto_first_description_label->hide();
-  ai_auto_first_strength_combobox_->parentWidget()->hide();
-  strength_description->hide();
-  enter_commit_candidate_combobox_->parentWidget()->hide();
-  enter_commit_candidate_description_label->hide();
-  editZenzFeedbackButton->hide();
   incognitoModeMessage->setText(StatusUiText(
       "Temporarily disable conversion personalization, history-based "
       "suggestions and the user dictionary",
@@ -5283,7 +5273,6 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     }
   }
   update_previews();
-  return;
 #endif  // !defined(_WIN32) && !defined(__APPLE__)
 
   useDarkModeCandidateWindow->hide();
@@ -5547,7 +5536,15 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
   detail->setColumnStretch(1, 1);
   detail->setColumnStretch(3, 1);
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+  auto* status_area = new QScrollArea(linux_window_tabs);
+  status_area->setWidgetResizable(true);
+  status_area->setWidget(status_group);
+  linux_window_tabs->addTab(status_area, StatusUiText(
+      "Conversion status", "変換状態インジケータ"));
+#else
   inputAppearanceContentLayout->insertWidget(1, status_group);
+#endif
 
   QObject::connect(enabled, &QCheckBox::toggled, this, [this](bool) {
     UpdateConversionStatusPreview();
@@ -5588,6 +5585,9 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     EnableApplyButton();
   });
   UpdateConversionStatusPreview();
+#if !defined(_WIN32) && !defined(__APPLE__)
+  return;
+#endif
 
 
 #ifdef _WIN32
@@ -7756,7 +7756,6 @@ void ConfigDialog::ConvertRendererAppearanceFromProto(
       config.suggest_window_custom_color_palette());
   UpdateRendererAppearanceControls();
   RefreshLinuxAppearancePreviews(this, config);
-  return;
 #endif  // !defined(_WIN32) && !defined(__APPLE__)
 
   if (QCheckBox* check = findChild<QCheckBox*>("conversionStatusEnabledCheckBox"))
@@ -7799,6 +7798,9 @@ void ConfigDialog::ConvertRendererAppearanceFromProto(
   if (QSpinBox* spin = FindSpinBox(this, "conversionStatusGapSpinBox"))
     spin->setValue(static_cast<int>(status.gap()));
   UpdateConversionStatusPreview();
+#if !defined(_WIN32) && !defined(__APPLE__)
+  return;
+#endif
 
   const int candidate_color_theme =
       config.has_candidate_window_color_theme()
@@ -8049,7 +8051,6 @@ void ConfigDialog::ConvertRendererAppearanceToProto(
         this, QStringLiteral("suggestWindow"),
         config->mutable_suggest_window_custom_color_palette());
   }
-  return;
 #endif  // !defined(_WIN32) && !defined(__APPLE__)
 
   if (const QCheckBox* check = findChild<QCheckBox*>("conversionStatusEnabledCheckBox"))
@@ -8095,6 +8096,9 @@ void ConfigDialog::ConvertRendererAppearanceToProto(
     status->set_offset_y(spin->value());
   if (QSpinBox* spin = FindSpinBox(this, "conversionStatusGapSpinBox"))
     status->set_gap(static_cast<uint32_t>(spin->value()));
+#if !defined(_WIN32) && !defined(__APPLE__)
+  return;
+#endif
 
   const int candidate_color_theme = GetComboCurrentData(
       FindComboBox(this, "candidateWindowColorThemeComboBox"),
@@ -8770,7 +8774,7 @@ void ConfigDialog::SelectZenzDeferredPresentationSetting(int state) {
 
 void ConfigDialog::SelectZenzFeedbackReuseSetting(int state) {
   const bool enabled =
-      aiConversionCheckBox->isChecked() && static_cast<bool>(state);
+      aiConversionCheckBox->isEnabled() && aiConversionCheckBox->isChecked() && static_cast<bool>(state);
 
   zenzFeedbackAutoBlockCheckBox->setEnabled(enabled);
   zenzFeedbackMinKeyLengthCheckBox->setEnabled(enabled);
@@ -8787,7 +8791,7 @@ void ConfigDialog::SelectZenzFeedbackReuseSetting(int state) {
 
 void ConfigDialog::SelectZenzFeedbackAutoBlockSetting(int state) {
   const bool enabled =
-      aiConversionCheckBox->isChecked() && zenzFeedbackReuseCheckBox->isChecked() &&
+      aiConversionCheckBox->isEnabled() && aiConversionCheckBox->isChecked() && zenzFeedbackReuseCheckBox->isChecked() &&
       static_cast<bool>(state);
 
   zenzFeedbackAutoBlockRejectThresholdLabel->setEnabled(enabled);
@@ -8798,7 +8802,7 @@ void ConfigDialog::SelectZenzFeedbackAutoBlockSetting(int state) {
 
 void ConfigDialog::SelectZenzRightContextSetting(int state) {
   const bool enabled =
-      aiConversionCheckBox->isChecked() && static_cast<bool>(state);
+      aiConversionCheckBox->isEnabled() && aiConversionCheckBox->isChecked() && static_cast<bool>(state);
 
   zenzLiveCorrectionRightContextLengthLabel->setEnabled(enabled);
   zenzLiveCorrectionRightContextLengthSpinBox->setEnabled(enabled);

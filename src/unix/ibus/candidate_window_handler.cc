@@ -167,7 +167,8 @@ void CandidateWindowHandler::UpdateCursorRect(IbusEngineWrapper* engine) {
   const bool has_candidates =
       last_update_output_->has_candidate_window() &&
       last_update_output_->candidate_window().candidate_size() > 0;
-  SendUpdateCommand(engine, *last_update_output_, has_candidates);
+  SendUpdateCommand(engine, *last_update_output_,
+                    has_candidates || last_update_output_->preedit().segment_size() > 0);
 }
 
 void CandidateWindowHandler::Hide(IbusEngineWrapper* engine) {

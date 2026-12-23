@@ -28,6 +28,10 @@
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "renderer/qt/qt_window_manager.h"
+#include <QApplication>
+#include "config/config_handler.h"
+#include "renderer/conversion_status_indicator.h"
+#include <algorithm>
 
 #include <QPainterPath>
 #include <QGraphicsEffect>
@@ -364,6 +368,12 @@ void QtWindowManager::Initialize() {
 
   candidates_ = new QTableWidget();
   initialize_table(candidates_);
+  badge_ = new QLabel(candidates_, Qt::ToolTip | Qt::FramelessWindowHint |
+                      Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput);
+  badge_->setAttribute(Qt::WA_TranslucentBackground);
+  badge_->setAttribute(Qt::WA_ShowWithoutActivating);
+  badge_->setTextFormat(Qt::PlainText);
+  badge_->setAlignment(Qt::AlignCenter);
   candidate_delegate_ = new CandidateTableDelegate(candidates_);
   candidates_->setItemDelegate(candidate_delegate_);
   page_indicator_ = new CandidatePageIndicator(candidates_);
@@ -454,6 +464,7 @@ void QtWindowManager::RefreshCurrentStyle() {
 }
 
 void QtWindowManager::HideAllWindows() {
+  badge_->hide();
   candidates_->hide();
   infolist_->hide();
   candidate_shadow_->hide();
@@ -1092,14 +1103,80 @@ void QtWindowManager::UpdateInfolistWindow(
   infolist_->raise();
 }
 
+void QtWindowManager::UpdateBadge(const commands::RendererCommand& command,
+                                  const Rect* list) {
+  using C = config::Config;
+  using State = ConversionDisplayStatus;
+  const auto config = mozc::config::ConfigHandler::GetSharedConfig();
+  const auto& output = command.output();
+  const auto state = ResolveConversionDisplayStatus(output);
+  if (!config->show_conversion_status_indicator() || state == State::kHidden ||
+      ShouldHideConversionStatusForCandidate(output, list != nullptr)) {
+    badge_->hide();
+    return;
+  }
+  const auto& style = config->conversion_status_indicator_style();
+  const bool circle = style.shape() == C::CONVERSION_STATUS_CIRCLE;
+  const bool symbol = circle || style.label() == C::CONVERSION_STATUS_SYMBOL;
+  const auto hint = QString::fromStdString(ConversionStatusHint(state, output));
+  QString title;
+  if (style.label() != C::CONVERSION_STATUS_COLOR_ONLY) {
+    switch (state) {
+      case State::kReading: title = symbol ? "あ" : "入力中"; break;
+      case State::kMozc: title = symbol ? "M" : "Mozlumi"; break;
+      case State::kZenzPending: title = symbol ? "…" : "AI…"; break;
+      case State::kZenz: title = "AI"; break;
+      case State::kAiCandidate:
+        title = symbol ? "AI!" : hint.isEmpty() ? "AI候補あり" : "AI候補：" + hint;
+        break;
+      case State::kTypoCandidate:
+        title = symbol ? "補" : hint.isEmpty() ? "補正あり" : "補正：" + hint;
+        break;
+      case State::kMisreadingCandidate:
+        title = symbol ? "読" : hint.isEmpty() ? "もしかしたら" : "もしかしたら：" + hint;
+        break;
+      case State::kHidden: return;
+    }
+  }
+  QFont font = QApplication::font();
+  if (!style.font_family().empty()) font.setFamily(QString::fromStdString(style.font_family()));
+  font.setPixelSize(std::clamp<int>(style.font_size(), 8, 24));
+  const int height = std::clamp<int>(style.height(), 12, 100);
+  const int border = std::clamp<int>(style.border_width(), 0, 5);
+  const int width = circle ? height : std::max(std::clamp<int>(style.width(), 12, 240),
+      QFontMetrics(font).horizontalAdvance(title) + 10 + 2 * border);
+  const auto area = VirtualRect::FromNativeRect(GetRect(command.preedit_rectangle()));
+  Rect position;
+  if (!PlaceConversionStatusIndicator(area.GetRect(), nullptr, list,
+          area.GetMonitorRect(), Size(width, height), false, style, &position)) {
+    badge_->hide();
+    return;
+  }
+  const int radius = circle || style.shape() == C::CONVERSION_STATUS_PILL
+      ? std::min(width, height) / 2
+      : std::clamp<int>(style.corner_radius(), 0, std::min(width, height) / 2);
+  badge_->setStyleSheet(QStringLiteral(
+      "background-color:%1;color:%2;border:%3px solid %4;border-radius:%5px;")
+      .arg(QColor::fromRgb(ConversionStatusColor(state, style)).name())
+      .arg(QColor::fromRgb(style.text_color()).name()).arg(border)
+      .arg(QColor::fromRgb(style.border_color()).name()).arg(radius));
+  badge_->setWindowOpacity(std::clamp(style.opacity_percent(), 20u, 100u) / 100.0);
+  badge_->setFont(font);
+  badge_->setText(title);
+  badge_->setGeometry(position.Left(), position.Top(), width, height);
+  badge_->show();
+}
+
 void QtWindowManager::UpdateLayout(const commands::RendererCommand& command) {
   if (!ShouldShowCandidateWindow(command)) {
     HideAllWindows();
+    UpdateBadge(command, nullptr);
     return;
   }
 
   const Rect candidate_window_rect = UpdateCandidateWindow(command);
   UpdateInfolistWindow(command, candidate_window_rect);
+  UpdateBadge(command, &candidate_window_rect);
 }
 
 bool QtWindowManager::Activate() {

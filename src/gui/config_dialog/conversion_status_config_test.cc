@@ -21,6 +21,7 @@
 #include "client/client_interface.h"
 #include "client/client_mock.h"
 #include "config/config_handler.h"
+#include "zenz/zenz_cpu.h"
 #include "gui/config_dialog/config_dialog.h"
 #include "protocol/config.pb.h"
 #include "testing/gunit.h"
@@ -196,11 +197,23 @@ TEST_F(ConversionStatusConfigTest, LinuxOnlyOffersAvailableFeatures) {
   for (const char* name : {"aiConversionCheckBox", "aiCandidateFirstCheckBox",
                            "aiCandidateAutoFirstCheckBox", "aiAutoFirstStrengthRow",
                            "enterCommitCandidateRow", "editZenzFeedbackButton",
-                           "zenzLiveCorrectionTopicLineEdit", "updateCheckGroup"}) {
+                           "zenzLiveCorrectionTopicLineEdit"}) {
     SCOPED_TRACE(name);
     QWidget* control = dialog.findChild<QWidget*>(QString::fromLatin1(name));
     ASSERT_NE(control, nullptr);
-    EXPECT_TRUE(control->isHidden());
+    EXPECT_FALSE(control->isHidden());
+    if (!zenz::HasZenzCpu()) EXPECT_FALSE(control->isEnabled());
+  }
+  for (const char* name : {"aiConversionCheckBox", "editZenzFeedbackButton"}) {
+    auto* control = dialog.findChild<QWidget*>(QString::fromLatin1(name));
+    ASSERT_NE(control, nullptr);
+    EXPECT_EQ(control->isEnabled(), zenz::HasZenzCpu());
+  }
+  {
+    auto* update = dialog.findChild<QWidget*>("updateCheckGroup");
+    ASSERT_NE(update, nullptr);
+    EXPECT_TRUE(update->isHidden());
+    ASSERT_NE(dialog.findChild<QWidget*>("conversionStatusEnabledCheckBox"), nullptr);
   }
   for (const char* name : {"typingCorrectionCheckBox", "typoConversionCheckBox"}) {
     SCOPED_TRACE(name);

@@ -156,6 +156,8 @@ mozc_cc_qt_library(
         "//protocol:commands_cc_proto",
         "//protocol:renderer_cc_proto",
         "//renderer:renderer_style_handler",
+        "//config:config_handler",
+        "//renderer:conversion_status_indicator",
         "//renderer:window_effect_util",
         "//renderer:window_util",
         "@com_google_absl//absl/log",
