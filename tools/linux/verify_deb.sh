@@ -22,8 +22,9 @@ test -s segment.db
 test -s config1.db
 sha256sum config1.db segment.db > "$HOME/upgrade.sha256"
 SEED
-apt-get install -y --no-install-recommends --download-only "./$deb"
-apt-get --no-download install -y --no-install-recommends "./$deb"
+# Use only the local archive. dpkg must be able to configure it without
+# fetching anything, then apt-get check verifies the dependency closure.
+dpkg -i "/out/$deb"
 (cd /home/ime-test/.config/mozlumi && sha256sum -c /home/ime-test/upgrade.sha256)
 du -sk /usr/lib/mozlumi
 (cd /usr/lib/mozlumi && sha256sum -c /out/linux-ai-runtime/llama-server.sha256)
@@ -59,9 +60,12 @@ done
 for engine in mozlumi-jp mozlumi-on mozlumi-off; do grep -F "$engine" engines; done
 trace=(strace -f -s 0 -e trace=connect,bind,sendto,sendmsg,sendmmsg)
 MOZLUMI_DISABLE_AI_CPU=1 timeout 45s "${trace[@]}" -o disabled.trace /out/installed_server_probe
-! grep -q 'AF_INET' disabled.trace || exit 1
+if grep 'AF_INET' disabled.trace; then exit 1; fi
 mv "$XDG_CONFIG_HOME/mozlumi" "$HOME/upgraded"
-timeout 60s "${trace[@]}" -o ai.trace python3 /work/tools/linux/verify_ai.py
+timeout 60s "${trace[@]}" -o ai.trace python3 /work/tools/linux/verify_ai.py || {
+  grep -E 'scorer.sock|AF_INET' ai.trace | tail -25
+  exit 1
+}
 grep -q 'sin_addr=inet_addr("127.0.0.1")' ai.trace
 if grep 'AF_INET' ai.trace | grep -vF 'sin_addr=inet_addr("127.0.0.1")' > unexpected; then
   cat unexpected
