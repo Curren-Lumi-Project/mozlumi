@@ -1,0 +1,7 @@
+[Unit]
+Description=Mozlumi update check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/mozlumi/mozlumi_tool --mode=update_check_auto
+TimeoutStartSec=infinity

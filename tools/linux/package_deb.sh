@@ -30,6 +30,13 @@ install -m755 src/bazel-bin/zenz_scorer/mozc_zenz_{scorer,guard} "$runtime/llama
 install -m644 src/win32/installer/zenz_runtime/models/zenz-v3.2-small-Q5_K_M.gguf "$lib/models/"
 install -m644 "$runtime/llama.cpp-LICENSE.txt" src/mac/installer/zenz_runtime/licenses/zenz-v3.2-small-gguf.txt "$docs/"
 install -m644 src/mac/installer/zenz_runtime/licenses/THIRD_PARTY_NOTICES.md "$docs/zenz-NOTICES.md"
+install -m755 tools/linux/{install-update,finish-upgrade,update-terminal} "$lib/"
+install -m755 tools/linux/postinst "$pkg/DEBIAN/postinst"
+timers="$pkg/usr/lib/systemd/user"
+mkdir -p "$timers/graphical-session.target.wants" "$pkg/usr/share/polkit-1/actions"
+install -m644 tools/linux/mozlumi-update.{service,timer} "$timers/"
+ln -s ../mozlumi-update.timer "$timers/graphical-session.target.wants/mozlumi-update.timer"
+install -m644 tools/linux/org.mozlumi.update.policy "$pkg/usr/share/polkit-1/actions/"
 cd "$work"
 bins=("$pkg/usr/lib/ibus-mozlumi/ibus-engine-mozlumi" "$pkg"/usr/lib/mozlumi/mozlumi_{server,tool,renderer} "$lib"/mozc_zenz_{scorer,guard})
 chmod 755 "${bins[@]}"
@@ -56,8 +63,8 @@ Architecture: amd64
 Section: utils
 Priority: optional
 Maintainer: Curren Lumi Project <279281609+lumilia638@users.noreply.github.com>
-Depends: ibus, qt6-qpa-plugins, qt6-wayland, xdg-utils, ${shlibs#shlibs:Depends=}
-Recommends: fonts-noto-cjk, xwayland
+Depends: python3, curl, ca-certificates, pkexec, polkitd, apt, ibus, qt6-qpa-plugins, qt6-wayland, xdg-utils, ${shlibs#shlibs:Depends=}
+Recommends: fonts-noto-cjk, xwayland, libnotify-bin, sudo, x-terminal-emulator, polkit-1-auth-agent
 Description: Mozlumi Japanese input method for IBus
  Japanese conversion with romaji typo correction. Includes offline Zenz conversion.
 EOF

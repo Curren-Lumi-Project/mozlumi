@@ -1,0 +1,10 @@
+#!/bin/sh
+touch "$3.started"
+if /usr/bin/sudo -v; then
+  /usr/bin/sudo /usr/lib/mozlumi/install-update "$1" "$2"
+  result=$?
+else
+  result=126
+fi
+printf '%s\n' "$result" > "$3.tmp"
+mv "$3.tmp" "$3"

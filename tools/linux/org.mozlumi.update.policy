@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <action id="org.mozlumi.update">
+    <description>Update Mozlumi</description>
+    <description xml:lang="ja">Mozlumi の更新</description>
+    <message>Mozlumi を更新します。</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/mozlumi/install-update</annotate>
+  </action>
+</policyconfig>
