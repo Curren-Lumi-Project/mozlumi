@@ -1,0 +1,33 @@
+name: Mozlumi Windows x64 spec runtime
+on:
+  push:
+    branches: [feat/v1.4.0]
+    paths:
+      - .github/workflows/mozlumi-windows-runtime.yml
+      - tools/zenz_runtime/build_x64.py
+      - src/mac/installer/zenz_runtime/patches/*.patch
+      - src/zenz_runtime/llama_runtime.lock.json
+permissions:
+  contents: read
+jobs:
+  x64:
+    runs-on: windows-2022
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify sources, build and compare Windows runtimes
+        shell: pwsh
+        run: |
+          bazelisk clean
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cd ..
+          python tools/zenz_runtime/build_x64.py
+        working-directory: src
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64-runtime
+          path: out/windows-x64-runtime/
+          retention-days: 7
+          if-no-files-found: error
