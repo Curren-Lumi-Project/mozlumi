@@ -106,7 +106,12 @@ try {
     try {
         $outputTask = $converter.StandardOutput.ReadToEndAsync()
         $stream = $converter.StandardInput.BaseStream
-        $bytes = $utf.GetBytes(($queries -join [char]10) + [char]10)
+        # StreamWriter can already have flushed a BOM before BaseStream
+        # is exposed. Isolate the preamble on a throwaway line. One known
+        # conversion on either side also detects dropped or shifted results.
+        $sentinel = 'start てすと'
+        $commands = @('', $sentinel) + $queries + @($sentinel)
+        $bytes = $utf.GetBytes(($commands -join [char]10) + [char]10)
         $stream.Write($bytes,0,$bytes.Length)
         $stream.Close()
         if (!$converter.WaitForExit(120000) -or $converter.ExitCode) { throw 'Conversion failed' }
@@ -119,7 +124,13 @@ try {
         if ($line -match '^---------- Segment 0/') { $drafts.Add('') }
         if ($line -match '^  0/\d+ (.+)$') { $drafts[$drafts.Count-1] += $Matches[1] }
     }
+    if ($drafts.Count -ne 202 -or $drafts[0] -cne $drafts[201]) {
+        throw "Invalid framed count $($drafts.Count) for $($queries.Count) queries"
+    }
+    $drafts.RemoveAt(201)
+    $drafts.RemoveAt(0)
     if ($drafts.Count -ne 200 -or $drafts.Contains('')) { throw "Invalid draft count $($drafts.Count)" }
+    Write-Host "Verified 200 ordinary drafts and both boundary checks"
     $ctx = [string][char]0xee02
     $read = [string][char]0xee00
     $out = [string][char]0xee01
