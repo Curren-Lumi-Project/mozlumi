@@ -76,6 +76,9 @@ mapfile -t options < "$scratch/cmake-args"
 source="$scratch/llama.cpp"
 git clone --depth 1 --branch "${upstream[1]}" "${upstream[0]}" "$source"
 [[ $(git -C "$source" rev-parse HEAD) == "${upstream[2]}" ]]
+# Pin the full upstream tree (paths, modes and blob IDs) before patching.
+git -C "$source" ls-tree -r --full-tree HEAD | sha256sum > "$scratch/tree.sha256"
+grep -Fx '41d7b2f2a97d3f9afcf8fda5a5bea1ae577294ea5c250b31789cdfc9941683ca  -' "$scratch/tree.sha256"
 cmake -S "$source" -B "$scratch/build" "${options[@]}" \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 while IFS= read -r patch; do

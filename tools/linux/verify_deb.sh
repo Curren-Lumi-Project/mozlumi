@@ -3,30 +3,49 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 cd /out
-deb=Mozlumi_v1.3.8_build119_linux_amd64.deb
+source /work/tools/linux/version.sh
 sha256sum -c "$deb.sha256"
 apt-get update
-apt-get install -y --no-install-recommends "./$deb"
+previous=(previous/*.deb)
+[[ ${#previous[@]} == 1 ]]
+echo "87bf7ba33fb57478cb139b039e846b6511e771790822a39f30e4355ab80d5215  ${previous[0]}" | sha256sum -c -
+apt-get install -y --no-install-recommends "./${previous[0]}"
+useradd -m ime-test
+runuser -u ime-test -- bash -euo pipefail <<'SEED'
+cd "$HOME"
+export XDG_CONFIG_HOME="$HOME/.config" XDG_RUNTIME_DIR="$HOME/runtime"
+mkdir -m700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME"
+MOZLUMI_PROBE_SEED=1 timeout 45s /out/installed_server_probe
+cd .config/mozlumi
+ls -l
+test -s segment.db
+test -s config1.db
+sha256sum config1.db segment.db > "$HOME/upgrade.sha256"
+SEED
+apt-get install -y --no-install-recommends --download-only "./$deb"
+apt-get --no-download install -y --no-install-recommends "./$deb"
+(cd /home/ime-test/.config/mozlumi && sha256sum -c /home/ime-test/upgrade.sha256)
+du -sk /usr/lib/mozlumi
+(cd /usr/lib/mozlumi && sha256sum -c /out/linux-ai-runtime/llama-server.sha256)
+echo '29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673  /usr/lib/mozlumi/models/zenz-v3.2-small-Q5_K_M.gguf' | sha256sum -c -
 apt-get check
-[[ $(dpkg-query -W -f='${Version}' ibus-mozlumi) == 1.3.8-119 ]]
-for file in LICENSE THIRD_PARTY_NOTICES.md DICTIONARY_NOTICES.md SudachiDict-LEGAL.txt Apache-2.0.txt daily_sources.json credits_en.html; do
+[[ $(dpkg-query -W -f='${Version}' ibus-mozlumi) == "$version-$build" ]]
+for file in LICENSE THIRD_PARTY_NOTICES.md DICTIONARY_NOTICES.md SudachiDict-LEGAL.txt Apache-2.0.txt nlohmann-json-MIT.txt llama.cpp-LICENSE.txt zenz-v3.2-small-gguf.txt daily_sources.json credits_en.html; do
   test -s "/usr/share/doc/ibus-mozlumi/$file"
 done
 test -s /usr/share/ibus-mozlumi/mozlumi.png
 test -s /usr/share/ibus/component/mozlumi.xml
-for bin in /usr/lib/mozlumi/mozlumi_{server,tool,renderer} /usr/lib/ibus-mozlumi/ibus-engine-mozlumi; do
+for bin in /usr/lib/mozlumi/{mozc_zenz_scorer,mozc_zenz_guard,llama-server} /usr/lib/mozlumi/mozlumi_{server,tool,renderer} /usr/lib/ibus-mozlumi/ibus-engine-mozlumi; do
   test -x "$bin"
   libs=$(ldd "$bin")
   if grep -F 'not found' <<< "$libs"; then exit 1; fi
 done
 
 # Add test infrastructure only after checking the package's own dependencies.
-apt-get install -y --no-install-recommends dbus-daemon xvfb xauth
-useradd -m ime-test
+apt-get install -y --no-install-recommends dbus-daemon xvfb xauth strace python3
 cd /home/ime-test
 runuser -u ime-test -- dbus-run-session -- xvfb-run -a bash -euo pipefail <<'USER'
 export XDG_CONFIG_HOME="$HOME/.config" XDG_RUNTIME_DIR="$HOME/runtime"
-mkdir -m700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME"
 for product in mozc mozkey; do
   mkdir "$XDG_CONFIG_HOME/$product"
   echo untouched > "$XDG_CONFIG_HOME/$product/sentinel"
@@ -38,7 +57,19 @@ for i in {1..30}; do
   sleep 1
 done
 for engine in mozlumi-jp mozlumi-on mozlumi-off; do grep -F "$engine" engines; done
-timeout 45s /out/installed_server_probe
+trace=(strace -f -s 0 -e trace=connect,bind,sendto,sendmsg,sendmmsg)
+MOZLUMI_DISABLE_AI_CPU=1 timeout 45s "${trace[@]}" -o disabled.trace /out/installed_server_probe
+! grep -q 'AF_INET' disabled.trace || exit 1
+mv "$XDG_CONFIG_HOME/mozlumi" "$HOME/upgraded"
+timeout 60s "${trace[@]}" -o ai.trace python3 /work/tools/linux/verify_ai.py
+grep -q 'sin_addr=inet_addr("127.0.0.1")' ai.trace
+if grep 'AF_INET' ai.trace | grep -vF 'sin_addr=inet_addr("127.0.0.1")' > unexpected; then
+  cat unexpected
+  exit 1
+fi
+echo 'Only loopback IP traffic observed'
+mv "$XDG_CONFIG_HOME/mozlumi" "$HOME/test-ai"
+mv "$HOME/upgraded" "$XDG_CONFIG_HOME/mozlumi"
 ibus exit
 for product in mozc mozkey; do
   dir="$XDG_CONFIG_HOME/$product"
@@ -58,4 +89,5 @@ done
 test ! -e /usr/share/ibus/component/mozlumi.xml
 test ! -e /usr/lib/ibus-mozlumi/ibus-engine-mozlumi
 test ! -e /usr/lib/mozlumi/mozlumi_server
+test ! -e /usr/lib/mozlumi/llama-server
 grep -Fx keep /home/ime-test/.config/mozlumi/profile-marker

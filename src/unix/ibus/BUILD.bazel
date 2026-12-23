@@ -431,5 +431,6 @@ mozc_cc_binary(
         "//base:system_util",
         "//client",
         "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
     ],
 )

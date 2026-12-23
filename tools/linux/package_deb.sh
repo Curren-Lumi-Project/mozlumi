@@ -3,11 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
-field() { awk -v key="$1" '$1 == key && $2 == "=" {print $3}' src/version.bzl; }
-version="$(field MOZKEY_RELEASE_VERSION_MAJOR).$(field MOZKEY_RELEASE_VERSION_MINOR).$(field MOZKEY_RELEASE_VERSION_PATCH)"
-build=$(field MOZLUMI_BUILD)
-[[ $version == 1.3.8 && $build == 119 ]]
-name="Mozlumi_v${version}_build${build}_linux_amd64.deb"
+source tools/linux/version.sh
+name=$deb
 mkdir -p out
 install -m755 src/bazel-bin/unix/ibus/installed_server_probe out/
 work=$(mktemp -d)
@@ -18,16 +15,26 @@ unzip -q src/bazel-bin/unix/mozc.zip -d "$pkg"
 docs="$pkg/usr/share/doc/ibus-mozlumi"
 mkdir -p "$docs"
 install -m644 LICENSE "$docs/copyright"
+json_license=("$(cd src && bazelisk info output_base)"/external/nlohmann_json*/LICENSE.MIT)
+install -m644 "${json_license[0]}" "$docs/nlohmann-json-MIT.txt"
 install -m644 LICENSE THIRD_PARTY_NOTICES.md tools/dictionary/locks/daily_sources.json \
   src/data/installer/{credits_en.html,DICTIONARY_NOTICES.md,SudachiDict-LEGAL.txt} \
   src/mac/installer/zenz_runtime/licenses/Apache-2.0.txt "$docs/"
 install -m644 src/data/dictionary_oss/README.txt "$docs/dictionary_oss.txt"
 
+runtime=out/linux-ai-runtime
+(cd "$runtime" && sha256sum -c llama-server.sha256)
+lib="$pkg/usr/lib/mozlumi"
+mkdir -p "$lib/models"
+install -m755 src/bazel-bin/zenz_scorer/mozc_zenz_{scorer,guard} "$runtime/llama-server" "$lib/"
+install -m644 src/win32/installer/zenz_runtime/models/zenz-v3.2-small-Q5_K_M.gguf "$lib/models/"
+install -m644 "$runtime/llama.cpp-LICENSE.txt" src/mac/installer/zenz_runtime/licenses/zenz-v3.2-small-gguf.txt "$docs/"
+install -m644 src/mac/installer/zenz_runtime/licenses/THIRD_PARTY_NOTICES.md "$docs/zenz-NOTICES.md"
 cd "$work"
-bins=("$pkg/usr/lib/ibus-mozlumi/ibus-engine-mozlumi" "$pkg"/usr/lib/mozlumi/mozlumi_{server,tool,renderer})
+bins=("$pkg/usr/lib/ibus-mozlumi/ibus-engine-mozlumi" "$pkg"/usr/lib/mozlumi/mozlumi_{server,tool,renderer} "$lib"/mozc_zenz_{scorer,guard})
 chmod 755 "${bins[@]}"
 strip --strip-unneeded "${bins[@]}"
-# Resolve the ABI requirements of all four executables against this Debian
+# Resolve the ABI requirements of all executables against this Debian
 # image. Plugin packages and programs invoked at runtime need explicit entries.
 cat > debian/control <<'EOF'
 Source: ibus-mozlumi
@@ -39,11 +46,12 @@ Package: ibus-mozlumi
 Architecture: amd64
 Description: Mozlumi Japanese input method for IBus
 EOF
-shlibs=$(dpkg-shlibdeps -O "${bins[@]}")
+shlibs=$(dpkg-shlibdeps -O "$lib/llama-server" "${bins[@]}")
 [[ $shlibs == shlibs:Depends=?* ]]
 cat > "$pkg/DEBIAN/control" <<EOF
 Package: ibus-mozlumi
 Version: $version-$build
+Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
 Architecture: amd64
 Section: utils
 Priority: optional
@@ -51,7 +59,7 @@ Maintainer: Curren Lumi Project <279281609+lumilia638@users.noreply.github.com>
 Depends: ibus, qt6-qpa-plugins, qt6-wayland, xdg-utils, ${shlibs#shlibs:Depends=}
 Recommends: fonts-noto-cjk, xwayland
 Description: Mozlumi Japanese input method for IBus
- Japanese conversion with romaji typo correction. No AI runtime is included.
+ Japanese conversion with romaji typo correction. Includes offline Zenz conversion.
 EOF
 dpkg-deb --root-owner-group --build "$pkg" "$root/out/$name"
 cd "$root/out"

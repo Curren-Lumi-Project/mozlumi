@@ -1,8 +1,7 @@
 name: Mozlumi Linux AI runtime benchmark
 
 on:
-  push:
-    branches: [feat/linux-ai]
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -1,10 +1,10 @@
 # Mozlumi の Debian 13 向け試作
 
-対象は amd64、GNOME / Wayland、IBus です。通常変換とローマ字の打ち間違い補正を試せます。ローカル AI と色付きバッジは含みません。
+対象は amd64、GNOME / Wayland、IBus です。通常変換とローマ字の打ち間違い補正を試せます。AVX2・FMA・F16C・BMI2・SSE4.2 の揃った CPU でローカル AI を使えます。色付きバッジは Qt の候補画面に表示されます。
 
 ## 作成と自動確認
 
-`feat/linux-debian13` への push で [専用の Actions](../../.github/workflows/mozlumi-linux-debian13.yml) が起動します。辞書は他のデスクトップ版と同じ固定入力から生成し、[3ファイルのハッシュ](daily.sha256) が一致した場合だけ進めます。入力の取得に失敗した場合も別の版には切り替えません。
+`feat/v1.4.0` への push で [専用の Actions](../../.github/workflows/mozlumi-linux-debian13.yml) が起動します。辞書は他のデスクトップ版と同じ固定入力から生成し、[3ファイルのハッシュ](daily.sha256) が一致した場合だけ進めます。入力の取得に失敗した場合も別の版には切り替えません。
 
 ビルド用と確認用に別々の Debian 13 コンテナを使います。確認用では apt での導入、IBus のエンジン一覧、実際の変換サーバーの候補と確定、Debian 版 Mozc との同居、削除時のプロファイル保持を確認します。仮想画面での登録とサーバーの確認だけでは、実機での入力や候補の位置は確認できません。
 
@@ -15,8 +15,8 @@
 1. Artifact を展開し、同じディレクトリで次の2行を順に実行します。最初の行で OK が出た場合だけインストールします。
 
    ```sh
-   sha256sum -c Mozlumi_v1.3.8_build119_linux_amd64.deb.sha256
-   sudo apt install ./Mozlumi_v1.3.8_build119_linux_amd64.deb
+   sha256sum -c Mozlumi_v1.4.0_build121_linux_amd64.deb.sha256
+   sudo apt install ./Mozlumi_v1.4.0_build121_linux_amd64.deb
    ```
 
 2. ログインし直し、`ibus list-engine | grep mozlumi` で3つの名前を確認します。GNOME のキーボード設定で、日本語の入力ソースに「Mozlumi:あ」（`mozlumi-on`）を追加します。「Mozlumi」は通常の切り替え用、「Mozlumi:A_」は直接入力から始める項目です。

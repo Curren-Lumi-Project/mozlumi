@@ -2,7 +2,9 @@
 // Distributed under the BSD 3-Clause License. See LICENSE.
 
 // CI only. Exercise the same Client and installed server as the IBus engine.
+#include <chrono>
 #include <csignal>
+#include <thread>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -12,6 +14,7 @@
 #include "base/system_util.h"
 #include "client/client.h"
 #include "protocol/commands.pb.h"
+#include "protocol/config.pb.h"
 
 namespace {
 using mozc::commands::KeyEvent;
@@ -19,7 +22,7 @@ using mozc::commands::Output;
 using mozc::commands::SessionCommand;
 
 bool Convert(mozc::client::Client& client, std::string_view reading,
-             std::string_view expected) {
+             std::string_view expected, bool ai = false) {
   Output output;
   SessionCommand start;
   start.set_type(SessionCommand::TURN_ON_IME);
@@ -34,7 +37,26 @@ bool Convert(mozc::client::Client& client, std::string_view reading,
   }
   key.clear_key_code();
   key.set_special_key(KeyEvent::SPACE);
-  if (!client.SendKey(key, &output) || output.has_callback()) return false;
+  const auto start_time = std::chrono::steady_clock::now();
+  if (!client.SendKey(key, &output) || output.has_callback() != ai) return false;
+  while (output.has_callback()) {
+    if (std::chrono::steady_clock::now() - start_time > std::chrono::seconds(5))
+      return false;
+    const auto callback = output.callback();
+    std::this_thread::sleep_for(std::chrono::milliseconds(callback.delay_millisec()));
+    if (!client.SendCommand(callback.session_command(), &output)) return false;
+  }
+  if (ai) {
+    bool labelled = output.ai_candidate_available() || output.ai_candidate_applied();
+    for (const auto& item : output.all_candidate_words().candidates()) {
+      if (item.annotation().description().find("AI") != std::string::npos)
+        labelled = true;
+    }
+    if (!labelled) {
+      std::cerr << "No AI candidate returned for " << reading << '\n';
+      return false;
+    }
+  }
   bool found = false;
   for (const auto& candidate : output.candidate_window().candidate()) {
     if (candidate.value() == expected) found = true;
@@ -51,7 +73,11 @@ bool Convert(mozc::client::Client& client, std::string_view reading,
       output.result().value().empty()) {
     return false;
   }
-  std::cout << reading << ": " << expected << " in candidates, Enter OK\n";
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - start_time).count();
+  std::cout << reading << ": " << expected << " in candidates, Enter OK, AI="
+            << ai << ", Space + Enter " << ms << " ms" << std::endl;
+  if (!ai && ms >= 500) return false;
   return true;
 }
 }  // namespace
@@ -69,7 +95,29 @@ int main(int argc, char** argv) {
   if (std::signal(SIGCHLD, SIG_IGN) == SIG_ERR) return EXIT_FAILURE;
   mozc::client::Client client;
   if (!client.EnsureSession()) return EXIT_FAILURE;
+  mozc::config::Config config;
+  if (!client.GetConfig(&config)) return EXIT_FAILURE;
+  if (std::getenv("MOZLUMI_PROBE_SEED")) {
+    config.set_suggestions_size(6);
+    if (!client.SetConfig(config)) return EXIT_FAILURE;
+  } else if (std::getenv("MOZLUMI_PROBE_AI")) {
+    if (!config.use_ai_conversion()) return EXIT_FAILURE;
+    for (int i = 0; i < 2; ++i) {
+      if (!Convert(client, "nihongo", "日本語", true)) return EXIT_FAILURE;
+      std::cout << "AI_READY" << std::endl;
+      std::string response;
+      if (!std::getline(std::cin, response) || response != "continue")
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;  // The harness already killed the test server.
+  } else {
+    if (config.suggestions_size() != 6) return EXIT_FAILURE;
+    config.set_use_ai_conversion(true);
+    config.set_enter_commit_candidate(mozc::config::Config::ENTER_COMMIT_AFTER_AI);
+    if (!client.SetConfig(config)) return EXIT_FAILURE;
+  }
   const bool ok = Convert(client, "nihongo", "日本語") &&
                   Convert(client, "denhsa", "電車");
-  return client.Shutdown() && ok ? EXIT_SUCCESS : EXIT_FAILURE;
+  const bool synced = client.SyncData();
+  return client.Shutdown() && synced && ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
