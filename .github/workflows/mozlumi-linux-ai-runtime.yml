@@ -1,0 +1,32 @@
+name: Mozlumi Linux AI runtime benchmark
+
+on:
+  push:
+    branches: [feat/linux-ai]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-ai-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and smoke test in Debian 13 amd64
+        run: |
+          docker run --rm --init --platform linux/amd64 \
+            -v "$GITHUB_WORKSPACE:/work" -w /work debian:13 bash -euc '
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                build-essential ca-certificates cmake file git python3 qemu-user
+              bash tools/linux-ai/build_runtime.sh
+            '
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mozlumi-linux-ai-runtime-amd64
+          path: out/linux-ai-runtime/
+          if-no-files-found: error
+          retention-days: 7
