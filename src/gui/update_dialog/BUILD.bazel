@@ -5,6 +5,7 @@
 # win32/updater/mozlumi_update.ps1. macOS: UpdateDialog.app in Mozlumi.app,
 # run by mac/updater/mozlumi_update.zsh.
 
+load("//:build_defs.bzl", "mozc_cc_test")
 load(
     "//bazel:qt.bzl",
     "mozc_cc_qt_library",
@@ -52,4 +53,26 @@ mozc_macos_qt_application(
     name = "update_dialog_macos",
     bundle_name = "UpdateDialog",
     deps = [":update_dialog_main_lib"],
+)
+
+mozc_cc_qt_library(
+    name = "linux_update",
+    srcs = ["linux_update.cc"],
+    hdrs = ["linux_update.h"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "//base:system_util",
+        "//base:version",
+    ],
+)
+
+mozc_cc_test(
+    name = "linux_update_test",
+    size = "small",
+    srcs = ["linux_update_test.cc"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        ":linux_update",
+        "//testing:gunit_main",
+    ],
 )

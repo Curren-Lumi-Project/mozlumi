@@ -10,6 +10,8 @@
 #include <QtCore/QTimer>
 #include <QtGui/QPalette>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QCheckBox>
+#include <QtWidgets/QLabel>
 #include <QtWidgets/QColorDialog>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QDialogButtonBox>
@@ -212,7 +214,14 @@ TEST_F(ConversionStatusConfigTest, LinuxOnlyOffersAvailableFeatures) {
   {
     auto* update = dialog.findChild<QWidget*>("updateCheckGroup");
     ASSERT_NE(update, nullptr);
-    EXPECT_TRUE(update->isHidden());
+    EXPECT_FALSE(update->isHidden());
+    auto* ai = dialog.findChild<QCheckBox*>("aiConversionCheckBox");
+    ASSERT_NE(ai, nullptr);
+    EXPECT_FALSE(ai->text().contains("Option+Tab"));
+    EXPECT_FALSE(ai->toolTip().contains("Option+Tab"));
+    EXPECT_TRUE(ai->toolTip().contains("Ctrl+Tab"));
+    for (auto* label : dialog.findChildren<QLabel*>())
+      EXPECT_FALSE(label->text().contains("Option+Tab"));
     ASSERT_NE(dialog.findChild<QWidget*>("conversionStatusEnabledCheckBox"), nullptr);
   }
   for (const char* name : {"typingCorrectionCheckBox", "typoConversionCheckBox"}) {

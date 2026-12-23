@@ -135,6 +135,12 @@ constexpr MozcEngineToolProperty kMozcEngineToolProperties[] = {
         "dictionary.png",
     },
     {
+        "Tool.UpdateCheck",
+        "update_check",
+        "アップデートを確認",
+        nullptr,
+    },
+    {
         "Tool.AboutDialog",
         "about_dialog",
 #ifdef GOOGLE_JAPANESE_INPUT_BUILD

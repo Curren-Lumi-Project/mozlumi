@@ -29,6 +29,34 @@
 
 #include "gui/tool/mozc_tool_libmain.h"
 
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+#include <QtCore/QFile>
+#include "absl/flags/flag.h"
+#include "gui/update_dialog/linux_update.h"
+#include "ipc/ipc.h"
+#include "protocol/commands.pb.h"
+#include "absl/time/time.h"
+#include <unistd.h>
+
+ABSL_FLAG(uint32_t, upgrade_server_pid, 0, "PID of replaced Mozlumi server");
+
+// Called as the server owner. Never start a server just to shut it down.
+static int FinishUpgrade() {
+  const auto pid = absl::GetFlag(FLAGS_upgrade_server_pid);
+  if (getuid() == 0 || pid < 2) return 1;
+  const QString exe = QString("/proc/%1/exe").arg(pid);
+  constexpr char path[] = "/usr/lib/mozlumi/mozlumi_server";
+  mozc::IPCClient client("session", path);
+  if (!client.Connected() || client.GetServerProcessId() != pid ||
+      QFile::symLinkTarget(exe) != QString(path) + " (deleted)") return 1;
+  mozc::commands::Input input;
+  input.set_type(mozc::commands::Input::SHUTDOWN);
+  std::string response;
+  return client.Call(input.SerializeAsString(), &response, absl::Seconds(10)) ? 0 : 1;
+}
+int RunUpdateDialog(int argc, char* argv[]);
+#endif
+
 #include <QtGui>
 #include <string>
 #include <vector>
@@ -372,6 +400,14 @@ int RunMozcTool(int argc, char *argv[]) {
   }
 #endif  // _WIN32
 
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+  const std::string mode = absl::GetFlag(FLAGS_mode);
+  if (mode == "finish_upgrade") return FinishUpgrade();
+  if (mode == "update_check" || mode == "update_check_auto") {
+    return mozc::gui::RunLinuxUpdate(argc, argv, mode == "update_check_auto");
+  }
+  if (mode == "update_dialog") return RunUpdateDialog(argc, argv);
+#endif
   // install Qt debug handler
   qInstallMessageHandler(mozc::gui::DebugUtil::MessageHandler);
 

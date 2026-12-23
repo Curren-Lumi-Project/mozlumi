@@ -298,7 +298,7 @@ namespace mozc {
 namespace gui {
 
 namespace {
-#if defined(__APPLE__) || defined(_WIN32)
+#if defined(__APPLE__) || defined(_WIN32) || defined(__linux__)
 // Mozlumi: the updater (mac/updater/mozlumi_update.zsh,
 // win32/updater/mozlumi_update.ps1) skips the daily check while this file
 // exists.
@@ -778,8 +778,8 @@ ConfigDialog::ConfigDialog()
   QString ai_conversion_description = QString::fromUtf8(
       "変換候補に AI の候補を追加します。"
       "Option+Tab で AI 版に差し替えます。");
-#ifdef _WIN32
-  // Mozlumi: Option+Tab is Alt+Tab on Windows, which Windows takes for itself.
+#if defined(_WIN32) || defined(__linux__)
+  // Alt+Tab belongs to the desktop on Linux and Windows.
   // The keymaps also bind Ctrl+Tab, so show that key here.
   ai_conversion_description.replace(QStringLiteral("Option+Tab"),
                                     QStringLiteral("Ctrl+Tab"));
@@ -1123,7 +1123,7 @@ ConfigDialog::ConfigDialog()
                      [this](bool) { UpdateTypoStrengthRowEnabled(); });
   }
 
-#if defined(__APPLE__) || defined(_WIN32)
+#if defined(__APPLE__) || defined(_WIN32) || defined(__linux__)
   // Mozlumi: daily update check, under its own "Update" heading in the
   // Privacy tab.
   update_check_checkbox_ = updateCheckCheckBox;
@@ -1638,7 +1638,7 @@ bool ConfigDialog::Update() {
     SetUpdateCheckEnabled(update_check_checkbox_->isChecked());
   }
 #endif  // __APPLE__
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
   if (update_check_checkbox_ != nullptr) {
     SetUpdateCheckEnabled(update_check_checkbox_->isChecked());
   }
@@ -7211,7 +7211,7 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
     update_check_checkbox_->setChecked(IsUpdateCheckEnabled());
   }
 #endif  // __APPLE__
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
   if (update_check_checkbox_ != nullptr) {
     update_check_checkbox_->setChecked(IsUpdateCheckEnabled());
   }
@@ -9014,7 +9014,7 @@ void ConfigDialog::RecordCurrentStateAsApplied() {
     initial_update_check_enabled_ = update_check_checkbox_->isChecked();
   }
 #endif  // __APPLE__
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
   if (update_check_checkbox_ != nullptr) {
     initial_update_check_enabled_ = update_check_checkbox_->isChecked();
   }
@@ -9050,7 +9050,7 @@ bool ConfigDialog::IsModified() const {
     return true;
   }
 #endif  // __APPLE__
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
   if (update_check_checkbox_ != nullptr &&
       update_check_checkbox_->isChecked() != initial_update_check_enabled_) {
     return true;
