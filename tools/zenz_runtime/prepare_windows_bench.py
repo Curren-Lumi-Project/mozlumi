@@ -22,6 +22,14 @@ targets = ["//converter:converter_main", "//data_manager/oss:mozc.data"]
 tools.mkdir(parents=True)
 
 
+def bazel(*args):
+    # On hosted Windows, bazelisk can be a .cmd shim.
+    exe = shutil.which("bazelisk")
+    if not exe:
+        raise RuntimeError("Missing Bazelisk")
+    sp.run([exe, *args], cwd=src, check=True)
+
+
 def verified_copy(source, dest, sha):
     if hashlib.sha256(source.read_bytes()).hexdigest() != sha.lower():
         raise ValueError(source)
@@ -49,8 +57,8 @@ try:
         with target.open("a", encoding="utf-8") as f:
             f.write(f'\nmozc_cc_binary(\n    name = "bench{v}",{new_rule}\n)\n')
         targets.append(f"//zenz_scorer:bench{v}")
-    sp.run(["bazelisk", "clean"], cwd=src, check=True)
-    sp.run(["bazelisk", "build", "--config", "release_build", *targets], cwd=src, check=True)
+    bazel("clean")
+    bazel("build", "--config", "release_build", *targets)
     out = src / "bazel-bin"
     for v, tree in [(123, old), (124, src)]:
         dest = tools / str(v)
@@ -76,4 +84,4 @@ assert hashlib.sha256(cases).hexdigest() == "e9eb668fd6aa14b1e26436f429b5550108a
 assert len(json.loads(cases)) == 200
 (base / "cases.json").write_bytes(cases)
 shutil.copyfile("tools/zenz_runtime/compare_windows.ps1", base / "compare_windows.ps1")
-sp.run(["bazelisk", "clean"], cwd=src, check=True)
+bazel("clean")

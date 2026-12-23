@@ -218,13 +218,15 @@ jobs:
 
       - name: Build Mozlumi64.msi
         if: ${{ inputs.reuse_msi_run == '' }}
-        shell: cmd
+        shell: pwsh
         working-directory: .\src
         env:
           ANDROID_NDK_HOME: ""
         run: |
-          bazelisk clean || exit /b 1
+          bazelisk clean
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           bazelisk build --config release_build package
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       # So that a long build is not lost when a later step fails. source.txt
       # records what it was built from, for reuse_msi_run.
@@ -447,10 +449,12 @@ jobs:
           Write-Host "BAZEL_VC: $vc"
 
       - name: Run tests
-        shell: cmd
+        shell: pwsh
         working-directory: .\src
         env:
           ANDROID_NDK_HOME: ""
         run: |
-          bazelisk clean || exit /b 1
+          bazelisk clean
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           bazelisk test ... -c dbg --build_tests_only
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
