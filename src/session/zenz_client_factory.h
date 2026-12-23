@@ -15,12 +15,14 @@ namespace session {
 
 class ZenzClient;
 
+// Capability only. Never starts a process or probes an IPC endpoint.
+bool IsZenzPlatformSupported();
+
 // Creates the platform transport used by ZenzLiveCorrector.
 //
 // This factory keeps Session independent from concrete IPC transports.  The
-// Windows uses the existing named-pipe client. macOS uses a local Unix-domain
-// socket client. Other platforms retain the unavailable named-pipe fallback
-// until a platform transport is explicitly implemented.
+// Windows client uses a named pipe. macOS and supported desktop Linux CPUs
+// use a local Unix-domain socket.
 std::unique_ptr<ZenzClient> CreateZenzClient();
 
 // For tests: while disabled, CreateZenzClient() returns nullptr (the AI

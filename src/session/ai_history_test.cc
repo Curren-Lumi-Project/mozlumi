@@ -32,10 +32,19 @@ class SessionTestPeer {
                       const std::string& preceding,
                       const std::string& reading) {
     session.context_->mutable_client_context()->set_preceding_text(preceding);
-    session.zenz_live_corrector_ =
-        std::make_unique<ZenzLiveCorrector>(std::move(reply));
+    if (reply) {
+      session.zenz_live_corrector_ =
+          std::make_unique<ZenzLiveCorrector>(std::move(reply));
+    }
     session.context_->mutable_composer()->SetPreeditTextForTestOnly(reading);
     session.context_->set_state(ImeContext::COMPOSITION);
+  }
+
+  static void ExpectNoWorker(const Session& s) {
+    EXPECT_EQ(s.zenz_live_corrector_, nullptr);
+    EXPECT_EQ(s.zenz_warmup_corrector_, nullptr);
+    EXPECT_FALSE(s.zenz_warmup_pending_);
+    ExpectCleared(s);
   }
 
   static void SeedPending(Session& s) {
@@ -337,6 +346,84 @@ TEST_F(AiHistoryTest, SuggestsShiniseForRouhoBeforeSpace) {
 
 TEST_F(AiHistoryTest, SuggestsFunikiForFuinkiBeforeSpace) {
   ExpectSuggestion("fuinki", "ふいんき", "雰囲気");
+}
+
+TEST_F(AiHistoryTest, TypoConversionWithoutScorer) {
+  auto config = config::ConfigHandler::GetProductDefaultConfig();
+  config.set_use_ai_conversion(false);
+  commands::Request request;
+  auto table = std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request, config));
+  session_ = std::make_unique<Session>(*engine_);
+  session_->SetConfig(config);
+  session_->SetRequest(request);
+  session_->SetTable(table);
+  session_->SetKeyMapManager(std::make_shared<keymap::KeyMapManager>(config));
+  commands::Command start;
+  start.mutable_input()->set_type(commands::Input::SEND_COMMAND);
+  auto* on = start.mutable_input()->mutable_command();
+  on->set_type(commands::SessionCommand::TURN_ON_IME);
+  on->set_composition_mode(commands::HIRAGANA);
+  ASSERT_TRUE(session_->SendCommand(&start));
+
+  for (char c : std::string("denhsa ")) {
+    commands::Command cmd;
+    cmd.mutable_input()->set_type(commands::Input::SEND_KEY);
+    auto* key = cmd.mutable_input()->mutable_key();
+    key->set_activated(true);
+    key->set_mode(commands::HIRAGANA);
+    if (c == ' ') {
+      key->set_special_key(commands::KeyEvent::SPACE);
+    } else {
+      key->set_key_code(c);
+    }
+    ASSERT_TRUE(session_->SendKey(&cmd));
+    ASSERT_TRUE(cmd.output().consumed());
+    EXPECT_FALSE(cmd.output().has_callback());
+    SessionTestPeer::ExpectNoWorker(*session_);
+    if (c == ' ') {
+      bool found = false;
+      for (const auto& candidate : cmd.output().all_candidate_words().candidates()) {
+        if (candidate.value() == "電車") found = true;
+      }
+      for (const auto& candidate : cmd.output().candidate_window().candidate()) {
+        if (candidate.value() == "電車") found = true;
+      }
+      EXPECT_TRUE(found) << cmd.output().DebugString();
+    }
+  }
+}
+
+TEST_F(AiHistoryTest, NoScorerSkipsSpaceCallbackAndEnterWait) {
+  // On unsupported CPUs even an imported AI setting must not schedule work.
+  // On supported platforms check the normal AI-off path.
+  auto config = config::ConfigHandler::GetProductDefaultConfig();
+  if (!IsZenzPlatformSupported()) EXPECT_TRUE(config.use_ai_conversion());
+  config.set_use_ai_conversion(!IsZenzPlatformSupported());
+  config.set_enter_commit_candidate(config::Config::ENTER_COMMIT_AFTER_AI);
+  commands::Request request;
+  auto table = std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request, config));
+  session_ = std::make_unique<Session>(*engine_);
+  session_->SetConfig(config);
+  session_->SetRequest(request);
+  session_->SetTable(table);
+  session_->SetKeyMapManager(std::make_shared<keymap::KeyMapManager>(config));
+  SessionTestPeer::Prepare(*session_, nullptr, "", "はんえい");
+  for (auto key : {commands::KeyEvent::SPACE, commands::KeyEvent::ENTER}) {
+    commands::Command command;
+    auto* input = command.mutable_input();
+    input->set_type(commands::Input::SEND_KEY);
+    input->mutable_key()->set_special_key(key);
+    ASSERT_TRUE(session_->SendKey(&command));
+    EXPECT_FALSE(command.output().has_callback());
+    SessionTestPeer::ExpectNoWorker(*session_);
+    if (key == commands::KeyEvent::SPACE) {
+      EXPECT_EQ(Shown(command), "反映");
+    } else {
+      EXPECT_EQ(command.output().result().value(), "反映");
+    }
+  }
 }
 
 TEST_F(AiHistoryTest, EscapeDropsPendingScores) {

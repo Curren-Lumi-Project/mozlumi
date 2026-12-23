@@ -33,6 +33,7 @@
 #include <QtWidgets>
 
 #include <array>
+#include <QLabel>
 
 #include <utility>
 
@@ -169,6 +170,9 @@ class QtWindowManager {
  private:
   void ApplyStyleToWidgets();
 
+  void UpdateBadge(const commands::RendererCommand& command, const Rect* list);
+  QWidget* badge_ = nullptr;
+  QLabel* badge_label_ = nullptr;
   QTableWidget *candidates_ = nullptr;
   QTableWidget *infolist_ = nullptr;
   CandidateTableDelegate *candidate_delegate_ = nullptr;

@@ -428,6 +428,15 @@ bool PosixZenzScorerServer::ServeOne(int timeout_msec,
     return false;
   }
 
+#if defined(__linux__)
+  ucred peer = {};
+  socklen_t length = sizeof(peer);
+  if (::getsockopt(client_fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) != 0 ||
+      length != sizeof(peer) || peer.uid != ::geteuid()) {
+    ::close(client_fd);
+    return true;
+  }
+#endif
   const bool result = HandleClient(client_fd, error);
   ::close(client_fd);
   return result;

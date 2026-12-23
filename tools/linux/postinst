@@ -1,0 +1,8 @@
+#!/bin/sh
+if [ "$1" = configure ]; then
+  /usr/lib/mozlumi/finish-upgrade || echo 'Mozlumi の切り替えには再ログインが必要です。' >&2
+  if [ -z "${MOZLUMI_GUI_UPDATE:-}" ]; then
+    echo 'Mozlumi の入力エンジンを切り替えるため、ログアウトして入り直してください。'
+  fi
+fi
+exit 0

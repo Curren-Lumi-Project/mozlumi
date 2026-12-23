@@ -7622,7 +7622,7 @@ bool Session::MaybeApplyZenzFeedbackLiveCorrection(
 bool Session::ForceZenzLiveCorrection(
     commands::Command* command, const bool bypass_automatic_feedback) {
   // Mozlumi: AI conversion is controlled by its own setting.
-  if (!context_->GetConfig().use_ai_conversion()) {
+  if (!context_->GetConfig().use_ai_conversion() || !HasZenzBackend()) {
     return DoNothing(command);
   }
   // The explicit conversion takes over the shared worker.
@@ -7731,7 +7731,7 @@ bool Session::MaybeScheduleZenzLiveCorrection(
     const bool bypass_automatic_feedback) {
   const config::Config& config = context_->GetConfig();
 
-  if (!forced && !config.use_zenz_live_correction()) {
+  if (!HasZenzBackend() || (!forced && !config.use_zenz_live_correction())) {
     return false;
   }
 
@@ -8142,7 +8142,7 @@ void Session::ClearConversionAiState() {
 void Session::MaybeScheduleAiCandidates(commands::Command* command) {
   ClearConversionAiState();
   const config::Config& config = context_->GetConfig();
-  if (!config.use_ai_conversion() ||
+  if (!config.use_ai_conversion() || !HasZenzBackend() ||
       context_->state() != ImeContext::CONVERSION ||
       context_->composer().GetInputFieldType() ==
           commands::Context::PASSWORD ||
@@ -8205,7 +8205,9 @@ void Session::MaybeScheduleAiCandidates(commands::Command* command) {
   request.reading_katakana = prompt_builder.HiraganaToKatakana(key);
   request.left_context = assembled_context.left.prompt_context;
   request.mozc_value = mozc_value;
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if (defined(__APPLE__) && !TARGET_OS_IPHONE) || \
+    (defined(_WIN32) && defined(_M_X64) && !defined(_M_ARM64EC)) || \
+    (defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS))
   request.use_spec_draft = true;
 #endif
   request.pipe_name = config.zenz_live_correction_pipe_name();
@@ -8769,7 +8771,7 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
   PendingAiRank prepared = std::move(pending_ai_rank_);
   ClearAiRank();
   const config::Config& config = context_->GetConfig();
-  if (!prepared.prepared ||
+  if (!prepared.prepared || !HasZenzBackend() ||
       !config.use_ai_conversion() || !config.ai_candidate_auto_first() ||
       config.ai_candidate_first() ||
       context_->state() != ImeContext::CONVERSION ||
@@ -8936,7 +8938,9 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
   request.generation = zenz_live_generation_;
   request.key = prepared.key;
   request.prompt = std::move(batch_prompt);
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if (defined(__APPLE__) && !TARGET_OS_IPHONE) || \
+    (defined(_WIN32) && defined(_M_X64) && !defined(_M_ARM64EC)) || \
+    (defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS))
   request.use_spec_score = true;
   // Only a whole-sentence pair belongs to the promotion decision. The
   // scorer can confirm a close call by grammar within this same request.
@@ -9563,7 +9567,8 @@ void Session::MaybeScheduleTypoZenz(commands::Command* command) {
   const config::Config& config = context_->GetConfig();
   // Build 89: the fixes of a conversion can be turned off
   // (use_typo_correction_conversion).
-  if (!config.use_ai_conversion() || !config.use_typing_correction() ||
+  if (!config.use_ai_conversion() || !HasZenzBackend() ||
+      !config.use_typing_correction() ||
       !config.use_typo_correction_conversion() ||
       context_->state() != ImeContext::CONVERSION ||
       HasVisibleZenzLiveCorrection() ||
@@ -9633,7 +9638,9 @@ void Session::MaybeScheduleTypoZenz(commands::Command* command) {
   request.generation = zenz_live_generation_;
   request.key = typed_key;
   request.prompt = zenz::EncodeZenzTypoBatchPrompt(prefix, forced);
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if (defined(__APPLE__) && !TARGET_OS_IPHONE) || \
+    (defined(_WIN32) && defined(_M_X64) && !defined(_M_ARM64EC)) || \
+    (defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS))
   request.use_spec_score = true;
 #endif
   request.reading_katakana = prompt_builder.HiraganaToKatakana(typed_key);
@@ -9766,6 +9773,11 @@ bool Session::ApplyTypoZenz(commands::Command* command) {
   return true;
 }
 
+bool Session::HasZenzBackend() const {
+  // An injected test backend is usable even without a platform transport.
+  return zenz_live_corrector_ != nullptr || IsZenzPlatformSupported();
+}
+
 ZenzLiveCorrector* Session::EnsureZenzLiveCorrector() {
   if (zenz_live_corrector_ == nullptr) {
     zenz_live_corrector_ =
@@ -9797,7 +9809,8 @@ void Session::MaybeWarmUpZenz(const commands::KeyEvent& key) {
   }
 
   const config::Config& config = context_->GetConfig();
-  if (!config.use_ai_conversion() || IsZenzClientDisabledForTest() ||
+  if (!config.use_ai_conversion() || !IsZenzPlatformSupported() ||
+      IsZenzClientDisabledForTest() ||
       key.input_style() == commands::KeyEvent::DIRECT_INPUT ||
       key.mode() == commands::HALF_ASCII ||
       key.mode() == commands::FULL_ASCII ||

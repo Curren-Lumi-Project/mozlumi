@@ -39,25 +39,30 @@ namespace {
 Rect GetWindowRectForMainWindowFromPreeditRectHorizontal(
     const Point& target_point, const Rect& preedit_rect,
     const Size& window_size, const Point& zero_point_offset,
-    const Rect& working_area) {
+    const Rect& working_area, bool prefer_above = false, int gap = 0) {
+  gap = std::max(0, gap);
   Rect window_rect(target_point, window_size);
   window_rect.origin.x -= zero_point_offset.x;
   window_rect.origin.y -= zero_point_offset.y;
-
-  // If monitor_rect has erroneous value, it returns window_rect.
   if (working_area.Height() == 0 || working_area.Width() == 0) {
+    window_rect.origin.y += gap;
     return window_rect;
   }
-
-  // If the working area below the preedit does not have enough vertical space
-  // to display the candidate window, put the candidate window above
-  // the preedit.
-  if (working_area.Bottom() < window_rect.Bottom()) {
-    window_rect.origin.y -= (window_rect.Height() + preedit_rect.Height());
-    // We add zero_point_offset.y twice to keep the same distance
-    // above the preedit_rect.
-    window_rect.origin.y += zero_point_offset.y * 2;
-  }
+  const int below_top = window_rect.Top();
+  const int above_top = below_top - window_rect.Height() -
+                        preedit_rect.Height() + zero_point_offset.y * 2;
+  const auto fits_below = [&](int g) {
+    return below_top + g + window_rect.Height() <= working_area.Bottom();
+  };
+  const auto fits_above = [&](int g) {
+    return working_area.Top() <= above_top - g;
+  };
+  // Drop the gap only when neither side has room for it.
+  if (!fits_below(gap) && !fits_above(gap)) gap = 0;
+  const bool place_above = prefer_above
+                               ? (fits_above(gap) || !fits_below(gap))
+                               : !fits_below(gap);
+  window_rect.origin.y = place_above ? above_top - gap : below_top + gap;
 
   if (working_area.Bottom() < window_rect.Bottom()) {
     window_rect.origin.y -= (window_rect.Bottom() - working_area.Bottom());
@@ -170,10 +175,17 @@ Rect WindowUtil::GetWindowRectForMainWindowFromTargetPoint(
   return window_rect;
 }
 
+int WindowUtil::CandidateWindowGap(int height, uint32_t percent,
+                                   int height_limit) {
+  const int line = std::max(0, std::min(height, height_limit));
+  return static_cast<int>(static_cast<int64_t>(line) *
+                          std::min<uint32_t>(percent, 100) / 100);
+}
+
 Rect WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
     const Point& target_point, const Rect& preedit_rect,
     const Size& window_size, const Point& zero_point_offset,
-    const Rect& working_area, bool vertical) {
+    const Rect& working_area, bool vertical, bool prefer_above, int gap) {
   if (vertical) {
     return GetWindowRectForMainWindowFromPreeditRectVertical(
         target_point, preedit_rect, window_size, zero_point_offset,
@@ -181,7 +193,8 @@ Rect WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
   }
 
   return GetWindowRectForMainWindowFromPreeditRectHorizontal(
-      target_point, preedit_rect, window_size, zero_point_offset, working_area);
+      target_point, preedit_rect, window_size, zero_point_offset, working_area,
+      prefer_above, gap);
 }
 
 Rect WindowUtil::GetIndicatorWindowRect(

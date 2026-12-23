@@ -219,6 +219,62 @@ TEST(ZenzNamedPipeClientTest, ImmediateFullResponseSucceeds) {
   EXPECT_EQ(response.debug, "test_backend");
 }
 
+#if defined(_M_X64) && !defined(_M_ARM64EC)
+TEST(ZenzNamedPipeClientTest, ExtensionsAndAuthenticatedLegacyRetry) {
+  for (bool score : {false, true}) {
+    const TestPipeName name = MakeTestPipeName();
+    HANDLE server = CreateServerPipe(name.wide);
+    ASSERT_NE(server, INVALID_HANDLE_VALUE);
+    std::thread worker([&] {
+      for (int pass = 0; pass < 2; ++pass) {
+        ASSERT_TRUE(ConnectServer(server));
+        ZenzWireRequestHeader header = {};
+        ASSERT_TRUE(ReadExact(server, &header, sizeof(header)));
+        EXPECT_EQ(header.kind, pass ? kZenzWireKindRequest :
+            score ? zenz::kZenzWireKindScore : zenz::kZenzWireKindDraft);
+        uint32_t extra = 0;
+        if (!pass) {
+          ASSERT_TRUE(ReadExact(server, &extra, sizeof(extra)));
+          EXPECT_EQ(extra, score ? 15000u : 5u);
+        }
+        std::string prompt(header.prompt_size, '\0');
+        ASSERT_TRUE(ReadExact(server, prompt.data(), header.prompt_size));
+        EXPECT_EQ(prompt, "prompt-data");
+        if (!pass && !score) {
+          std::string draft(5, '\0');
+          ASSERT_TRUE(ReadExact(server, draft.data(), 5));
+          EXPECT_EQ(draft, "draft");
+        }
+        const std::string debug = pass ? "legacy" : "bad_request_header";
+        ZenzWireResponseHeader reply = {};
+        reply.magic = kZenzWireMagic;
+        reply.version = kZenzWireVersion;
+        reply.kind = kZenzWireKindResponse;
+        reply.generation = header.generation;
+        reply.status = pass ? kZenzWireStatusOk : zenz::kZenzWireStatusError;
+        reply.debug_size = static_cast<uint32_t>(debug.size());
+        ASSERT_TRUE(WriteExact(server, &reply, sizeof(reply)));
+        ASSERT_TRUE(WriteExact(server, debug.data(), reply.debug_size));
+        ::FlushFileBuffers(server);
+        ::DisconnectNamedPipe(server);
+      }
+    });
+    auto request = MakeRequest(name, 124);
+    request.use_spec_score = score;
+    request.use_spec_draft = !score;
+    request.rank_threshold_1e4 = 15000;
+    request.mozc_value = "draft";
+    ZenzNamedPipeClient client(3000, &AllowSyntheticPipePeer);
+    const auto result = client.Convert(request);
+    EXPECT_TRUE(result.ok);
+    EXPECT_EQ(result.debug, "legacy");
+    if (!result.ok) ::CancelSynchronousIo(worker.native_handle());
+    worker.join();
+    ::CloseHandle(server);
+  }
+}
+#endif
+
 TEST(ZenzNamedPipeClientTest, MissingResponseHeaderTimesOut) {
   const TestPipeName name = MakeTestPipeName();
   HANDLE server = CreateServerPipe(name.wide);

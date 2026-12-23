@@ -47,10 +47,10 @@ class Packager:
     self.ibus_icons_dir = args.ibus_mozc_install_dir
     self.location_rules = {
         'ibus_mozc': args.ibus_mozc_path,
-        'mozkey.xml': os.path.join(args.ibus_component_dir, 'mozkey.xml'),
-        'mozc_server': os.path.join(args.mozc_dir, 'mozc_server'),
-        'mozc_tool': os.path.join(args.mozc_dir, 'mozc_tool'),
-        'mozc_renderer': os.path.join(args.mozc_dir, 'mozc_renderer'),
+        'mozlumi.xml': os.path.join(args.ibus_component_dir, 'mozlumi.xml'),
+        'mozc_server': os.path.join(args.mozc_dir, 'mozlumi_server'),
+        'mozc_tool': os.path.join(args.mozc_dir, 'mozlumi_tool'),
+        'mozc_renderer': os.path.join(args.mozc_dir, 'mozlumi_renderer'),
     }
 
   def PackageFiles(self, inputs: List[str], output: str) -> None:
@@ -99,9 +99,6 @@ class Packager:
     for icon in glob.glob(os.path.join(mozc_icons_dir, '*.png')):
       shutil.copy(icon, ibus_icons_dir)
 
-    # Rename mozc.png to product_icon.png in ibus_icons_dir.
-    shutil.move(os.path.join(ibus_icons_dir, 'mozc.png'),
-                os.path.join(ibus_icons_dir, 'product_icon.png'))
 
 
 def ParseArguments() -> argparse.Namespace:
@@ -109,20 +106,20 @@ def ParseArguments() -> argparse.Namespace:
   parser = argparse.ArgumentParser()
   parser.add_argument('--inputs', nargs='+')
   # For mozc_server, mozc_tool, mozc_renderer
-  parser.add_argument('--mozc_dir', default='/usr/lib/mozkey')
+  parser.add_argument('--mozc_dir', default='/usr/lib/mozlumi')
   # For icons
-  parser.add_argument('--mozc_icons_dir', default='/usr/share/icons/mozkey')
-  # For mozkey.xml
+  parser.add_argument('--mozc_icons_dir', default='/usr/share/icons/mozlumi')
+  # For mozlumi.xml
   parser.add_argument(
       '--ibus_component_dir', default='/usr/share/ibus/component'
   )
-  # For ibus-engine-mozc. It's not dir but a file path.
+  # Absolute path of the IBus engine executable.
   parser.add_argument(
-      '--ibus_mozc_path', default='/usr/lib/ibus-mozkey/ibus-engine-mozkey'
+      '--ibus_mozc_path', default='/usr/lib/ibus-mozlumi/ibus-engine-mozlumi'
   )
   # For ibus icons.
   parser.add_argument(
-      '--ibus_mozc_install_dir', default='/usr/share/ibus-mozkey'
+      '--ibus_mozc_install_dir', default='/usr/share/ibus-mozlumi'
   )
   parser.add_argument('--output')
   return parser.parse_args()

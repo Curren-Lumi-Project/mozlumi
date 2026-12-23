@@ -49,7 +49,7 @@ namespace ibus {
 namespace {
 
 // A key for MozcEngineProperty used by g_object_data.
-constexpr char kMozcEnginePropertyKey[] = "ibus-mozc-aux-data";
+constexpr char kMozcEnginePropertyKey[] = "ibus-mozlumi-aux-data";
 
 // Icon path for MozcTool
 constexpr char kMozcToolIconPath[] = "tool.png";
@@ -132,7 +132,13 @@ constexpr MozcEngineToolProperty kMozcEngineToolProperties[] = {
         "Tool.WordRegisterDialog",
         "word_register_dialog",
         "Add Word",
-        "word_register.png",
+        "dictionary.png",
+    },
+    {
+        "Tool.UpdateCheck",
+        "update_check",
+        "アップデートを確認",
+        nullptr,
     },
     {
         "Tool.AboutDialog",
@@ -140,7 +146,7 @@ constexpr MozcEngineToolProperty kMozcEngineToolProperties[] = {
 #ifdef GOOGLE_JAPANESE_INPUT_BUILD
         "About Mozc",
 #else  // GOOGLE_JAPANESE_INPUT_BUILD
-        "About Mozkey",
+        "About Mozlumi",
 #endif  // GOOGLE_JAPANESE_INPUT_BUILD
         nullptr,
     },
@@ -312,7 +318,7 @@ void PropertyHandler::AppendToolPropertyToPanel() {
 
   const std::string tool_label = translator_->MaybeTranslate("Tools");
   const std::string icon_path = GetIconPath(kMozcToolIconPath);
-  prop_mozc_tool_.Initialize("MozcTool", PROP_TYPE_MENU, tool_label, icon_path,
+  prop_mozc_tool_.Initialize("MozlumiTool", PROP_TYPE_MENU, tool_label, icon_path,
                              PROP_STATE_UNCHECKED, sub_prop_list.GetPropList());
 
   // Likewise, |prop_mozc_tool_| owns |sub_prop_list|. We have to sink

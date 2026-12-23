@@ -854,6 +854,16 @@ message Config {
   // so digits typed right after a conversion used to select a candidate.
   optional bool candidate_shortcut_only_after_move = 5014 [default = true];
 
+  // Candidate and suggestion windows in horizontal writing.
+  enum CandidateWindowPosition {
+    CANDIDATE_WINDOW_PREFER_BELOW = 0;
+    CANDIDATE_WINDOW_PREFER_ABOVE = 1;
+  }
+  optional CandidateWindowPosition candidate_window_position = 5016
+      [default = CANDIDATE_WINDOW_PREFER_BELOW];
+  // Percentage of the unpadded line height, clamped to [0, 100] at use.
+  optional uint32 candidate_window_gap_percent = 5017 [default = 0];
+
   enum WindowsImeIconStyle {
     WINDOWS_IME_ICON_DEFAULT = 0;
     WINDOWS_IME_ICON_MONOCHROME_BLACK = 1;

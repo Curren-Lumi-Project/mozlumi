@@ -18,7 +18,9 @@
 #include <vector>
 
 #include <arpa/inet.h>
+#if defined(__APPLE__)
 #include <crt_externs.h>
+#endif
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -534,7 +536,7 @@ bool LlamaServerProcess::Spawn(std::string* error) {
     *error = "guard_key_channel_nosigpipe_failed";
     return false;
   }
-#else
+#elif !defined(MSG_NOSIGNAL)
   ClosePipe(output_pipe);
   ClosePipe(lifetime_pipe);
   ClosePipe(startup_pipe);
@@ -600,11 +602,17 @@ bool LlamaServerProcess::Spawn(std::string* error) {
   if (result == 0) {
     // Pass the opt-in through the guard to this worker only.
     std::vector<char*> env;
+#if defined(__linux__)
+    // Do not inherit LLAMA_ARG_* overrides (including network options).
+    char path[] = "PATH=/usr/bin:/bin";
+    env.push_back(path);
+#else
     for (char** entry = *_NSGetEnviron(); *entry; ++entry) {
       if (std::string_view(*entry).find("MOZLUMI_SPEC_V1=") != 0) {
         env.push_back(*entry);
       }
     }
+#endif
     char spec[] = "MOZLUMI_SPEC_V1=1";
     env.push_back(spec);
     env.push_back(nullptr);
@@ -635,11 +643,16 @@ bool LlamaServerProcess::Spawn(std::string* error) {
   pid_ = guard_pid;
   lifetime_write_fd_ = lifetime_pipe[1];
   lifetime_pipe[1] = -1;
+#if defined(__linux__)
+  constexpr int send_flags = MSG_NOSIGNAL;
+#else
+  constexpr int send_flags = 0;
+#endif
   bool key_sent = true;
   size_t key_bytes = 0;
   while (key_bytes < api_key_.size()) {
     const ssize_t sent = ::send(key_channel[0],
-        api_key_.data() + key_bytes, api_key_.size() - key_bytes, 0);
+        api_key_.data() + key_bytes, api_key_.size() - key_bytes, send_flags);
     if (sent > 0) {
       key_bytes += static_cast<size_t>(sent);
     } else if (sent < 0 && errno == EINTR) {

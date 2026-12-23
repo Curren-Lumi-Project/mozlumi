@@ -1,6 +1,14 @@
 #include "session/zenz_client_factory.h"
 
 #include <atomic>
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+#include <cerrno>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <thread>
+#endif
+#include "zenz/zenz_cpu.h"
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -96,7 +104,32 @@ bool LaunchMacZenzScorer() {
   return true;
 }
 
-#endif  // __APPLE__ && TARGET_OS_OSX
+#elif defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+bool LaunchLinuxZenzScorer() {
+  static std::mutex mutex;
+  static pid_t child = -1;
+  const std::lock_guard<std::mutex> lock(mutex);
+  if (child > 0) {
+    int status;
+    pid_t result;
+    do {
+      result = waitpid(child, &status, WNOHANG);
+    } while (result < 0 && errno == EINTR);
+    if (result == 0) return true;
+    child = -1;
+  }
+  char path[] = "/usr/lib/mozlumi/mozc_zenz_scorer";
+  std::string converter = std::to_string(getpid());
+  char* args[] = {path, converter.data(), nullptr};
+  posix_spawn_file_actions_t actions;
+  if (posix_spawn_file_actions_init(&actions) != 0) return false;
+  // In particular, never keep the conversion server's IPC listener alive.
+  int rc = posix_spawn_file_actions_addclosefrom_np(&actions, 3);
+  if (!rc) rc = posix_spawn(&child, path, &actions, nullptr, args, environ);
+  posix_spawn_file_actions_destroy(&actions);
+  return rc == 0;
+}
+#endif  // desktop launcher
 
 }  // namespace
 
@@ -112,13 +145,25 @@ bool IsZenzClientDisabledForTest() {
   return g_zenz_client_disabled_for_test.load();
 }
 
+bool IsZenzPlatformSupported() {
+#if (defined(_WIN32) && defined(_M_X64) && !defined(_M_ARM64EC)) || \
+    (defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS))
+  return zenz::HasZenzCpu();
+#else
+  return true;
+#endif
+}
+
 std::unique_ptr<ZenzClient> CreateZenzClient() {
-  if (g_zenz_client_disabled_for_test.load()) {
+  if (!IsZenzPlatformSupported() || IsZenzClientDisabledForTest()) {
     return nullptr;
   }
 #if defined(__APPLE__) && TARGET_OS_OSX
   return std::make_unique<ZenzUnixSocketClient>(
       ::mozc::zenz::GetZenzUnixSocketPath(), &LaunchMacZenzScorer);
+#elif defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+  return std::make_unique<ZenzUnixSocketClient>(
+      ::mozc::zenz::GetZenzUnixSocketPath(), &LaunchLinuxZenzScorer);
 #else
   return std::make_unique<ZenzNamedPipeClient>();
 #endif  // __APPLE__ && TARGET_OS_OSX

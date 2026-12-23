@@ -1,0 +1,67 @@
+#!/usr/bin/python3 -I
+"""Retire only replaced Mozlumi processes, as the respective session owner."""
+import os
+from pathlib import Path
+import pwd
+import select
+import signal
+import subprocess
+import sys
+
+LIB = "/usr/lib/mozlumi/"
+
+
+def retire(pid, uid):
+    proc = Path("/proc") / str(pid)
+    handle = os.pidfd_open(pid)
+    try:
+        exe = os.readlink(proc / "exe")
+        if exe == LIB + "mozlumi_renderer (deleted)":
+            signal.pidfd_send_signal(handle, signal.SIGTERM)
+        elif exe == LIB + "mozlumi_server (deleted)":
+            env = {"PATH": "/usr/bin:/bin", "HOME": pwd.getpwuid(uid).pw_dir}
+            for item in (proc / "environ").read_bytes().split(b"\0"):
+                key, _, value = item.partition(b"=")
+                if key in (b"HOME", b"XDG_CONFIG_HOME", b"XDG_RUNTIME_DIR") and value.startswith(b"/"):
+                    env[os.fsdecode(key)] = os.fsdecode(value)
+            # SHUTDOWN performs Sync + Wait. Never signal the converter.
+            subprocess.run([LIB + "mozlumi_tool", "--mode=finish_upgrade",
+                            f"--upgrade_server_pid={pid}"], env=env,
+                           timeout=15, stdin=subprocess.DEVNULL)
+        else:
+            return
+        if not select.select([handle], [], [], 10)[0]:
+            print(f"Mozlumi: PID {pid} did not exit. Please log out.", file=sys.stderr)
+    finally:
+        os.close(handle)
+
+
+def main():
+    users = {}
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            uid = proc.stat().st_uid
+            if uid and (proc / "comm").read_text().strip() in ("mozlumi_server", "mozlumi_rendere", "mozlumi_renderer"):
+                users.setdefault(uid, []).append(int(proc.name))
+        except (OSError, UnicodeError):
+            continue
+    for uid, pids in users.items():
+        try:
+            account = pwd.getpwuid(uid)
+            subprocess.run(["/usr/lib/mozlumi/finish-upgrade", *map(str, pids)],
+                           user=uid, group=account.pw_gid, extra_groups=[], cwd="/",
+                           env={"PATH": "/usr/bin:/bin"}, timeout=55)
+        except (KeyError, OSError, subprocess.SubprocessError) as error:
+            print(error, file=sys.stderr)
+
+
+if os.geteuid() == 0:
+    main()
+else:
+    for pid in sys.argv[1:]:
+        try:
+            retire(int(pid), os.geteuid())
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+        except (OSError, subprocess.SubprocessError) as error:
+            print(error, file=sys.stderr)

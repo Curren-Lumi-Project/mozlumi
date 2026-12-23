@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for Mozlumi releases once a day
+PartOf=graphical-session.target
+
+[Timer]
+OnActiveSec=5min
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=graphical-session.target

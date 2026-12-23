@@ -38,6 +38,8 @@
 #include "absl/log/check.h"
 #include "base/coordinates.h"
 #include "client/client_interface.h"
+#include "config/config_handler.h"
+#include "protocol/config.pb.h"
 #include "protocol/candidate_window.pb.h"
 #include "protocol/commands.pb.h"
 #include "protocol/renderer_command.pb.h"
@@ -485,13 +487,21 @@ void WindowManager::UpdateLayout(const commands::RendererCommand& command) {
     // Vertical placement intentionally keeps LayoutManager's top-left target
     // so the first vertical candidate text can align with the segment top.
     Point new_target_point = target_point;
+    bool prefer_above = false;
+    int gap = 0;
     if (!vertical) {
       new_target_point.y = preedit_rect.Bottom();
+      const auto settings = config::ConfigHandler::GetSharedConfig();
+      prefer_above = settings->candidate_window_position() ==
+                     config::Config::CANDIDATE_WINDOW_PREFER_ABOVE;
+      gap = WindowUtil::CandidateWindowGap(
+          preedit_rect.Height(), settings->candidate_window_gap_percent(),
+          ::MulDiv(64, static_cast<int>(target_dpi), kDefaultDpi));
     }
     main_window_rect =
         WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
             new_target_point, placement_preedit_rect, main_window_size,
-            main_window_zero_point, working_area, vertical);
+            main_window_zero_point, working_area, vertical, prefer_above, gap);
   }
 
   RECT next_live_conversion_passive_suggestion_rect = {};

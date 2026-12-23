@@ -19,7 +19,7 @@
 
 - source-tree file: `x64/llama-server.exe`
 - PE: x64 / 0x8664
-- SHA256: `35B953C97F870CBD7426DC865783BE36090F841C273AE779BD098E9F080F3735`
+- SHA256: `CFACBC6B6793721DB9BB02DD8446A6E81A56766C5F53D0F5A9B4CC374D5038DF`
 
 ### ARM64
 
@@ -29,8 +29,8 @@
 
 ## Build provenance and compatibility
 
-- Windows x64 **rebuilt** isolated MSVC candidate SHA256: `35B953C97F870CBD7426DC865783BE36090F841C273AE779BD098E9F080F3735`. This is not a claim of binary identity with earlier unavailable experimental builds.
-- Windows x64 applies the tracked tokenizer compatibility patch and dual-liveness patch.
+- Windows x64 **rebuilt** isolated MSVC candidate SHA256: `CFACBC6B6793721DB9BB02DD8446A6E81A56766C5F53D0F5A9B4CC374D5038DF`. This is not a claim of binary identity with earlier unavailable experimental builds.
+- Windows x64 applies the tracked tokenizer, dual-liveness and spec_v1 patches. The x64 build uses LF sources. Its four patched file hashes in windows.x64 match macos. The shared Windows vocabulary hash above records the original ARM64 input.
 - Portable ARM64 candidate SHA256: `6BDE0FAF466261C8233298ECB2BDF01A78AAEBE9729C03BA4EA95F045F772737`.
 - Windows ARM64 applies the tracked tokenizer patch, but not the dual-liveness patch. Build on native ARM64 with ClangCL, `GGML_NATIVE=OFF`, and `GGML_CPU_ARM_ARCH=armv8-a`; audit normal and delay-load PE imports for OS/UCRT/VC runtime dependencies.
 - The upstream source must contain the verified chat-PEG parser security fix. Changes to patch scope, architecture or portability require review.

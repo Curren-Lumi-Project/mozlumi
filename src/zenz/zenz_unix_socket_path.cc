@@ -1,6 +1,7 @@
 #include "zenz/zenz_unix_socket_path.h"
 
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 
 #include "absl/strings/str_cat.h"
@@ -17,6 +18,10 @@ std::string GetZenzUnixSocketDirectory() {
 #if defined(_WIN32)
   return "";
 #else
+#if defined(__linux__) && !defined(__ANDROID__)
+  const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+  if (runtime && runtime[0] == '/') return absl::StrCat(runtime, "/mozlumi_zenz");
+#endif
   // Mozlumi: separate from Mozc/Mozkey so that both can run side by side.
   return absl::StrCat("/tmp/mozlumi_zenz_",
                       static_cast<uint64_t>(::geteuid()));

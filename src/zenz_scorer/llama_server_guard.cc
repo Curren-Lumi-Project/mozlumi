@@ -1,7 +1,9 @@
 // Dedicated owner of a single llama-server child.  The scorer is the only
 // writer of the lifetime pipe; EOF also works when the scorer is SIGKILLed.
-#if !defined(__APPLE__)
-#error "llama_server_guard is only supported on macOS"
+#if defined(__linux__)
+#include <sys/prctl.h>
+#elif !defined(__APPLE__)
+#error "llama_server_guard requires macOS or Linux"
 #endif
 
 #include <cerrno>
@@ -146,6 +148,7 @@ int MirrorWorkerExit(int status) {
   return 70;
 }
 
+#if defined(__APPLE__)
 // Move both ends out of the reserved descriptor range before adding spawn
 // mappings. Both are CLOEXEC by default, and the worker explicitly receives
 // only the read end.  Do not allow the worker to inherit the guard's writer.
@@ -168,7 +171,30 @@ bool CreateGuardLifetimePipe(int pipe_fds[2]) {
   return true;
 }
 
+#endif
+
 int RunGuard(const char* const* argv) {
+#if defined(__linux__)
+  // The guard has one thread. Block worker inheritance of the startup pipe
+  // and arrange kernel cleanup even when the guard itself is killed.
+  const pid_t guard = ::getpid();
+  const pid_t child_pid = ::fork();
+  if (child_pid == 0) {
+    ::close(kStartupFd);
+    ::close(kLifetimeFd);
+    if (::setpgid(0, 0) != 0 || ::prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 ||
+        ::getppid() != guard) {
+      ::_exit(126);
+    }
+    ::execv(argv[0], const_cast<char* const*>(argv));
+    ::_exit(127);
+  }
+  if (child_pid < 0) {
+    ReportStartup(false);
+    return 72;
+  }
+  ::setpgid(child_pid, child_pid);
+#else
   // The scorer's existing lifetime pipe is read by both guard (FD20) and
   // worker (FD23).  Only the scorer owns its write end.  A *separate* pipe
   // held open by guard supplies worker FD24.  Thus guard SIGKILL closes FD24's
@@ -243,12 +269,15 @@ int RunGuard(const char* const* argv) {
     ReportStartup(false);
     return 72;
   }
+#endif
   ReportStartup(true, child_pid);
 
   int status = 0;
   while (!g_stop_requested) {
     if (HasExited(child_pid, &status)) {
+#if defined(__APPLE__)
       ::close(guard_pipe[1]);
+#endif
       return MirrorWorkerExit(status);
     }
     pollfd descriptor = {};
@@ -263,7 +292,9 @@ int RunGuard(const char* const* argv) {
     }
   }
   StopChild(child_pid, &status);
+#if defined(__APPLE__)
   ::close(guard_pipe[1]);
+#endif
   ::close(kLifetimeFd);
   return 0;
 }
@@ -308,7 +339,17 @@ int main(int argc, char** argv) {
     ReportStartup(false);
     return 65;
   }
+#if defined(__linux__)
+  // /proc/<pid>/cmdline is readable by other users. The pinned server accepts
+  // the same ephemeral key via its private environment.
+  if (::setenv("LLAMA_API_KEY", key.c_str(), 1) != 0) {
+    ReportStartup(false);
+    return 66;
+  }
+  arguments.erase(arguments.begin() + key_index, arguments.begin() + key_index + 2);
+#else
   arguments[static_cast<size_t>(key_index + 1)] = std::move(key);
+#endif
   std::vector<const char*> worker_argv;
   worker_argv.reserve(arguments.size() + 1);
   for (std::string& argument : arguments) {

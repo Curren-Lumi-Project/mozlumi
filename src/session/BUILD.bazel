@@ -374,6 +374,7 @@ mozc_cc_library(
         "//renderer:conversion_status_indicator",
         "//transliteration",
         "//zenz:typo_batch",
+        "//zenz:cpu",
         "//zenz:unix_socket_path",
         "//zenz:wire_protocol",
         "@com_google_absl//absl/log",

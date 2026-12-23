@@ -39,7 +39,7 @@ namespace ibus {
 TEST(PathUtilTest, ValidateReturns) {
   const std::string& icon_path = GetIconPath("test.png");
   // Confirm that the returned string is not empty.
-  EXPECT_FALSE(icon_path.empty());
+  EXPECT_EQ(icon_path, "/usr/share/ibus-mozlumi/test.png");
   // Confirm that the end of the returned path equals to the icon file.
   const std::string kExpected = "/test.png";
   EXPECT_EQ(icon_path.substr(icon_path.size() - kExpected.size()), kExpected);

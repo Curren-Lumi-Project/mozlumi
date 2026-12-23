@@ -1,0 +1,81 @@
+name: Mozlumi Debian 13 amd64 prototype
+
+on:
+  push:
+    branches: [feat/v1.4.0]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  debian:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Fetch the Build 121 renderer for the negative control
+        uses: actions/checkout@v6
+        with:
+          ref: c464cf3ab00de04a973805238eb95d64d3c0ba32
+          path: before-badge
+          sparse-checkout: src/renderer/qt
+          persist-credentials: false
+      - name: Fetch Build 122 client for the restart negative control
+        uses: actions/checkout@v6
+        with:
+          ref: a781aee1d9a84353a24d6195bb445725e4d90b21
+          path: before-restart
+          sparse-checkout: src/renderer
+          persist-credentials: false
+      - name: Get Build 123 launcher for the slow-start control
+        uses: actions/checkout@v6
+        with:
+          ref: 3c3dfed406bc1951aa2213d8a4c789ae9a8db9bf
+          path: before-delay
+          sparse-checkout: src/renderer
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Prepare the same locked daily dictionary as macOS and Windows
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: utf-8
+        run: ./tools/dictionary/prepare_daily_dictionary.ps1 -BashPath /bin/bash
+      - name: Test and build in Debian 13
+        run: |
+          sha256sum -c tools/linux/daily.sha256
+          docker run --rm --platform linux/amd64 \
+            -v "$GITHUB_WORKSPACE:/work" -w /work debian:13 bash tools/linux/build_deb.sh
+      - name: Get the previous prototype for the upgrade check
+        uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51275763282
+          artifact-ids: 17641555013
+          merge-multiple: true
+          path: out/previous
+      - name: Install, check IBus and conversions, then remove in a new Debian 13
+        run: |
+          docker run --rm --platform linux/amd64 \
+            --init -v "$GITHUB_WORKSPACE/out:/out:ro" \
+            -v "$GITHUB_WORKSPACE/tools/linux:/work/tools/linux:ro" \
+            -v "$GITHUB_WORKSPACE/src/version.bzl:/work/src/version.bzl:ro" \
+            debian:13 bash /work/tools/linux/verify_deb.sh
+      - id: version
+        run: |
+          source tools/linux/version.sh
+          echo "artifact=${deb%.deb}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.version.outputs.artifact }}
+          path: |
+            out/${{ steps.version.outputs.artifact }}.deb
+            out/${{ steps.version.outputs.artifact }}.deb.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

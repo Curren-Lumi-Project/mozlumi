@@ -693,18 +693,7 @@ std::string BuildJsonBody(const LlamaHttpCompletionRequest& request,
                           int n_predict) {
   std::string body;
   if (!request.score_jobs.empty() || !request.draft.empty()) {
-    body = "{\"timeout_ms\":" + std::to_string(request.timeout_msec);
-    if (!request.draft.empty()) {
-      return body + ",\"prompt\":\"" + JsonEscapeUtf8(request.prompt) +
-             "\",\"draft\":\"" + JsonEscapeUtf8(request.draft) + "\"}";
-    }
-    body += ",\"jobs\":[";
-    for (const SpecScoreJob& job : request.score_jobs) {
-      if (body.back() != '[') body += ',';
-      body += "{\"prompt\":\"" + JsonEscapeUtf8(job.prompt) +
-              "\",\"forced\":\"" + JsonEscapeUtf8(job.forced) + "\"}";
-    }
-    return body + "]}";
+    return BuildSpecBody(request, JsonEscapeUtf8);
   }
   body.reserve(request.prompt.size() + 512);
   body += "{";

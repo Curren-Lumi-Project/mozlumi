@@ -1,0 +1,113 @@
+#!/usr/bin/python3 -I
+"""Polkit entry point. Never trust a checksum supplied by the caller alone."""
+import hashlib
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/root",
+       "DEBIAN_FRONTEND": "noninteractive", "MOZLUMI_GUI_UPDATE": "1"}
+BASE = "https://github.com/Curren-Lumi-Project/mozlumi/releases/download/"
+LIMIT = 512 * 1024 * 1024
+
+
+def official_checksum(name, version, build):
+    url = f"{BASE}v{version}-build{build}/{name}.sha256"
+    reply = subprocess.check_output(
+        ["/usr/bin/curl", "-q", "--fail", "--silent", "--location",
+         "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "4",
+         "--max-filesize", "4096", "--max-time", "45", url], env=ENV)
+    fields = reply.decode("ascii").split()
+    if len(fields) != 2 or fields[1] != name:
+        raise ValueError("invalid published checksum")
+    return fields[0].lower()
+
+
+def copy_archive(src, dest, uid, expected):
+    # Do not open a caller-selected path as root. Pass only the open output
+    # descriptor to a child that permanently drops privileges before reading.
+    with dest.open("xb") as target:
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.setgroups([])
+                os.setgid(pwd.getpwuid(uid).pw_gid)
+                os.setuid(uid)
+                os.chdir("/")
+                fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != uid or
+                        not 0 < info.st_size <= LIMIT):
+                    os._exit(1)
+                remaining = info.st_size
+                while remaining:
+                    block = os.read(fd, min(remaining, 65536))
+                    if not block:
+                        os._exit(1)
+                    target.write(block)
+                    remaining -= len(block)
+                target.flush()
+                os._exit(0)
+            except BaseException:
+                os._exit(1)
+        if os.waitpid(pid, 0)[1]:
+            raise ValueError("cannot copy archive")
+    with dest.open("rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != expected:
+            raise ValueError("SHA-256 mismatch")
+
+
+def query(*args):
+    return subprocess.check_output(args, env=ENV, text=True).strip()
+
+
+def install(archive, required):
+    def field(key):
+        return query("/usr/bin/dpkg-deb", "-f", str(archive), key)
+    if field("Package") != "ibus-mozlumi" or field("Architecture") != "amd64":
+        raise ValueError("wrong package or architecture")
+    if field("Version") != required:
+        raise ValueError("unexpected version")
+    installed = query("/usr/bin/dpkg-query", "-W", "-f=${Version}", "ibus-mozlumi")
+    if subprocess.call(["/usr/bin/dpkg", "--compare-versions", required, "gt", installed],
+                       env=ENV):
+        raise ValueError("version is not newer")
+    subprocess.run(["/usr/bin/apt-get", "-o", "DPkg::Lock::Timeout=60",
+                    "--no-remove", "--no-install-recommends", "-y", "install", str(archive)],
+                   cwd="/", env=ENV, check=True)
+    if query("/usr/bin/dpkg-query", "-W", "-f=${Status} ${Version}",
+             "ibus-mozlumi") != "install ok installed " + required:
+        raise ValueError("installation incomplete")
+
+
+def main():
+    if os.geteuid() != 0 or len(sys.argv) != 3:
+        return 2
+    uid = int(os.environ.get("PKEXEC_UID", os.environ.get("SUDO_UID", "0")))
+    src = Path(sys.argv[1])
+    match = re.fullmatch(r"Mozlumi_v([0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6})_build([0-9]{1,9})_linux_amd64\.deb",
+                         src.name)
+    if uid <= 0 or not src.is_absolute() or not match or not re.fullmatch("[a-f0-9]{64}", sys.argv[2]):
+        return 2
+    version, build = match.groups()
+    expected = official_checksum(src.name, version, build)
+    if expected != sys.argv[2]:
+        raise ValueError("published checksum mismatch")
+    with tempfile.TemporaryDirectory(prefix="mozlumi-", dir="/var/lib") as directory:
+        dest = Path(directory) / src.name
+        copy_archive(src, dest, uid, expected)
+        install(dest, version + "-" + build)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        sys.exit(1)

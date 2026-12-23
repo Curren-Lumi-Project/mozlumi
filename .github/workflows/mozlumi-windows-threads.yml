@@ -1,0 +1,122 @@
+name: Mozlumi Windows x64 isolated thread comparison
+on:
+  push:
+    branches: [feat/v1.4.0]
+    paths:
+      - tools/zenz_runtime/compare_windows.ps1
+      - tools/zenz_runtime/prepare_windows_bench.py
+      - .github/workflows/mozlumi-windows-threads.yml
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: windows-2022
+    timeout-minutes: 160
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Read Build 123 worker sources and runtime
+        uses: actions/checkout@v6
+        with:
+          ref: 3c3dfed406bc1951aa2213d8a4c789ae9a8db9bf
+          path: _before
+          persist-credentials: false
+          sparse-checkout: |
+            src/zenz_scorer
+            src/win32/installer/zenz_runtime/x64
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Prepare daily dictionary
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: "utf-8"
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\tools\dictionary\prepare_daily_dictionary.ps1
+
+      - name: Try to restore update_deps cache
+        uses: actions/cache@v5
+        with:
+          path: src/third_party_cache
+          key: mozlumi-update_deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/build_tools/update_deps.py') }}
+
+      - name: Install Dependencies
+        shell: cmd
+        working-directory: .\src
+        # This command uses src/third_party_cache as the download cache.
+        run: |
+          python build_tools/update_deps.py
+
+      - name: Check Clang and use Visual Studio 2022
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          $clang = '.\src\third_party\llvm\bin\clang-cl.exe'
+          if (-not (Test-Path -LiteralPath $clang -PathType Leaf)) {
+            throw 'clang-cl.exe was not found in src\third_party\llvm\bin.'
+          }
+          $clangVersion = & $clang --version
+          if ($LASTEXITCODE -ne 0 -or (($clangVersion -join ' ') -notmatch 'clang version 20\.')) {
+            throw "This workflow expects Clang 20 with Visual Studio 2022, got: $($clangVersion -join ' '). If LLVM was updated, switch the runner to windows-2025."
+          }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+            throw 'vswhere.exe was not found.'
+          }
+          $install = @(& $vswhere -latest -products '*' -version '[17.0,18.0)' -property installationPath)
+          if ($LASTEXITCODE -ne 0 -or $install.Count -ne 1 -or [string]::IsNullOrWhiteSpace($install[0])) {
+            throw 'Visual Studio 2022 was not found uniquely.'
+          }
+          $vc = Join-Path $install[0].Trim() 'VC'
+          if (-not (Test-Path -LiteralPath $vc -PathType Container)) {
+            throw "Visual Studio 2022 VC directory is missing: $vc"
+          }
+          "BAZEL_VC=$vc" | Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Clang:    $($clangVersion[0])"
+          Write-Host "BAZEL_VC: $vc"
+
+      - name: Measure isolated ABBA passes of x64 workers on the same machine
+        shell: powershell
+        env:
+          ANDROID_NDK_HOME: ""
+          MOZLUMI_COMPARE_BUILD: "125"
+        run: |
+          $check = 'tools/zenz_runtime/compare_windows.ps1'
+          $tokens = $parseErrors = $null
+          [void][Management.Automation.Language.Parser]::ParseFile((Resolve-Path $check).Path, [ref]$tokens, [ref]$parseErrors)
+          if ($parseErrors.Count) { throw $parseErrors[0] }
+          python tools/zenz_runtime/prepare_windows_bench.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dir = Join-Path $env:RUNNER_TEMP 'comparison'
+          $env:MOZLUMI_DISABLE_AI_CPU = '1'
+          $disabled = Start-Process "$dir\tools\125\scorer.exe" -PassThru
+          if (!$disabled.WaitForExit(4000) -or $disabled.ExitCode -ne 1) { throw 'Unsupported CPU gate failed' }
+          Remove-Item Env:MOZLUMI_DISABLE_AI_CPU
+          cd src
+          bazelisk clean
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cd ..
+          & "$dir\compare_windows.ps1"
+
+      - name: Keep only compiled tools and non-textual measurements
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-comparison-tools
+          path: |
+            ${{ runner.temp }}/comparison/tools/*/scorer.exe
+            ${{ runner.temp }}/comparison/tools/converter_main.exe
+            ${{ runner.temp }}/comparison/tools/mozc.data
+            ${{ runner.temp }}/comparison/tools/id.def
+            ${{ runner.temp }}/comparison/metrics.json
+            ${{ runner.temp }}/comparison/result.txt
+          retention-days: 7

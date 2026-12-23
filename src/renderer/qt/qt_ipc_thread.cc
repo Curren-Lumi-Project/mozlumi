@@ -33,6 +33,7 @@
 #include <utility>
 
 #include "absl/log/log.h"
+#include "ipc/named_event.h"
 #include "renderer/qt/qt_ipc_server.h"
 
 namespace mozc {
@@ -46,6 +47,10 @@ void QtIpcThread::run() {
     LOG(ERROR) << "cannot start server";
     return;
   }
+#if defined(__linux__) && !defined(__ANDROID__)
+  // The socket is listening and the UI callback is now connected.
+  NamedEventNotifier(ipc.GetServiceName()).Notify();
+#endif
   ipc.Loop();
 }
 

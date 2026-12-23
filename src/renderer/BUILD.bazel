@@ -50,7 +50,7 @@ package(default_visibility = ["//visibility:private"])
 mozc_cc_library(
     name = "renderer_client",
     srcs = ["renderer_client.cc"],
-    hdrs = ["renderer_client.h"],
+    hdrs = ["linux_renderer_restart.h", "renderer_client.h"],
     visibility = [
         "//gui:__subpackages__",
         "//mac:__pkg__",
@@ -254,6 +254,7 @@ mozc_cc_test(
     srcs = ["conversion_status_indicator_test.cc"],
     deps = [
         ":conversion_status_indicator",
+        ":window_util",
         "//base:coordinates",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",

@@ -364,6 +364,8 @@ mozc_cc_library(
         ":win32_renderer_util",
         "//base:coordinates",
         "//client:client_interface",
+        "//config:config_handler",
+        "//protocol:config_cc_proto",
         "//protocol:candidate_window_cc_proto",
         "//protocol:commands_cc_proto",
         "//protocol:renderer_cc_proto",

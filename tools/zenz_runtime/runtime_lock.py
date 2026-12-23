@@ -69,9 +69,13 @@ def read_lock(root: pathlib.Path) -> dict:
                 f"unexpected Windows {arch} path")
         require(asset["pe_machine"].lower() == machine.lower(), "invalid PE machine contract")
         require(bool(SHA.fullmatch(asset["sha256"])), f"invalid {arch} hash")
-        require(isinstance(asset["source_patches"], list) and
-                all(p in data["patches"] and p != "spec_v1" for p in asset["source_patches"]),
-                "unknown applied patch")
+        expected = data["macos"]["source_patches"] if arch == "x64" else ["tokenizer"]
+        require(asset["source_patches"] == expected, f"unexpected {arch} patches or order")
+        if arch == "x64":
+            for key in ("patched_vocab_sha256", "patched_main_sha256",
+                        "patched_server_sha256", "spec_header_sha256"):
+                require(asset.get(key, "").lower() == data["macos"][key].lower(),
+                        f"x64 patched source differs: {key}")
     require(data["windows"]["arm64"]["ggml_native"] is False and
             data["windows"]["arm64"]["ggml_cpu_arm_arch"] == "armv8-a",
             "ARM64 portability policy changed: requires separate review")

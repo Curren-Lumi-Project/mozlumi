@@ -158,6 +158,23 @@ void ExpectMozkeyProductDefaults(const Config& config) {
   EXPECT_EQ(config.suggestions_size(), 3);
 }
 
+TEST_F(ConfigHandlerTest, CandidateWindowPlacementRoundTrip) {
+  Config settings = ConfigHandler::GetProductDefaultConfig();
+  EXPECT_EQ(settings.candidate_window_position(),
+            Config::CANDIDATE_WINDOW_PREFER_BELOW);
+  EXPECT_EQ(settings.candidate_window_gap_percent(), 0u);
+  settings.set_candidate_window_position(Config::CANDIDATE_WINDOW_PREFER_ABOVE);
+  for (uint32_t gap : {0u, 25u, 37u, 50u, 100u, 0xffffffffu}) {
+    settings.set_candidate_window_gap_percent(gap);
+    ConfigHandler::SetConfig(settings);
+    ConfigHandler::Reload();
+    const auto saved = ConfigHandler::GetSharedConfig();
+    EXPECT_EQ(saved->candidate_window_position(),
+              Config::CANDIDATE_WINDOW_PREFER_ABOVE);
+    EXPECT_EQ(saved->candidate_window_gap_percent(), gap);
+  }
+}
+
 TEST_F(ConfigHandlerTest, SetConfig) {
   Config input;
   Config output;

@@ -69,7 +69,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: _mozlumi_ci
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            tools/zenz_runtime
           persist-credentials: false
 
       - name: Set up Python
@@ -218,12 +220,15 @@ jobs:
 
       - name: Build Mozlumi64.msi
         if: ${{ inputs.reuse_msi_run == '' }}
-        shell: cmd
+        shell: pwsh
         working-directory: .\src
         env:
           ANDROID_NDK_HOME: ""
         run: |
+          bazelisk clean
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           bazelisk build --config release_build package
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       # So that a long build is not lost when a later step fails. source.txt
       # records what it was built from, for reuse_msi_run.
@@ -296,12 +301,110 @@ jobs:
               -Source $source `
               -SummaryPath $env:GITHUB_STEP_SUMMARY
 
+      - name: Verify packed runtime and firewall actions
+        if: github.ref == 'refs/heads/feat/v1.4.0' && (steps.version.outputs.build == '124' || steps.version.outputs.build == '125')
+        shell: powershell
+        working-directory: src
+        run: |
+          bazelisk clean
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cd ..
+          $file = [string](Join-Path $env:RUNNER_TEMP 'mozlumi-raw\Mozlumi64.msi')
+          $target = Join-Path $env:RUNNER_TEMP 'offline-extract'
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/a `"$file`" /qn TARGETDIR=`"$target`""
+          if ($p.ExitCode) { throw "MSI extract failed $($p.ExitCode)" }
+          $lock = Get-Content src/zenz_runtime/llama_runtime.lock.json -Raw | ConvertFrom-Json
+          foreach ($name in 'llama-server.exe', $lock.model.file) {
+            $found = @(Get-ChildItem $target -Recurse -File -Filter $name)
+            if ($found.Count -ne 1) { throw "Missing or duplicate $name" }
+            $hash = (Get-FileHash $found[0].FullName).Hash
+            $expected = if ($name -eq 'llama-server.exe') { $lock.windows.x64.sha256 } else { $lock.model.sha256 }
+            if ($hash -ne $expected) { throw "Mismatch $name" }
+            Write-Host "Extracted $name $hash"
+          }
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $db = $installer.GetType().InvokeMember('OpenDatabase','InvokeMethod',$null,$installer,@($file,0))
+          foreach ($table in 'CustomAction','InstallExecuteSequence') {
+            $query = 'SELECT `Action` FROM `' + $table + '`'
+            $view = $db.GetType().InvokeMember('OpenView','InvokeMethod',$null,$db,@([string]$query))
+            $view.GetType().InvokeMember('Execute','InvokeMethod',$null,$view,@())
+            $names = while ($rec = $view.GetType().InvokeMember('Fetch','InvokeMethod',$null,$view,@())) {
+              $rec.GetType().InvokeMember('StringData','GetProperty',$null,$rec,@(1))
+            }
+            foreach ($action in 'InstallMozcFirewallRules','RemoveMozcFirewallRules','InstallMozcFirewallRulesRollback') {
+              if ($action -notin $names) { throw "Missing $action" }
+              Write-Host "$table $action"
+            }
+          }
+
       - name: Upload the MSI and its .sha256
         uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.version.outputs.name }}
           path: ${{ runner.temp }}/mozlumi-msi/
           if-no-files-found: error
+
+      - name: Read Build 123 worker sources and runtime
+        if: github.ref == 'refs/heads/feat/v1.4.0' && steps.version.outputs.build == '124' && (inputs.reuse_msi_run == '' || inputs.reuse_msi_run == '51297508174')
+        uses: actions/checkout@v6
+        with:
+          ref: 3c3dfed406bc1951aa2213d8a4c789ae9a8db9bf
+          path: _before
+          persist-credentials: false
+          sparse-checkout: |
+            src/zenz_scorer
+            src/win32/installer/zenz_runtime/x64
+
+      - name: Retrieve verified benchmark binaries for the same MSI source
+        if: github.ref == 'refs/heads/feat/v1.4.0' && inputs.reuse_msi_run == '51297508174'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ('${{ steps.version.outputs.commit }}' -ne '9c2b78edc9a96c03a77506b08701b2649ba2db5e') { throw "Incorrect source" }
+          $artifact = Join-Path $env:RUNNER_TEMP 'bench.zip'
+          cmd /c "gh api repos/Curren-Lumi-Project/mozlumi/actions/artifacts/17650584032/zip > `"$artifact`""
+          if ($LASTEXITCODE -or (Get-FileHash $artifact).Hash -ne '71501de789d426ea4f82c8257d8553509b2122e96ee0af8fac86c67df2cd94a4') { throw 'Incorrect comparison tools' }
+          $dest = Join-Path $env:RUNNER_TEMP 'checked-workers'
+          Expand-Archive $artifact $dest
+          "BENCH_REUSE=$dest" >> $env:GITHUB_ENV
+
+      - name: Alternate previous and current x64 workers on the same machine
+        if: github.ref == 'refs/heads/feat/v1.4.0' && steps.version.outputs.build == '124' && (inputs.reuse_msi_run == '' || inputs.reuse_msi_run == '51297508174')
+        shell: powershell
+        env:
+          ANDROID_NDK_HOME: ""
+        run: |
+          $check = '_mozlumi_ci/tools/zenz_runtime/compare_windows.ps1'
+          $tokens = $parseErrors = $null
+          [void][Management.Automation.Language.Parser]::ParseFile((Resolve-Path $check).Path, [ref]$tokens, [ref]$parseErrors)
+          if ($parseErrors.Count) { throw $parseErrors[0] }
+          python _mozlumi_ci/tools/zenz_runtime/prepare_windows_bench.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dir = Join-Path $env:RUNNER_TEMP 'comparison'
+          $env:MOZLUMI_DISABLE_AI_CPU = '1'
+          $disabled = Start-Process "$dir\tools\124\scorer.exe" -PassThru
+          if (!$disabled.WaitForExit(4000) -or $disabled.ExitCode -ne 1) { throw 'Unsupported CPU gate failed' }
+          Remove-Item Env:MOZLUMI_DISABLE_AI_CPU
+          cd src
+          bazelisk clean
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cd ..
+          & "$dir\compare_windows.ps1"
+
+      - name: Keep only compiled tools and non-textual measurements
+        if: always() && github.ref == 'refs/heads/feat/v1.4.0' && steps.version.outputs.build == '124' && (inputs.reuse_msi_run == '' || inputs.reuse_msi_run == '51297508174')
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-comparison-tools
+          path: |
+            ${{ runner.temp }}/comparison/tools/*/scorer.exe
+            ${{ runner.temp }}/comparison/tools/converter_main.exe
+            ${{ runner.temp }}/comparison/tools/mozc.data
+            ${{ runner.temp }}/comparison/tools/id.def
+            ${{ runner.temp }}/comparison/metrics.json
+            ${{ runner.temp }}/comparison/result.txt
+          retention-days: 7
 
       - name: Upload the unchecked MSI (only when a later step failed)
         if: ${{ failure() && inputs.reuse_msi_run == '' && steps.keep.outcome == 'success' }}
@@ -366,9 +469,12 @@ jobs:
           Write-Host "BAZEL_VC: $vc"
 
       - name: Run tests
-        shell: cmd
+        shell: pwsh
         working-directory: .\src
         env:
           ANDROID_NDK_HOME: ""
         run: |
+          bazelisk clean
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           bazelisk test ... -c dbg --build_tests_only
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

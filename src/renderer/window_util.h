@@ -70,10 +70,17 @@ class WindowUtil {
   // |working_area| is the available area in the current monitor.  If
   // caller fails to obtain |working_area|, set its width or height as
   // 0.  Then it doesn't care the monitor.
+  // Horizontal placement can prefer above and add clearance in display units.
+  // Vertical writing ignores both options.
   static Rect GetWindowRectForMainWindowFromTargetPointAndPreedit(
       const Point& target_point, const Rect& preedit_rect,
       const Size& window_size, const Point& zero_point_offset,
-      const Rect& working_area, bool vertical);
+      const Rect& working_area, bool vertical, bool prefer_above = false,
+      int gap = 0);
+
+  // Use the original line height. Windows supplies a DPI-scaled limit.
+  static int CandidateWindowGap(int height, uint32_t percent,
+                                int height_limit = 64);
 
   // Returns the input-mode indicator rectangle. The preferred placement keeps
   // |top_anchor_offset| aligned to the bottom-left of |target_rect|, preserving

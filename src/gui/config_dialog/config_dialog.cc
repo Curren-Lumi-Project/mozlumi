@@ -102,6 +102,7 @@
 #include "base/system_util.h"
 #include "client/client.h"
 #include "config/config_handler.h"
+#include "zenz/zenz_cpu.h"
 #include "gui/base/util.h"
 #include "gui/config_dialog/keymap_editor.h"
 #include "gui/config_dialog/roman_table_editor.h"
@@ -297,7 +298,7 @@ namespace mozc {
 namespace gui {
 
 namespace {
-#if defined(__APPLE__) || defined(_WIN32)
+#if defined(__APPLE__) || defined(_WIN32) || defined(__linux__)
 // Mozlumi: the updater (mac/updater/mozlumi_update.zsh,
 // win32/updater/mozlumi_update.ps1) skips the daily check while this file
 // exists.
@@ -362,6 +363,8 @@ QLabel *InsertDescriptionAfter(QCheckBox *check_box, const QString &text) {
   InsertWidgetAfter(check_box, label);
   return label;
 }
+QString StatusUiText(const char* english, const char* japanese);
+
 #ifdef _WIN32
 void NotifyDisplayAttributeUpdate();
 #endif  // _WIN32
@@ -775,8 +778,8 @@ ConfigDialog::ConfigDialog()
   QString ai_conversion_description = QString::fromUtf8(
       "変換候補に AI の候補を追加します。"
       "Option+Tab で AI 版に差し替えます。");
-#ifdef _WIN32
-  // Mozlumi: Option+Tab is Alt+Tab on Windows, which Windows takes for itself.
+#if defined(_WIN32) || defined(__linux__)
+  // Alt+Tab belongs to the desktop on Linux and Windows.
   // The keymaps also bind Ctrl+Tab, so show that key here.
   ai_conversion_description.replace(QStringLiteral("Option+Tab"),
                                     QStringLiteral("Ctrl+Tab"));
@@ -957,7 +960,7 @@ ConfigDialog::ConfigDialog()
 
   // Keep the user's choices when AI conversion or context ranking is inactive.
   const auto update_ai_options = [=, this] {
-    const bool ai = aiConversionCheckBox->isChecked();
+    const bool ai = aiConversionCheckBox->isEnabled() && aiConversionCheckBox->isChecked();
     // MaybeScheduleAiRank skips context ranking when AI always goes first.
     const bool rank = ai && !ai_candidate_first_checkbox_->isChecked();
     const bool strength = rank && ai_candidate_auto_first_checkbox_->isChecked();
@@ -1120,7 +1123,7 @@ ConfigDialog::ConfigDialog()
                      [this](bool) { UpdateTypoStrengthRowEnabled(); });
   }
 
-#if defined(__APPLE__) || defined(_WIN32)
+#if defined(__APPLE__) || defined(_WIN32) || defined(__linux__)
   // Mozlumi: daily update check, under its own "Update" heading in the
   // Privacy tab.
   update_check_checkbox_ = updateCheckCheckBox;
@@ -1263,6 +1266,23 @@ ConfigDialog::ConfigDialog()
       widget->hide();
     }
   }
+
+#if (defined(_WIN32) && defined(_M_X64) && !defined(_M_ARM64EC)) || \
+    (defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS))
+  if (!zenz::HasZenzCpu()) {
+    aiConversionCheckBox->setEnabled(false);
+    editZenzFeedbackButton->setEnabled(false);
+    ai_conversion_description_label->setText(
+        QStringLiteral("この PC の CPU では AI を使えません"));
+    update_ai_options();
+  }
+#endif
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+  incognitoModeMessage->setText(StatusUiText(
+      "Temporarily disable conversion personalization, history-based "
+      "suggestions and the user dictionary",
+      "変換の学習、履歴に基づくサジェスト、ユーザー辞書を一時的に無効にします"));
+#endif
 
   GuiUtil::ReplaceWidgetLabels(this);
 
@@ -1621,7 +1641,7 @@ bool ConfigDialog::Update() {
     SetUpdateCheckEnabled(update_check_checkbox_->isChecked());
   }
 #endif  // __APPLE__
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
   if (update_check_checkbox_ != nullptr) {
     SetUpdateCheckEnabled(update_check_checkbox_->isChecked());
   }
@@ -4770,6 +4790,62 @@ void ConfigDialog::UpdateConversionStatusPreview() {
 }
 
 void ConfigDialog::InitializeRendererAppearanceControls() {
+  const auto create_placement = [this](QWidget* parent) {
+    auto* panel = new QWidget(parent);
+    panel->setObjectName(QStringLiteral("candidatePlacementPanel"));
+    auto* form = new QFormLayout(panel);
+    form->setContentsMargins(24, 2, 24, 6);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+    auto* position = new QComboBox(panel);
+    position->setObjectName(QStringLiteral("candidateWindowPositionComboBox"));
+    position->addItem(StatusUiText("Prefer below (default)", "下を優先（初期設定）"),
+                      static_cast<int>(config::Config::CANDIDATE_WINDOW_PREFER_BELOW));
+    position->addItem(StatusUiText("Prefer above", "上を優先"),
+                      static_cast<int>(config::Config::CANDIDATE_WINDOW_PREFER_ABOVE));
+    form->addRow(StatusUiText("Candidate and suggestion position:",
+                              "候補と予測の窓の位置："), position);
+    auto* gap = new QComboBox(panel);
+    gap->setObjectName(QStringLiteral("candidateWindowGapComboBox"));
+    gap->addItem(StatusUiText("None (default)", "なし（初期設定）"), 0);
+    gap->addItem(StatusUiText("Quarter line", "4 分の 1 文字分"), 25);
+    gap->addItem(StatusUiText("Half line", "半文字分"), 50);
+    gap->addItem(StatusUiText("One line", "1 文字分"), 100);
+    form->addRow(StatusUiText("Gap from text:", "文字とのすき間："), gap);
+    auto* hint = new QLabel(panel);
+    hint->setObjectName(QStringLiteral("candidateWindowPositionHint"));
+    hint->setWordWrap(true);
+    // Keep QLabel's height-for-width policy so wrapped lines are not clipped.
+    hint->setContentsMargins(0, 2, 0, 3);
+    form->addRow(hint);
+    const auto refresh_hint = [position, hint] {
+      const bool above = position->currentData().toInt() ==
+                         config::Config::CANDIDATE_WINDOW_PREFER_ABOVE;
+      hint->setMinimumHeight(hint->fontMetrics().height() * (above ? 2 : 1) + 5);
+      hint->setText(above
+          ? StatusUiText("Show above the text whenever possible, otherwise below. "
+                         "The window may overlap text in some applications.",
+                         "入力中の文字の上に入るときは、いつも上に出します。"
+                         "入らないときだけ下に出します。アプリによっては、文字に重なることがあります。")
+          : StatusUiText("Show below the text unless there is only room above.",
+                         "ふだんは入力中の文字の下に出します。下に入らないときだけ上に出します。"));
+    };
+    refresh_hint();
+    connect(position, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this, refresh_hint] {
+              refresh_hint();
+              EnableApplyButton();
+            });
+    const auto edit_gap = [this] {
+      candidate_window_gap_edited_ = true;
+      EnableApplyButton();
+    };
+    connect(gap, QOverload<int>::of(&QComboBox::currentIndexChanged), this, edit_gap);
+    // Explicitly selecting the already displayed nearest preset counts as an edit.
+    connect(gap, QOverload<int>::of(&QComboBox::activated), this, edit_gap);
+    return panel;
+  };
+
   // The section title, reset button, and separator are shared by all
   // desktop platforms; the editor widgets below can remain renderer-specific.
   const auto create_appearance_header = [this](QWidget* parent) -> QWidget* {
@@ -4819,6 +4895,7 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
   layout->setContentsMargins(8, 4, 8, 6);
   layout->setSpacing(6);
   layout->addWidget(create_appearance_header(linux_group));
+  layout->addWidget(create_placement(linux_group));
   auto* linux_window_tabs = new QTabWidget(linux_group);
   linux_window_tabs->setObjectName(QStringLiteral("rendererWindowAppearanceTabs"));
   linux_window_tabs->setDocumentMode(true);
@@ -5256,7 +5333,6 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     }
   }
   update_previews();
-  return;
 #endif  // !defined(_WIN32) && !defined(__APPLE__)
 
   useDarkModeCandidateWindow->hide();
@@ -5520,7 +5596,15 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
   detail->setColumnStretch(1, 1);
   detail->setColumnStretch(3, 1);
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+  auto* status_area = new QScrollArea(linux_window_tabs);
+  status_area->setWidgetResizable(true);
+  status_area->setWidget(status_group);
+  linux_window_tabs->addTab(status_area, StatusUiText(
+      "Conversion status", "変換状態インジケータ"));
+#else
   inputAppearanceContentLayout->insertWidget(1, status_group);
+#endif
 
   QObject::connect(enabled, &QCheckBox::toggled, this, [this](bool) {
     UpdateConversionStatusPreview();
@@ -5561,6 +5645,9 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     EnableApplyButton();
   });
   UpdateConversionStatusPreview();
+#if !defined(_WIN32) && !defined(__APPLE__)
+  return;
+#endif
 
 
 #ifdef _WIN32
@@ -5959,6 +6046,7 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
   root_layout->setSpacing(0);
 
   root_layout->addWidget(create_appearance_header(group));
+  root_layout->addWidget(create_placement(group));
 
   QWidget* body = new QWidget(group);
   body->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -7184,7 +7272,7 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
     update_check_checkbox_->setChecked(IsUpdateCheckEnabled());
   }
 #endif  // __APPLE__
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
   if (update_check_checkbox_ != nullptr) {
     update_check_checkbox_->setChecked(IsUpdateCheckEnabled());
   }
@@ -7653,6 +7741,22 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
 
 void ConfigDialog::ConvertRendererAppearanceFromProto(
     const config::Config &config) {
+  SetComboCurrentData(FindComboBox(this, "candidateWindowPositionComboBox"),
+                      static_cast<int>(config.candidate_window_position()));
+  if (auto* gap = FindComboBox(this, "candidateWindowGapComboBox")) {
+    const QSignalBlocker block(gap);
+    const int value = static_cast<int>(
+        std::min<uint32_t>(100, config.candidate_window_gap_percent()));
+    int nearest = 0;
+    for (int i = 1; i < gap->count(); ++i) {
+      if (std::abs(value - gap->itemData(i).toInt()) <
+          std::abs(value - gap->itemData(nearest).toInt())) {
+        nearest = i;
+      }
+    }
+    gap->setCurrentIndex(nearest);
+    candidate_window_gap_edited_ = false;
+  }
 #if !defined(_WIN32) && !defined(__APPLE__)
   const int candidate_theme = config.has_candidate_window_color_theme()
       ? static_cast<int>(config.candidate_window_color_theme())
@@ -7729,7 +7833,6 @@ void ConfigDialog::ConvertRendererAppearanceFromProto(
       config.suggest_window_custom_color_palette());
   UpdateRendererAppearanceControls();
   RefreshLinuxAppearancePreviews(this, config);
-  return;
 #endif  // !defined(_WIN32) && !defined(__APPLE__)
 
   if (QCheckBox* check = findChild<QCheckBox*>("conversionStatusEnabledCheckBox"))
@@ -7772,6 +7875,9 @@ void ConfigDialog::ConvertRendererAppearanceFromProto(
   if (QSpinBox* spin = FindSpinBox(this, "conversionStatusGapSpinBox"))
     spin->setValue(static_cast<int>(status.gap()));
   UpdateConversionStatusPreview();
+#if !defined(_WIN32) && !defined(__APPLE__)
+  return;
+#endif
 
   const int candidate_color_theme =
       config.has_candidate_window_color_theme()
@@ -7922,6 +8028,14 @@ void ConfigDialog::ConvertRendererAppearanceFromProto(
 
 void ConfigDialog::ConvertRendererAppearanceToProto(
     config::Config *config) const {
+  config->set_candidate_window_position(
+      static_cast<config::Config::CandidateWindowPosition>(GetComboCurrentData(
+          FindComboBox(this, "candidateWindowPositionComboBox"), 0)));
+  // ConvertToProto starts with base_config_, preserving untouched custom gaps.
+  if (candidate_window_gap_edited_) {
+    config->set_candidate_window_gap_percent(
+        GetComboCurrentData(FindComboBox(this, "candidateWindowGapComboBox"), 0));
+  }
 #if !defined(_WIN32) && !defined(__APPLE__)
   const int candidate_theme = GetComboCurrentData(
       FindComboBox(this, "candidateWindowColorThemeComboBox"),
@@ -8022,7 +8136,6 @@ void ConfigDialog::ConvertRendererAppearanceToProto(
         this, QStringLiteral("suggestWindow"),
         config->mutable_suggest_window_custom_color_palette());
   }
-  return;
 #endif  // !defined(_WIN32) && !defined(__APPLE__)
 
   if (const QCheckBox* check = findChild<QCheckBox*>("conversionStatusEnabledCheckBox"))
@@ -8068,6 +8181,9 @@ void ConfigDialog::ConvertRendererAppearanceToProto(
     status->set_offset_y(spin->value());
   if (QSpinBox* spin = FindSpinBox(this, "conversionStatusGapSpinBox"))
     status->set_gap(static_cast<uint32_t>(spin->value()));
+#if !defined(_WIN32) && !defined(__APPLE__)
+  return;
+#endif
 
   const int candidate_color_theme = GetComboCurrentData(
       FindComboBox(this, "candidateWindowColorThemeComboBox"),
@@ -8237,6 +8353,9 @@ void ConfigDialog::ConvertRendererAppearanceToProto(
 }
 
 void ConfigDialog::ResetRendererAppearanceControls() {
+  candidate_window_gap_edited_ = true;
+  SetComboCurrentData(FindComboBox(this, "candidateWindowPositionComboBox"), 0);
+  SetComboCurrentData(FindComboBox(this, "candidateWindowGapComboBox"), 0);
   SetComboCurrentData(FindComboBox(this, "candidateWindowColorThemeComboBox"),
                       static_cast<int>(
                           config::Config::RENDERER_WINDOW_COLOR_AUTO));
@@ -8743,7 +8862,7 @@ void ConfigDialog::SelectZenzDeferredPresentationSetting(int state) {
 
 void ConfigDialog::SelectZenzFeedbackReuseSetting(int state) {
   const bool enabled =
-      aiConversionCheckBox->isChecked() && static_cast<bool>(state);
+      aiConversionCheckBox->isEnabled() && aiConversionCheckBox->isChecked() && static_cast<bool>(state);
 
   zenzFeedbackAutoBlockCheckBox->setEnabled(enabled);
   zenzFeedbackMinKeyLengthCheckBox->setEnabled(enabled);
@@ -8760,7 +8879,7 @@ void ConfigDialog::SelectZenzFeedbackReuseSetting(int state) {
 
 void ConfigDialog::SelectZenzFeedbackAutoBlockSetting(int state) {
   const bool enabled =
-      aiConversionCheckBox->isChecked() && zenzFeedbackReuseCheckBox->isChecked() &&
+      aiConversionCheckBox->isEnabled() && aiConversionCheckBox->isChecked() && zenzFeedbackReuseCheckBox->isChecked() &&
       static_cast<bool>(state);
 
   zenzFeedbackAutoBlockRejectThresholdLabel->setEnabled(enabled);
@@ -8771,7 +8890,7 @@ void ConfigDialog::SelectZenzFeedbackAutoBlockSetting(int state) {
 
 void ConfigDialog::SelectZenzRightContextSetting(int state) {
   const bool enabled =
-      aiConversionCheckBox->isChecked() && static_cast<bool>(state);
+      aiConversionCheckBox->isEnabled() && aiConversionCheckBox->isChecked() && static_cast<bool>(state);
 
   zenzLiveCorrectionRightContextLengthLabel->setEnabled(enabled);
   zenzLiveCorrectionRightContextLengthSpinBox->setEnabled(enabled);
@@ -8983,7 +9102,7 @@ void ConfigDialog::RecordCurrentStateAsApplied() {
     initial_update_check_enabled_ = update_check_checkbox_->isChecked();
   }
 #endif  // __APPLE__
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
   if (update_check_checkbox_ != nullptr) {
     initial_update_check_enabled_ = update_check_checkbox_->isChecked();
   }
@@ -9019,7 +9138,7 @@ bool ConfigDialog::IsModified() const {
     return true;
   }
 #endif  // __APPLE__
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
   if (update_check_checkbox_ != nullptr &&
       update_check_checkbox_->isChecked() != initial_update_check_enabled_) {
     return true;

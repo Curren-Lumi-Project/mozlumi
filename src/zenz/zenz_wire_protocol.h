@@ -18,7 +18,7 @@ inline constexpr uint16_t kZenzWireVersion = 1;
 inline constexpr uint16_t kZenzWireKindRequest = 1;
 inline constexpr uint16_t kZenzWireKindResponse = 2;
 
-// Unix-only extensions. Kind 1 and all responses keep their original layout.
+// Unix and Windows x64 extensions. Kind 1 and all responses keep their original layout.
 // Draft: header, uint32 draft byte count, prompt, draft.
 // Score: header, uint32 rank threshold (1/10000, zero for no pair), ZTB prompt.
 inline constexpr uint16_t kZenzWireKindDraft = 3;
