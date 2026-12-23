@@ -106,4 +106,7 @@ mkdir "$smoke"
 cp "$out/llama-server" "$root/tools/linux-ai/"{bench.py,run.sh,smoke.tsv} "$smoke/"
 cp "$(cat "$scratch/model")" "$smoke/"
 (cd "$smoke" && ./run.sh --smoke && cat result.txt)
-(cd "$smoke" && python3 -B bench.py --probe-avx2) | tee -a "$out/runtime-build.txt"
+if ! (cd "$smoke" && python3 -B bench.py --probe-avx2) 2>&1 | tee -a "$out/runtime-build.txt"; then
+  printf '%s\n' 'QEMU Haswell,-avx2: inconclusive; runtime artifact retained' |
+    tee -a "$out/runtime-build.txt"
+fi

@@ -32,7 +32,9 @@ INTERRUPTED = False
 
 
 class HttpError(RuntimeError):
-    pass
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.status = status
 
 
 class ServerExit(RuntimeError):
@@ -122,7 +124,7 @@ class Server:
                 "--host", "127.0.0.1", "--port", str(self.port), "--api-key", self.secret]
         env = {"PATH": "/usr/bin:/bin", "HOME": str(scratch), "TMPDIR": str(scratch),
                "XDG_CACHE_HOME": str(scratch), "XDG_CONFIG_HOME": str(scratch),
-               "XDG_DATA_HOME": str(scratch), "LC_ALL": "C.UTF-8"}
+               "XDG_DATA_HOME": str(scratch), "LC_ALL": "C.UTF-8", "MOZLUMI_SPEC_V1": "1"}
         parent = os.getpid()
         libc = ctypes.CDLL(None)
 
@@ -163,12 +165,18 @@ class Server:
         try:
             connection.request(method, path, body, headers)
             response = connection.getresponse()
-            raw = response.read(1_048_577)
             if response.status != 200:
-                raise HttpError(f"HTTP {response.status}")
+                raise HttpError(f"HTTP {response.status}", response.status)
+            raw = response.read(1_048_577)
             if len(raw) > 1_048_576:
-                raise HttpError("HTTP response exceeds 1 MiB")
-            return json.loads(raw)
+                raise HttpError("HTTP response exceeds 1 MiB", response.status)
+            try:
+                data = json.loads(raw)
+            except (ValueError, UnicodeError) as exc:
+                raise HttpError("Invalid JSON in HTTP response", response.status) from exc
+            if not isinstance(data, dict):
+                raise HttpError("Expected a JSON object in HTTP response", response.status)
+            return data
         finally:
             connection.close()
 
@@ -203,7 +211,7 @@ def generate(server, prompt, draft, budget):
     })
     content = response.get("content")
     if not isinstance(content, str):
-        raise HttpError("Missing spec-v1 generated text")
+        raise HttpError("Missing spec-v1 generated text", 200)
     end = min((i for i, char in enumerate(content)
                if char in "\r\n" or "\uee00" <= char <= "\uee0f"), default=len(content))
     return content[:end].strip(" \t\r\n\f\v")[:256]
@@ -216,25 +224,30 @@ def score(server, prefix, candidates, budget):
     })
     scores = response.get("results")
     if not isinstance(scores, list) or len(scores) != len(candidates):
-        raise HttpError("Unexpected spec-v1 score count")
-    if not all(s.get("ok") is True and isinstance(s.get("value"), str)
+        raise HttpError("Unexpected spec-v1 score count", 200)
+    if not all(isinstance(s, dict) and s.get("ok") is True and isinstance(s.get("value"), str)
                and all(isinstance(s.get(key), (float, int)) and math.isfinite(s[key])
                        for key in ("forced_logprob", "value_logprob")) for s in scores):
-        raise HttpError("Invalid spec-v1 score")
+        raise HttpError("Invalid spec-v1 score", 200)
     return scores
 
 
-def measure(case, request, continue_on_timeout):
+def measure(server, case, request, strict):
     check_interrupt()
+    server.ensure_running()
     start = time.perf_counter()
     try:
         result = {"response": request()}
-    except (TimeoutError, HttpError) as exc:
-        if not continue_on_timeout or (isinstance(exc, HttpError)
-                                       and str(exc) != "HTTP 408"):
+    except (HttpError, OSError, http.client.HTTPException) as exc:
+        server.ensure_running()
+        if strict:
             raise
-        result = {"timeout": str(exc)}
-    return {"case": case, "ms": (time.perf_counter() - start) * 1000, **result}
+        status = exc.status if isinstance(exc, HttpError) else None
+        kind = "timeout" if status == 408 or isinstance(exc, TimeoutError) else "error"
+        result = {"failure": {"kind": kind, "http_status": status, "message": str(exc)}}
+    elapsed = (time.perf_counter() - start) * 1000
+    server.ensure_running()
+    return {"case": case, "ms": elapsed, **result}
 
 
 def stats(rows):
@@ -243,7 +256,8 @@ def stats(rows):
             "median_ms": statistics.median(times),
             "p95_ms": times[math.ceil(len(times) * 0.95) - 1],
             "max_ms": times[-1], "over_1500_ms": sum(t > 1500 for t in times),
-            "timed_out": sum("timeout" in row for row in rows)}
+            "timed_out": sum(row.get("failure", {}).get("kind") == "timeout" for row in rows),
+            "errors": sum(row.get("failure", {}).get("kind") == "error" for row in rows)}
 
 
 def benchmark(threads, cases, scratch, smoke, production_budget):
@@ -256,25 +270,25 @@ def benchmark(threads, cases, scratch, smoke, production_budget):
             batches = {"generate": [], "rank_2": [], "typo_5": []}
             mismatches = []
             for case, prompt, draft, expected, alternate in cases:
-                row = measure(case, lambda: generate(server, prompt, draft, generation_ms),
-                              not smoke)
+                row = measure(server, case,
+                              lambda: generate(server, prompt, draft, generation_ms), smoke)
                 batches["generate"].append(row)
                 if row.get("response") != expected:
                     mismatches.append({"case": case, "mac": expected,
                                        "linux": row.get("response"),
-                                       **({"timeout": row["timeout"]} if "timeout" in row else {})})
+                                       **({"failure": row["failure"]} if "failure" in row else {})})
                 prefix, reading = prompt.split(READING)
                 prefix += READING
                 if alternate:
                     batches["rank_2"].append(measure(
-                        case, lambda: score(server, prefix,
-                                            [reading + draft, reading + alternate], score_ms),
-                        not smoke,
+                        server, case, lambda: score(server, prefix,
+                                                    [reading + draft, reading + alternate], score_ms),
+                        smoke,
                     ))
                 batches["typo_5"].append(measure(
-                    case, lambda: score(server, READING,
-                                        [r + OUTPUT for r in TYPO_READINGS], score_ms),
-                    not smoke,
+                    server, case, lambda: score(server, READING,
+                                                [r + OUTPUT for r in TYPO_READINGS], score_ms),
+                    smoke,
                 ))
             check_interrupt()
             return {
@@ -317,12 +331,13 @@ def save_result(results, scratch):
         lines.extend([
             f"{run['threads']} threads | ready {run['startup_ms']:.1f} ms | "
             f"RSS {run['rss_ready_kib'] / 1024:.1f} -> {run['rss_done_kib'] / 1024:.1f} MiB",
-            "phase       n    mean  median     P95     max   >1500 timeout",
+            "phase       n    mean  median     P95     max   >1500 timeout   error",
         ])
         for phase, s in run["stats"].items():
             lines.append(
                 f"{phase:9} {s['count']:3d} {s['mean_ms']:7.1f} {s['median_ms']:7.1f} "
-                f"{s['p95_ms']:7.1f} {s['max_ms']:7.1f} {s['over_1500_ms']:7d} {s['timed_out']:7d}"
+                f"{s['p95_ms']:7.1f} {s['max_ms']:7.1f} {s['over_1500_ms']:7d} "
+                f"{s['timed_out']:7d} {s['errors']:7d}"
             )
         if run["mac_matches"] is not None:
             lines.append(f"Mac spec-v1 exact matches: {run['mac_matches']}/170 "

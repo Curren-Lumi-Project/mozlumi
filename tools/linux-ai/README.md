@@ -13,8 +13,10 @@ process. It times the spec-v1 generate and score routes directly, without IME
 IPC or the scorer's legacy fallback. The default 2,000 ms spec-v1 deadline
 allows measuring responses over 1,500 ms. `./run.sh --production-budget` uses
 the nominal first-attempt budgets (1,000 ms for generation and about 700 ms
-for score). Timeouts are reported separately and included in elapsed time
-statistics.
+for score). The summary counts timeouts and other errors separately. Both are
+included in elapsed time statistics. The full benchmark records per-request
+HTTP status and elapsed time for failures and continues while the worker is
+running. The synthetic smoke test requires every request to succeed.
 
 The private benchmark uses the 170 Mac spec-v1 generation cases and the 77
 two-candidate ranking cases from the same evaluation. The typo measurement
