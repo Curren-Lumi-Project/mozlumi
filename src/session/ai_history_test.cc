@@ -395,10 +395,10 @@ TEST_F(AiHistoryTest, TypoConversionWithoutScorer) {
 }
 
 TEST_F(AiHistoryTest, NoScorerSkipsSpaceCallbackAndEnterWait) {
-  // On Linux even an imported config enabling AI must not schedule work.
+  // On unsupported CPUs even an imported AI setting must not schedule work.
   // On supported platforms check the normal AI-off path.
   auto config = config::ConfigHandler::GetProductDefaultConfig();
-  if (!IsZenzPlatformSupported()) EXPECT_FALSE(config.use_ai_conversion());
+  if (!IsZenzPlatformSupported()) EXPECT_TRUE(config.use_ai_conversion());
   config.set_use_ai_conversion(!IsZenzPlatformSupported());
   config.set_enter_commit_candidate(config::Config::ENTER_COMMIT_AFTER_AI);
   commands::Request request;

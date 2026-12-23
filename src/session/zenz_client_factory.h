@@ -21,8 +21,8 @@ bool IsZenzPlatformSupported();
 // Creates the platform transport used by ZenzLiveCorrector.
 //
 // This factory keeps Session independent from concrete IPC transports.  The
-// Windows uses the existing named-pipe client. macOS uses a local Unix-domain
-// socket client. Desktop Linux ships without a scorer and returns nullptr.
+// Windows client uses a named pipe. macOS and supported desktop Linux CPUs
+// use a local Unix-domain socket.
 std::unique_ptr<ZenzClient> CreateZenzClient();
 
 // For tests: while disabled, CreateZenzClient() returns nullptr (the AI
