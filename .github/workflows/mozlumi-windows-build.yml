@@ -297,12 +297,92 @@ jobs:
               -Source $source `
               -SummaryPath $env:GITHUB_STEP_SUMMARY
 
+      - name: Verify packed runtime and firewall actions
+        if: inputs.ref == 'feat/v1.4.0' && steps.version.outputs.build == '124'
+        shell: powershell
+        working-directory: src
+        run: |
+          bazelisk clean
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cd ..
+          $file = [string](Join-Path $env:RUNNER_TEMP 'mozlumi-raw\Mozlumi64.msi')
+          $target = Join-Path $env:RUNNER_TEMP 'offline-extract'
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/a `"$file`" /qn TARGETDIR=`"$target`""
+          if ($p.ExitCode) { throw "MSI extract failed $($p.ExitCode)" }
+          $lock = Get-Content src/zenz_runtime/llama_runtime.lock.json -Raw | ConvertFrom-Json
+          foreach ($name in 'llama-server.exe', $lock.model.file) {
+            $found = @(Get-ChildItem $target -Recurse -File -Filter $name)
+            if ($found.Count -ne 1) { throw "Missing or duplicate $name" }
+            $hash = (Get-FileHash $found[0].FullName).Hash
+            $expected = if ($name -eq 'llama-server.exe') { $lock.windows.x64.sha256 } else { $lock.model.sha256 }
+            if ($hash -ne $expected) { throw "Mismatch $name" }
+            Write-Host "Extracted $name $hash"
+          }
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $db = $installer.GetType().InvokeMember('OpenDatabase','InvokeMethod',$null,$installer,@($file,0))
+          foreach ($table in 'CustomAction','InstallExecuteSequence') {
+            $query = 'SELECT `Action` FROM `' + $table + '`'
+            $view = $db.GetType().InvokeMember('OpenView','InvokeMethod',$null,$db,@([string]$query))
+            $view.GetType().InvokeMember('Execute','InvokeMethod',$null,$view,@())
+            $names = while ($rec = $view.GetType().InvokeMember('Fetch','InvokeMethod',$null,$view,@())) {
+              $rec.GetType().InvokeMember('StringData','GetProperty',$null,$rec,@(1))
+            }
+            foreach ($action in 'InstallMozcFirewallRules','RemoveMozcFirewallRules','InstallMozcFirewallRulesRollback') {
+              if ($action -notin $names) { throw "Missing $action" }
+              Write-Host "$table $action"
+            }
+          }
+
       - name: Upload the MSI and its .sha256
         uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.version.outputs.name }}
           path: ${{ runner.temp }}/mozlumi-msi/
           if-no-files-found: error
+
+      - name: Read Build 123 worker sources and runtime
+        if: inputs.ref == 'feat/v1.4.0' && steps.version.outputs.build == '124' && inputs.reuse_msi_run == ''
+        uses: actions/checkout@v6
+        with:
+          ref: 3c3dfed406bc1951aa2213d8a4c789ae9a8db9bf
+          path: _before
+          persist-credentials: false
+          sparse-checkout: |
+            src/zenz_scorer
+            src/win32/installer/zenz_runtime/x64
+
+      - name: Alternate previous and current x64 workers on the same machine
+        if: inputs.ref == 'feat/v1.4.0' && steps.version.outputs.build == '124' && inputs.reuse_msi_run == ''
+        shell: powershell
+        env:
+          ANDROID_NDK_HOME: ""
+        run: |
+          python tools/zenz_runtime/prepare_windows_bench.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dir = Join-Path $env:RUNNER_TEMP 'comparison'
+          $env:MOZLUMI_DISABLE_AI_CPU = '1'
+          $disabled = Start-Process "$dir\tools\124\scorer.exe" -PassThru
+          if (!$disabled.WaitForExit(4000) -or $disabled.ExitCode -ne 1) { throw 'Unsupported CPU gate failed' }
+          Remove-Item Env:MOZLUMI_DISABLE_AI_CPU
+          cd src
+          bazelisk clean
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cd ..
+          & "$dir\compare_windows.ps1"
+
+      - name: Keep only compiled tools and non-textual measurements
+        if: always() && inputs.ref == 'feat/v1.4.0' && steps.version.outputs.build == '124' && inputs.reuse_msi_run == ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-comparison-tools
+          path: |
+            ${{ runner.temp }}/comparison/tools/*/scorer.exe
+            ${{ runner.temp }}/comparison/tools/converter_main.exe
+            ${{ runner.temp }}/comparison/tools/mozc.data
+            ${{ runner.temp }}/comparison/tools/id.def
+            ${{ runner.temp }}/comparison/metrics.json
+            ${{ runner.temp }}/comparison/result.txt
+          retention-days: 7
 
       - name: Upload the unchecked MSI (only when a later step failed)
         if: ${{ failure() && inputs.reuse_msi_run == '' && steps.keep.outcome == 'success' }}
