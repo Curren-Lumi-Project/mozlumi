@@ -286,23 +286,11 @@ bool FileExists(const std::wstring& path) {
 }
 
 #if defined(_M_X64) && !defined(_M_ARM64EC)
-int PhysicalThreadLimit() {
-  DWORD bytes = 0;
-  GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &bytes);
-  if (!bytes) return kDefaultThreads;
-  std::vector<BYTE> buf(bytes);
-  if (!GetLogicalProcessorInformationEx(RelationProcessorCore,
-          reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data()),
-          &bytes)) return kDefaultThreads;
-  int cores = 0;
-  for (DWORD i = 0; i < bytes && cores < 4;) {
-    const auto* entry = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(
-        buf.data() + i);
-    if (!entry->Size || entry->Size > bytes - i) break;
-    if (entry->Relationship == RelationProcessorCore) ++cores;
-    i += entry->Size;
-  }
-  return cores ? cores : kDefaultThreads;
+int LogicalThreadLimit() {
+  // Cap only the default. An explicit MOZC_ZENZ_THREADS still takes priority.
+  const DWORD logical = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+  return logical ? static_cast<int>(std::min<DWORD>(logical, kDefaultThreads))
+                 : kDefaultThreads;
 }
 
 // Environment blocks must be sorted, double-NUL terminated and must retain
@@ -360,7 +348,7 @@ Options LoadOptions() {
       kMaxCtx);
   options.threads = std::clamp(
 #if defined(_M_X64) && !defined(_M_ARM64EC)
-      GetEnvInt(L"MOZC_ZENZ_THREADS", PhysicalThreadLimit()),
+      GetEnvInt(L"MOZC_ZENZ_THREADS", LogicalThreadLimit()),
 #else
       GetEnvInt(L"MOZC_ZENZ_THREADS", kDefaultThreads),
 #endif
