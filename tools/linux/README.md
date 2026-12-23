@@ -15,8 +15,8 @@
 1. Artifact を展開し、同じディレクトリで次の2行を順に実行します。最初の行で OK が出た場合だけインストールします。
 
    ```sh
-   sha256sum -c Mozlumi_v1.4.0_build123_linux_amd64.deb.sha256
-   sudo apt install ./Mozlumi_v1.4.0_build123_linux_amd64.deb
+   sha256sum -c Mozlumi_v1.4.0_build124_linux_amd64.deb.sha256
+   sudo apt install ./Mozlumi_v1.4.0_build124_linux_amd64.deb
    ```
 
 2. ログインし直し、`ibus list-engine | grep mozlumi` で3つの名前を確認します。GNOME のキーボード設定で、日本語の入力ソースに「Mozlumi:あ」（`mozlumi-on`）を追加します。「Mozlumi」は通常の切り替え用、「Mozlumi:A_」は直接入力から始める項目です。

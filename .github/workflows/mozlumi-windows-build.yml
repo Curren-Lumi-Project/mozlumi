@@ -223,6 +223,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ""
         run: |
+          bazelisk clean || exit /b 1
           bazelisk build --config release_build package
 
       # So that a long build is not lost when a later step fails. source.txt
@@ -371,4 +372,5 @@ jobs:
         env:
           ANDROID_NDK_HOME: ""
         run: |
+          bazelisk clean || exit /b 1
           bazelisk test ... -c dbg --build_tests_only

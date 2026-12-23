@@ -161,8 +161,12 @@ jobs:
           $cache = [string](Join-Path $env:RUNNER_TEMP 'mozlumi-bazel-cache')
           $common = @("--disk_cache=$cache\disk", "--repository_cache=$cache\repo")
           if ($env:CHECK_COMMAND -eq 'test') {
+            & bazelisk clean
+            if ($LASTEXITCODE) { throw "clean failed" }
             & bazelisk test -c dbg @common --test_output=errors @targets
           } else {
+            & bazelisk clean
+            if ($LASTEXITCODE) { throw "clean failed" }
             & bazelisk build --config release_build @common @targets
           }
           if ($LASTEXITCODE -ne 0) {
