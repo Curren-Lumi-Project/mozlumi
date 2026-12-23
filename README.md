@@ -79,7 +79,7 @@ sudo apt install ./Mozlumi_linux_amd64.deb
 ```
 
 - 入れたあと、ログアウトして入り直してください。そのあと、GNOME の設定の「キーボード」で、入力ソースに日本語の「Mozlumi:あ」を追加します
-- 対象は Debian 13（amd64）の IBus です。動作を確認しているのは GNOME（Wayland）です。Ubuntu などほかの Linux では確認していません
+- 対象は Debian 13（amd64）の IBus です。動作を確認しているのは GNOME（Wayland）です。Ubuntu 26.04 LTS でも、入れて変換できることを確認しています。Ubuntu 24.04 LTS には、必要な部品（Qt）が古いため入りません。そのほかの Linux では確認していません
 - Debian の Mozc とは別に入ります。設定と学習データは `~/.config/mozlumi` にあり、アンインストールしても残ります
 - AI変換には、AVX2・FMA・F16C・BMI2・SSE4.2 に対応した CPU が必要です。対応していない PC では AI を使わずに変換し、設定に「この PC の CPU では AI を使えません」と出ます
 
@@ -204,7 +204,7 @@ sudo apt install ./Mozlumi_linux_amd64.deb
 ```
 
 - Log out and log in again after installing. Then add the Japanese input source 「Mozlumi:あ」 in Keyboard in the GNOME settings
-- For IBus on Debian 13 (amd64). Tested on GNOME (Wayland). Ubuntu and other Linux systems are not tested
+- For IBus on Debian 13 (amd64). Tested on GNOME (Wayland). Installing and converting were also checked on Ubuntu 26.04 LTS. It cannot be installed on Ubuntu 24.04 LTS, because its Qt is too old. Other Linux systems are not tested
 - Installed separately from Debian's Mozc. Settings and learning data are in `~/.config/mozlumi` and remain after uninstalling
 - AI conversion needs a CPU with AVX2, FMA, F16C, BMI2 and SSE4.2. On other PCs, Mozlumi converts without the AI, and the settings say 「この PC の CPU では AI を使えません」
 
