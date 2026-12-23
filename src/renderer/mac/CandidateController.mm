@@ -447,6 +447,8 @@ void CandidateController::AlignWindows() {
 
   const bool is_vertical = IsVerticalWriting(writing_direction_);
 
+  bool prefer_above = false;
+  int gap = 0;
   // Expand the placement obstacle to keep the candidate/suggestion window a
   // readable distance away from the composition.  Vertical writing can place
   // the window on either side, so use the same clearance on both sides.
@@ -454,6 +456,11 @@ void CandidateController::AlignWindows() {
     preedit_rect = WindowUtil::GetVerticalCandidatePlacementPreeditRectWithMargin(
         preedit_rect, kVerticalWindowMargin);
   } else {
+    const auto settings = config::ConfigHandler::GetSharedConfig();
+    prefer_above = settings->candidate_window_position() ==
+                   config::Config::CANDIDATE_WINDOW_PREFER_ABOVE;
+    gap = WindowUtil::CandidateWindowGap(
+        preedit_size.height, settings->candidate_window_gap_percent());
     // Preserve the historical horizontal-writing clearance.
     preedit_rect.DeflateRect(0, -kWindowMargin, 0, 0);  // (dx, dy, dw, dh)
   }
@@ -471,7 +478,7 @@ void CandidateController::AlignWindows() {
   const mozc::Point target_point(preedit_rect.Left(), preedit_rect.Bottom());
   const mozc::Rect candidate_rect = WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
       target_point, preedit_rect, candidate_window_->GetWindowSize(), candidate_zero_point,
-      display_rect, is_vertical);
+      display_rect, is_vertical, prefer_above, gap);
   candidate_rect_ = candidate_rect;
   has_candidate_rect_ = true;
   candidate_window_->MoveWindow(OriginPointInCocoaCoord(candidate_rect));

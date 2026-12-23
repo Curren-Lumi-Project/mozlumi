@@ -1,5 +1,6 @@
 #include "renderer/conversion_status_indicator.h"
 
+#include "renderer/window_util.h"
 #include "testing/gunit.h"
 
 namespace mozc::renderer {
@@ -246,6 +247,31 @@ TEST(ConversionStatusIndicatorTest, MisreadingCandidateStatus) {
                                   config.conversion_status_indicator_style()),
             0x3a7bd5u);
 }
+TEST(ConversionStatusIndicatorTest, AvoidsListAndTextOnEitherSide) {
+  const Rect screen(0, 0, 1000, 800);
+  config::Config::ConversionStatusIndicatorStyle style;
+  for (int y : {10, 400, 760}) {
+    const Rect line(400, y, 90, 24);
+    for (bool above : {false, true}) {
+      for (int gap : {0, 6, 12, 24}) {
+        const Rect list =
+            WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
+                Point(400, line.Bottom()), line, Size(240, 160), Point(12, 0),
+                screen, false, above, gap);
+        Rect badge;
+        ASSERT_TRUE(PlaceConversionStatusIndicator(
+            line, nullptr, &list, screen, Size(100, 24), false, style, &badge));
+        for (const Rect& obstacle : {line, list}) {
+          EXPECT_TRUE(badge.Right() <= obstacle.Left() ||
+                      obstacle.Right() <= badge.Left() ||
+                      badge.Bottom() <= obstacle.Top() ||
+                      obstacle.Bottom() <= badge.Top());
+        }
+      }
+    }
+  }
+}
+
 TEST(ConversionStatusIndicatorTest, AutoAboveCompositionWithoutRuby) {
   config::Config::ConversionStatusIndicatorStyle style;
   Rect result;

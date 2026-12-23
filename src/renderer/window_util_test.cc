@@ -31,11 +31,126 @@
 
 #include "renderer/window_util.h"
 
+#include <random>
+
 #include "base/coordinates.h"
 #include "testing/gunit.h"
 
 namespace mozc {
 namespace renderer {
+
+namespace {
+// Frozen Build 125 horizontal algorithm, kept independent of the new code.
+Rect LegacyHorizontal(
+    const Point& target_point, const Rect& preedit_rect,
+    const Size& window_size, const Point& zero_point_offset,
+    const Rect& working_area) {
+  Rect window_rect(target_point, window_size);
+  window_rect.origin.x -= zero_point_offset.x;
+  window_rect.origin.y -= zero_point_offset.y;
+
+  // If monitor_rect has erroneous value, it returns window_rect.
+  if (working_area.Height() == 0 || working_area.Width() == 0) {
+    return window_rect;
+  }
+
+  // If the working area below the preedit does not have enough vertical space
+  // to display the candidate window, put the candidate window above
+  // the preedit.
+  if (working_area.Bottom() < window_rect.Bottom()) {
+    window_rect.origin.y -= (window_rect.Height() + preedit_rect.Height());
+    // We add zero_point_offset.y twice to keep the same distance
+    // above the preedit_rect.
+    window_rect.origin.y += zero_point_offset.y * 2;
+  }
+
+  if (working_area.Bottom() < window_rect.Bottom()) {
+    window_rect.origin.y -= (window_rect.Bottom() - working_area.Bottom());
+  }
+
+  if (window_rect.Top() < working_area.Top()) {
+    window_rect.origin.y += (working_area.Top() - window_rect.Top());
+  }
+
+  if (working_area.Right() < window_rect.Right()) {
+    window_rect.origin.x -= (window_rect.Right() - working_area.Right());
+  }
+
+  if (window_rect.Left() < working_area.Left()) {
+    window_rect.origin.x += (working_area.Left() - window_rect.Left());
+  }
+
+  return window_rect;
+}
+
+TEST(WindowPlacementTest, DefaultMatchesLegacy) {
+  std::mt19937 rng(126);
+  auto pick = [&](int n) { return static_cast<int>(rng() % n); };
+  for (int i = 0; i < 100000; ++i) {
+    const Rect area(pick(4001) - 2000, pick(4001) - 2000,
+                    pick(3001), pick(2001));
+    const Rect line(area.Left() + pick(3200) - 100,
+                    area.Top() + pick(2200) - 100, pick(500), pick(400));
+    const Point point(line.Left(), line.Bottom());
+    const Size size(pick(1000), pick(1000));
+    const Point offset(pick(101) - 50, pick(101) - 50);
+    const Rect before = LegacyHorizontal(point, line, size, offset, area);
+    const Rect after = WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
+        point, line, size, offset, area, false);
+    ASSERT_EQ(after.Left(), before.Left()) << i;
+    ASSERT_EQ(after.Top(), before.Top()) << i;
+    ASSERT_EQ(after.Width(), before.Width());
+    ASSERT_EQ(after.Height(), before.Height());
+  }
+}
+
+TEST(WindowPlacementTest, PreferenceAndClearance) {
+  const Rect screen(-900, -800, 900, 800);
+  const auto place = [&](int top, int height, bool above, int gap) {
+    return WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
+        Point(-200, top + 20), Rect(-200, top, 50, 20), Size(250, height),
+        Point(0, 0), screen, false, above, gap);
+  };
+  for (int percent : {0, 25, 50, 100}) {
+    const int gap = WindowUtil::CandidateWindowGap(20, percent);
+    EXPECT_EQ(gap, percent / 5);
+    for (int n = 1; n <= 9; ++n) {
+      EXPECT_EQ(place(-115, n * 22, true, gap).Bottom(), -115 - gap);
+    }
+    EXPECT_EQ(place(-500, 100, false, gap).Top(), -480 + gap);
+    EXPECT_EQ(place(-780, 100, true, gap).Top(), -760 + gap);
+    EXPECT_EQ(place(-40, 100, false, gap).Bottom(), -40 - gap);
+    EXPECT_EQ(place(-500, 100, true, gap).Right(), 0);
+  }
+  EXPECT_EQ(place(-410, 385, true, 10).Bottom(), -410);
+  EXPECT_EQ(place(-410, 385, false, 10).Top(), -390);
+  EXPECT_EQ(place(-410, 900, true, 20).Top(), -800);
+  EXPECT_EQ(place(-300, 50, true, -10).Bottom(), -300);
+  EXPECT_EQ(place(-690, 100, true, 10).Top(), -800);
+  EXPECT_EQ(place(-691, 100, true, 10).Top(), -661);
+  EXPECT_EQ(WindowUtil::CandidateWindowGap(-1, 100), 0);
+  EXPECT_EQ(WindowUtil::CandidateWindowGap(1234, 0xffffffffu), 64);
+  EXPECT_EQ(WindowUtil::CandidateWindowGap(500, 50, 128), 64);
+  EXPECT_EQ(WindowUtil::CandidateWindowGap(19, 25), 4);
+}
+
+TEST(WindowPlacementTest, UnknownDisplayAndVertical) {
+  const auto place = [](Rect screen, bool vertical, bool above, int gap) {
+    return WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
+        Point(120, 80), Rect(120, 60, 15, 20), Size(100, 40),
+        Point(5, 3), screen, vertical, above, gap);
+  };
+  EXPECT_EQ(place(Rect(), false, true, 7).Top(), 84);
+  EXPECT_EQ(place(Rect(0, 0, 0, 90), false, true, 7).Left(), 115);
+  for (const Rect& screen : {Rect(), Rect(0, 0, 400, 300),
+                             Rect(80, 10, 250, 90)}) {
+    const Rect normal = place(screen, true, false, 0);
+    const Rect changed = place(screen, true, true, 64);
+    EXPECT_EQ(normal.Left(), changed.Left());
+    EXPECT_EQ(normal.Top(), changed.Top());
+  }
+}
+}  // namespace
 
 class WindowUtilTest : public testing::Test {
  public:

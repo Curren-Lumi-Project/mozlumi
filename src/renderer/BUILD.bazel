@@ -254,6 +254,7 @@ mozc_cc_test(
     srcs = ["conversion_status_indicator_test.cc"],
     deps = [
         ":conversion_status_indicator",
+        ":window_util",
         "//base:coordinates",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",

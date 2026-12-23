@@ -852,10 +852,15 @@ Point QtWindowManager::GetWindowPosition(
   const Rect monitor_rect = virtual_rect.GetMonitorRect();
   const Point offset_to_column1(kColumn0Width, 0);
 
+  const auto settings = config::ConfigHandler::GetSharedConfig();
+  const bool prefer_above = settings->candidate_window_position() ==
+                            config::Config::CANDIDATE_WINDOW_PREFER_ABOVE;
+  const int gap = WindowUtil::CandidateWindowGap(
+      preedit_rect.Height(), settings->candidate_window_gap_percent());
   const Rect adjusted_win_geometry =
       WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
           win_pos, preedit_rect, win_size, offset_to_column1, monitor_rect,
-          /* vertical */ false);  // Only support horizontal window yet.
+          /*vertical=*/false, prefer_above, gap);
   return adjusted_win_geometry.origin;
 }
 
