@@ -232,6 +232,7 @@ mozc_cc_library(
         "//base:thread",
         "//base:util",
         "//base:vlog",
+        "//base/strings:unicode",
         "//composer",
         "//converter:attribute",
         "//converter:connector",

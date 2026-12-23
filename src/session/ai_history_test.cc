@@ -187,6 +187,39 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
 
   enum class Pause { kNone, kBeforeAnswer, kBeforeRank };
 
+  // Exercise the product dictionary and the actual pre-Space suggestion list
+  // with a fresh profile. No conversion command or AI response is involved.
+  void ExpectSuggestion(const std::string& romaji, const std::string& reading,
+                        const std::string& expected) {
+    const auto config = config::ConfigHandler::GetProductDefaultConfig();
+    commands::Request request;
+    auto table = std::make_shared<composer::Table>();
+    ASSERT_TRUE(table->InitializeWithRequestAndConfig(request, config));
+    Session session(*engine_);
+    session.SetConfig(config);
+    session.SetRequest(request);
+    session.SetTable(table);
+    session.SetKeyMapManager(std::make_shared<keymap::KeyMapManager>(config));
+    commands::Command command;
+    for (const char c : romaji) {
+      command.Clear();
+      auto* input = command.mutable_input();
+      input->set_type(commands::Input::SEND_KEY);
+      auto* key = input->mutable_key();
+      key->set_activated(true);
+      key->set_mode(commands::HIRAGANA);
+      key->set_key_code(c);
+      ASSERT_TRUE(session.SendKey(&command));
+    }
+    ASSERT_EQ(Shown(command), reading);
+    for (const auto& candidate : command.output().candidate_window().candidate()) {
+      if (candidate.value() == expected) {
+        return;
+      }
+    }
+    FAIL() << "Missing suggestion for " << reading << ": " << expected;
+  }
+
   // Use a fresh composition and context for each conversion. Only the engine
   // and its isolated history survive between the two sessions.
   void Convert(const std::string& ai, const std::string& expected_initial,
@@ -297,6 +330,14 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
   bool ranked_ = false;
   bool same_word_ = false;
 };
+
+TEST_F(AiHistoryTest, SuggestsShiniseForRouhoBeforeSpace) {
+  ExpectSuggestion("rouho", "ろうほ", "老舗");
+}
+
+TEST_F(AiHistoryTest, SuggestsFunikiForFuinkiBeforeSpace) {
+  ExpectSuggestion("fuinki", "ふいんき", "雰囲気");
+}
 
 TEST_F(AiHistoryTest, EscapeDropsPendingScores) {
   ASSERT_NO_FATAL_FAILURE(Convert("反映", "反映"));
