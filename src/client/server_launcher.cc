@@ -79,7 +79,11 @@ constexpr uint32_t kTrial = 20;
 // Load special flags for server.
 // This should be enabled on debug build
 const std::string LoadServerFlags() {
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS)
+  constexpr char kServerFlagsFile[] = "mozlumi_server_flags.txt";
+#else
   constexpr char kServerFlagsFile[] = "mozc_server_flags.txt";
+#endif
   const std::string filename = FileUtil::JoinPath(
       SystemUtil::GetUserProfileDirectory(), kServerFlagsFile);
   std::string flags;

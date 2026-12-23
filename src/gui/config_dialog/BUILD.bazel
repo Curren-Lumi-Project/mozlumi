@@ -30,6 +30,7 @@
 load("@rules_python//python:defs.bzl", "py_test")
 load(
     "//:build_defs.bzl",
+    "mozc_cc_test",
     "mozc_infoplist_strings",
     "mozc_select",
 )
@@ -338,4 +339,21 @@ py_test(
         "@qt_mac//:qt_test_frameworks",
     ],
     target_compatible_with = ["@platforms//os:macos"],
+)
+
+mozc_cc_test(
+    name = "linux_config_dialog_test",
+    size = "small",
+    srcs = ["conversion_status_config_test.cc"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        ":config_dialog",
+        "//client",
+        "//client:client_interface",
+        "//client:client_mock",
+        "//config:config_handler",
+        "//protocol:config_cc_proto",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+    ] + mozc_select(oss_linux = ["@qt_linux//:qt_linux"]),
 )

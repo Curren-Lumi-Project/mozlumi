@@ -41,6 +41,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "base/const.h"
 #include "base/file_util.h"
 #include "base/strings/pfchar.h"
 #include "base/system_util.h"
@@ -50,7 +51,6 @@
 #include <wil/resource.h>
 #include <windows.h>
 
-#include "base/const.h"
 #include "base/win32/wide_char.h"
 #include "base/win32/win_util.h"
 #else  // _WIN32
@@ -390,7 +390,6 @@ bool Process::LaunchErrorMessageDialog(absl::string_view error_type) {
 #endif  // _WIN32
 
 #if defined(__linux__) && !defined(__ANDROID__)
-  constexpr char kMozcTool[] = "mozc_tool";
   const std::string arg =
       absl::StrCat("--mode=error_message_dialog --error_type=", error_type);
   size_t pid = 0;

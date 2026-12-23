@@ -150,8 +150,20 @@ TEST(MozcEngineTest, CanUseMozcCandidateWindowTest_X11) {
       enabled : True
     }
   )", {
-    {"MOZC_IBUS_CANDIDATE_WINDOW", "ibus"}
-  })) << "MOZC_IBUS_CANDIDATE_WINDOW=ibus is still supported.";
+    {"MOZLUMI_IBUS_CANDIDATE_WINDOW", "ibus"}
+  })) << "MOZLUMI_IBUS_CANDIDATE_WINDOW=ibus is still supported.";
+}
+
+TEST(MozcEngineTest, WaylandWithoutXDisplayUsesIBus) {
+  EXPECT_FALSE(CallCanUseMozcCandidateWindow(R"(
+    mozc_renderer {
+      enabled : True
+      compatible_wayland_desktop_names : ["GNOME"]
+    }
+  )", {
+    {"WAYLAND_DISPLAY", "wayland-0"},
+    {"XDG_CURRENT_DESKTOP", "GNOME"}
+  }));
 }
 
 TEST(MozcEngineTest, CanUseMozcCandidateWindowTest_Wayland) {
@@ -161,6 +173,7 @@ TEST(MozcEngineTest, CanUseMozcCandidateWindowTest_Wayland) {
     }
   )", {
     {"WAYLAND_DISPLAY", "wayland-0"},
+    {"DISPLAY", ":0"},
   }));
 
   EXPECT_FALSE(CallCanUseMozcCandidateWindow(R"(
@@ -170,6 +183,7 @@ TEST(MozcEngineTest, CanUseMozcCandidateWindowTest_Wayland) {
     }
   )", {
     {"WAYLAND_DISPLAY", "wayland-0"},
+    {"DISPLAY", ":0"},
     {"XDG_CURRENT_DESKTOP", "GNOME"}
   }));
 
@@ -180,6 +194,7 @@ TEST(MozcEngineTest, CanUseMozcCandidateWindowTest_Wayland) {
     }
   )", {
     {"WAYLAND_DISPLAY", "wayland-0"},
+    {"DISPLAY", ":0"},
     {"XDG_CURRENT_DESKTOP", "GNOME"}
   }));
 
@@ -190,6 +205,7 @@ TEST(MozcEngineTest, CanUseMozcCandidateWindowTest_Wayland) {
     }
   )", {
     {"WAYLAND_DISPLAY", "wayland-0"},
+    {"DISPLAY", ":0"},
     {"XDG_CURRENT_DESKTOP", "KDE:GNOME"}
   }));
 
@@ -200,6 +216,7 @@ TEST(MozcEngineTest, CanUseMozcCandidateWindowTest_Wayland) {
     }
   )", {
     {"WAYLAND_DISPLAY", "wayland-0"},
+    {"DISPLAY", ":0"},
     {"XDG_CURRENT_DESKTOP", "KDE"}
   }));
 
@@ -210,6 +227,7 @@ TEST(MozcEngineTest, CanUseMozcCandidateWindowTest_Wayland) {
     }
   )", {
     {"WAYLAND_DISPLAY", "wayland-0"},
+    {"DISPLAY", ":0"},
   }));
 
   EXPECT_TRUE(CallCanUseMozcCandidateWindow(R"(
@@ -219,6 +237,7 @@ TEST(MozcEngineTest, CanUseMozcCandidateWindowTest_Wayland) {
     }
   )", {
     {"WAYLAND_DISPLAY", "wayland-0"},
+    {"DISPLAY", ":0"},
     {"XDG_CURRENT_DESKTOP", "KDE"}
   }));
 }

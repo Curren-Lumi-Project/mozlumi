@@ -45,6 +45,7 @@ load(
     "LINUX_MOZC_SERVER_DIR",
 )
 load("//build_tools:embed_file.bzl", "mozc_embed_file")
+load("//:version.bzl", "MOZKEY_RELEASE_VERSION", "MOZLUMI_BUILD")
 
 package(default_visibility = ["//visibility:private"])
 
@@ -55,18 +56,28 @@ mozc_py_binary(
     srcs = ["gen_mozc_xml.py"],
 )
 
+# XML, path and translation tests need no running IBus or Linux libraries.
+# macOS can also compile the probe, but only Debian runs it.
+_IBUS_TEST_HOSTS = select({
+    "@platforms//os:linux": [],
+    "@platforms//os:macos": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+_IBUS_GENERATOR_ARGS = [
+    "LANG=C",
+    "$(location :gen_mozc_xml_main)",
+    "--branding=Mozlumi",
+    "--version=%s.%d" % (MOZKEY_RELEASE_VERSION, MOZLUMI_BUILD),
+    "--server_dir=" + LINUX_MOZC_SERVER_DIR,
+    "--ibus_mozc_path=" + IBUS_MOZC_PATH,
+    "--ibus_mozc_icon_path=" + IBUS_MOZC_ICON_PATH,
+]
+
 genrule(
     name = "gen_mozc_xml",
-    outs = ["mozkey.xml"],
-    cmd = " ".join([
-        "LANG=C",
-        "$(location :gen_mozc_xml_main)",
-        "--branding=Mozkey",
-        "--server_dir=" + LINUX_MOZC_SERVER_DIR,
-        "--ibus_mozc_path=" + IBUS_MOZC_PATH,
-        "--ibus_mozc_icon_path=" + IBUS_MOZC_ICON_PATH,
-        "> $@",
-    ]),
+    outs = ["mozlumi.xml"],
+    cmd = " ".join(_IBUS_GENERATOR_ARGS + ["> $@"]),
     tools = [":gen_mozc_xml_main"],
     visibility = ["//unix:__subpackages__"],
 )
@@ -74,16 +85,7 @@ genrule(
 genrule(
     name = "gen_main_h",
     outs = ["main.h"],
-    cmd = " ".join([
-        "LANG=C",
-        "$(location :gen_mozc_xml_main)",
-        "--branding=Mozkey",
-        "--output_cpp",
-        "--server_dir=" + LINUX_MOZC_SERVER_DIR,
-        "--ibus_mozc_path=" + IBUS_MOZC_PATH,
-        "--ibus_mozc_icon_path=" + IBUS_MOZC_ICON_PATH,
-        "> $@",
-    ]),
+    cmd = " ".join(_IBUS_GENERATOR_ARGS + ["--output_cpp", "> $@"]),
     tools = [":gen_mozc_xml_main"],
 )
 
@@ -164,7 +166,7 @@ mozc_cc_test(
         "message_translator_test.cc",
         "path_util_test.cc",
     ],
-    target_compatible_with = ["@platforms//os:linux"],
+    target_compatible_with = _IBUS_TEST_HOSTS,
     deps = [
         ":ibus_utils",
         "//testing:gunit_main",
@@ -300,11 +302,12 @@ mozc_cc_test(
     name = "ibus_config_test",
     size = "small",
     srcs = ["ibus_config_test.cc"],
-    target_compatible_with = ["@platforms//os:linux"],
+    target_compatible_with = _IBUS_TEST_HOSTS,
     deps = [
         ":ibus_config",
         ":ibus_config_cc_proto",
         "//testing:gunit_main",
+        "//testing:mozctest",
     ],
 )
 
@@ -328,7 +331,6 @@ mozc_cc_binary(
         ":ibus_mozc_lib",
         ":ibus_utils",
         "//base:init_mozc",
-        "//base:version",
         "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/log:check",
         "@com_google_absl//absl/strings",
@@ -414,5 +416,20 @@ mozc_cc_test(
         "//protocol:renderer_cc_proto",
         "//renderer:renderer_mock",
         "//testing:gunit_main",
+    ],
+)
+
+# Executed against the installed server in a clean Debian container only.
+mozc_cc_binary(
+    name = "installed_server_probe",
+    testonly = True,
+    srcs = ["installed_server_probe.cc"],
+    tags = ["manual"],
+    target_compatible_with = _IBUS_TEST_HOSTS,
+    deps = [
+        "//base:init_mozc",
+        "//base:system_util",
+        "//client",
+        "//protocol:commands_cc_proto",
     ],
 )

@@ -314,6 +314,10 @@ void ApplyMozkeyProductDefaults(Config* config) {
     config->set_direct_commit_key(kMozkeyDefaultDirectCommitKey);
   }
   config->set_use_zenz_live_correction(false);
+  if constexpr (port::IsLinux()) {
+    // Desktop Linux packages only the dictionary and local typo correction.
+    config->set_use_ai_conversion(false);
+  }
   if (!config->has_use_zenz_strict_reading_preservation()) {
     config->set_use_zenz_strict_reading_preservation(false);
   }

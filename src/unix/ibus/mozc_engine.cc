@@ -70,7 +70,7 @@
 #include "unix/ibus/surrounding_text_util.h"
 
 ABSL_FLAG(bool, use_mozc_renderer, true,
-          "The engine tries to use mozc_renderer if available.");
+          "Use the Mozlumi Qt candidate window when available.");
 
 namespace mozc {
 namespace ibus {
@@ -214,17 +214,17 @@ bool UseMozcCandidateWindow(const IbusConfig& ibus_config) {
     return false;
   }
 
-  const std::string renderer_path =
-      FileUtil::JoinPath(SystemUtil::GetServerDirectory(), "mozc_renderer");
+  const std::string renderer_path = SystemUtil::GetRendererPath();
   if (absl::Status s = FileUtil::FileExists(renderer_path); !s.ok()) {
     LOG(ERROR) << s;
     return false;
   }
 
   absl::flat_hash_map<std::string, std::string> env;
-  UpdateEnvironMap(env, "MOZC_IBUS_CANDIDATE_WINDOW");
+  UpdateEnvironMap(env, "MOZLUMI_IBUS_CANDIDATE_WINDOW");
   UpdateEnvironMap(env, "XDG_CURRENT_DESKTOP");
   UpdateEnvironMap(env, "WAYLAND_DISPLAY");
+  UpdateEnvironMap(env, "DISPLAY");
 
   return CanUseMozcCandidateWindow(ibus_config, env);
 }
@@ -690,7 +690,7 @@ bool CanUseMozcCandidateWindow(
   }
 
   const std::optional<absl::string_view> env_candidate_window =
-      GetMapValue(env, "MOZC_IBUS_CANDIDATE_WINDOW");
+      GetMapValue(env, "MOZLUMI_IBUS_CANDIDATE_WINDOW");
   if (env_candidate_window.has_value() &&
       env_candidate_window.value() == "ibus") {
     return false;
@@ -698,6 +698,12 @@ bool CanUseMozcCandidateWindow(
 
   if (!IsWaylandSession(env)) {
     return true;
+  }
+
+  // The Qt renderer forces xcb for cursor-relative positioning. Without
+  // XWayland, let the desktop draw the IBus lookup table instead.
+  if (GetMapValue(env, "DISPLAY").value_or("").empty()) {
+    return false;
   }
 
   const std::vector<std::string> current_desktops = GetCurrentDesktops(env);

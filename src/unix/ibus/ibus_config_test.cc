@@ -32,16 +32,36 @@
 #include <string>
 
 #include "testing/gunit.h"
+#include "testing/mozctest.h"
 #include "unix/ibus/ibus_config.pb.h"
 
 namespace mozc {
 namespace ibus {
 
+class IbusProfileTest : public testing::TestWithTempUserProfile {};
+
+TEST_F(IbusProfileTest, FirstLaunchUsesMozlumiEngines) {
+  IbusConfig config;
+  ASSERT_TRUE(config.Initialize());
+  const auto& engines = config.GetConfig().engines();
+  ASSERT_EQ(engines.size(), 3);
+  EXPECT_EQ(engines[0].name(), "mozlumi-jp");
+  EXPECT_EQ(engines[0].longname(), "Mozlumi");
+  EXPECT_EQ(engines[1].name(), "mozlumi-on");
+  EXPECT_EQ(engines[1].longname(), "Mozlumi:あ");
+  EXPECT_EQ(engines[2].name(), "mozlumi-off");
+  EXPECT_EQ(engines[2].longname(), "Mozlumi:A_");
+  EXPECT_EQ(config.GetCompositionMode("mozlumi-on"), Engine::HIRAGANA);
+  EXPECT_EQ(config.GetCompositionMode("mozlumi-off"), Engine::DIRECT);
+  EXPECT_EQ(config.GetEnginesXml().find("mozkey"), std::string::npos);
+  EXPECT_EQ(config.GetEnginesXml().find("mozc"), std::string::npos);
+}
+
 TEST(IbusConfigTest, LoadConfig) {
   IbusConfig config;
   const std::string config_data = R"(engines {
-  name : "mozkey-jp"
-  longname : "Mozkey"
+  name : "mozlumi-jp"
+  longname : "Mozlumi"
   layout : "default"
   layout_variant : ""
   layout_option : ""
@@ -53,15 +73,15 @@ active_on_launch: False
 
   const std::string expected_xml = R"(<engines>
 <engine>
-  <description>Mozkey (Japanese Input Method)</description>
+  <description>Mozlumi (Japanese Input Method)</description>
   <language>ja</language>
-  <icon>/usr/share/ibus-mozkey/product_icon.png</icon>
+  <icon>/usr/share/ibus-mozlumi/mozlumi.png</icon>
   <rank>80</rank>
   <icon_prop_key>InputMode</icon_prop_key>
   <symbol>あ</symbol>
-  <setup>/usr/lib/mozkey/mozc_tool --mode=config_dialog</setup>
-  <name>mozkey-jp</name>
-  <longname>Mozkey</longname>
+  <setup>/usr/lib/mozlumi/mozlumi_tool --mode=config_dialog</setup>
+  <name>mozlumi-jp</name>
+  <longname>Mozlumi</longname>
   <layout>default</layout>
   <layout_variant></layout_variant>
   <layout_option></layout_option>
@@ -74,8 +94,8 @@ active_on_launch: False
 TEST(IbusConfigTest, NormalizeLayout) {
   IbusConfig config;
   const std::string config_data = R"(engines {
-  name : "mozkey-jp"
-  longname : "Mozkey"
+  name : "mozlumi-jp"
+  longname : "Mozlumi"
   layout : "nec_vndr/jp"
   layout_variant : "Hello World!"
   layout_option : "09AZaz!@#$%^&*()_+|;-"

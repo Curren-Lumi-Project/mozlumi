@@ -962,6 +962,7 @@ class Session {
   bool OutputCurrentLiveConversionAfterZenzStop(
       mozc::commands::Command* command,
       absl::string_view debug);
+  bool HasZenzBackend() const;
   ZenzLiveCorrector* EnsureZenzLiveCorrector();
   // Mozlumi (Build 97): when the AI has not been used for a while, sends the
   // Zenz scorer a small request at the first typed character, so that the AI

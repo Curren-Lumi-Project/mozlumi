@@ -43,7 +43,7 @@ import sys
 # properties above.
 PRODUCT_NAMES = {
     'Mozc': 'Mozc',
-    'Mozkey': 'Mozkey',
+    'Mozlumi': 'Mozlumi',
     'GoogleJapaneseInput': 'Google Japanese Input',
 }
 
@@ -82,12 +82,12 @@ def OutputXml(component, ibus_mozc_path, branding):
   print('  <engines exec="%s --xml" />' % ibus_mozc_path)
   print('</component>')
 
-  profile = 'mozkey' if branding == 'Mozkey' else 'mozc'
+  profile = 'mozlumi' if branding == 'Mozlumi' else 'mozc'
   print('<!-- Settings of <engines> and <layout> are stored in ibus_config.textproto -->')
   print('<!-- under the user configuration directory, which is either of: -->')
   print(f'<!-- * $XDG_CONFIG_HOME/{profile}/ibus_config.textproto -->')
   print(f'<!-- * $HOME/.config/{profile}/ibus_config.textproto -->')
-  if branding != 'Mozkey':
+  if branding != 'Mozlumi':
     print('<!-- * $HOME/.mozc/ibus_config.textproto -->')
   print('<!-- `ibus write-cache; ibus restart` might be necessary to apply changes. -->')
 
@@ -128,7 +128,7 @@ def main():
       '--branding',
       dest='branding',
       default=None,
-      help='GoogleJapaneseInput, Mozc, or Linux Mozkey.',
+      help='GoogleJapaneseInput, Mozc, or Linux Mozlumi.',
   )
   parser.add_option(
       '--ibus_mozc_path',
@@ -148,27 +148,29 @@ def main():
       default='',
       help='The absolute directory path to be installed the server executable.',
   )
+  parser.add_option('--version', default='0.0.0.0')
   options, unused_args = parser.parse_args()
 
   product_name = PRODUCT_NAMES[options.branding]
   ibus_mozc_path = options.ibus_mozc_path
   ibus_mozc_icon_path = options.ibus_mozc_icon_path
-  setup_path = os.path.join(options.server_dir, 'mozc_tool')
+  setup_path = os.path.join(
+      options.server_dir, 'mozlumi_tool' if options.branding == 'Mozlumi' else 'mozc_tool'
+  )
 
-  # Linux Mozkey must have a distinct IBus component identity.  Retain the
+  # Linux Mozlumi must have a distinct IBus component identity.  Retain the
   # existing values for the upstream branding options.
-  is_mozkey = options.branding == 'Mozkey'
+  is_mozlumi = options.branding == 'Mozlumi'
   component = {
-      'name': 'org.mozkey.IBus.Mozkey' if is_mozkey else 'com.google.IBus.Mozc',
+      'name': 'org.mozlumi.IBus.Mozlumi' if is_mozlumi else 'com.google.IBus.Mozc',
       'description': product_name + ' Component',
       'exec': ibus_mozc_path + ' --ibus',
-      # TODO(mazda): Generate the version number.
-      'version': '0.0.0.0',
-      'author': 'Mozkey contributors' if is_mozkey else 'Google LLC',
+      'version': options.version,
+      'author': 'Curren Lumi Project' if is_mozlumi else 'Google LLC',
       'license': 'New BSD',
-      'homepage': ('https://github.com/koyasi777/mozkey' if is_mozkey
+      'homepage': ('https://github.com/Curren-Lumi-Project/mozlumi' if is_mozlumi
                    else 'https://github.com/google/mozc'),
-      'textdomain': 'ibus-mozkey' if is_mozkey else 'ibus-mozc',
+      'textdomain': 'ibus-mozlumi' if is_mozlumi else 'ibus-mozc',
   }
 
   engine_common = {
