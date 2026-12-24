@@ -11,7 +11,7 @@
     <message>
         <location filename="administration_dialog.ui" line="108"/>
         <source>Disable [ProductName] for UAC-elevated applications</source>
-        <translation>UACで昇格されたアプリケーション上で [ProductName]を無効にする</translation>
+        <translation>UACで昇格されたアプリケーションでは、[ProductName]を無効にする</translation>
     </message>
     <message>
         <location filename="administration_dialog.ui" line="89"/>

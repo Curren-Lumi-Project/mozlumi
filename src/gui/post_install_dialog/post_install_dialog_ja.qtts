@@ -11,7 +11,7 @@
     <message>
         <location filename="post_install_dialog.ui" line="63"/>
         <source>Migrate MSIME&apos;s user dictionary to [ProductName]</source>
-        <translation>MS-IMEのユーザー辞書を [ProductName]に引き継ぐ</translation>
+        <translation>MS-IMEのユーザー辞書を[ProductName]に引き継ぐ</translation>
     </message>
     <message>
         <location filename="post_install_dialog.ui" line="73"/>

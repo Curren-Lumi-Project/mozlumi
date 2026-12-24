@@ -6,7 +6,7 @@
     <message>
         <location filename="about_dialog.ui" line="32"/>
         <source>About [ProductName]</source>
-        <translation>[ProductName] について</translation>
+        <translation>[ProductName]について</translation>
     </message>
     <message>
         <location filename="about_dialog.ui" line="59"/>
@@ -22,7 +22,7 @@ Portions Copyright 2026 koyasi777, 2010-2026 Google LLC.</source>
     <message>
         <location filename="about_dialog.ui" line="95"/>
         <source>&lt;html&gt;&lt;body&gt;[ProductName] is made possible by &lt;a href=&quot;file://credits_en.html&quot;&gt;&lt;span style=&quot; text-decoration: underline; color:#0000ff;&quot;&gt;open source software&lt;/span&gt;&lt;/a&gt;.&lt;/body&gt;&lt;/html&gt;</source>
-        <translation>&lt;html&gt;&lt;body&gt;[ProductName] は&lt;a href=&quot;file://credits_en.html&quot;&gt;&lt;span style=&quot; text-decoration: underline; color:#0000ff;&quot;&gt;オープンソースソフトウェア&lt;/span&gt;&lt;/a&gt;を利用しています。&lt;/body&gt;&lt;/html&gt;</translation>
+        <translation>&lt;html&gt;&lt;body&gt;[ProductName]は&lt;a href=&quot;file://credits_en.html&quot;&gt;&lt;span style=&quot; text-decoration: underline; color:#0000ff;&quot;&gt;オープンソースソフトウェア&lt;/span&gt;&lt;/a&gt;を利用しています。&lt;/body&gt;&lt;/html&gt;</translation>
     </message>
     <message>
         <location filename="about_dialog.ui" line="133"/>
@@ -32,7 +32,7 @@ Portions Copyright 2026 koyasi777, 2010-2026 Google LLC.</source>
     <message>
         <location filename="about_dialog.ui" line="174"/>
         <source>[ProductName]</source>
-        <translation>[ProductName]</translation>
+        <translation>&lt;html&gt;&lt;body&gt;[ProductName] &lt;span style=&quot; font-size:13pt; color:#6b6573;&quot;&gt;Mozlumi&lt;/span&gt;&lt;/body&gt;&lt;/html&gt;</translation>
     </message>
     <message>
         <location filename="about_dialog.ui" line="197"/>

@@ -62,7 +62,7 @@ const TranslationMap kUTF8JapaneseMap[] = {
 #ifdef GOOGLE_JAPANESE_INPUT_BUILD
     {"About Mozc", "Google 日本語入力について"},
 #else   // GOOGLE_JAPANESE_INPUT_BUILD
-    {"About Mozlumi", "Mozlumi について"},
+    {"About Mozlumi", "もずるみについて"},
 #endif  // GOOGLE_JAPANESE_INPUT_BUILD
 };
 

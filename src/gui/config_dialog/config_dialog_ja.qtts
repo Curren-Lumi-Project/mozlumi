@@ -981,8 +981,8 @@
     </message>
     <message>
         <location filename="config_dialog.cc" line="74"/>
-        <source>[ProductName] Preferences</source>
-        <translation>[ProductName] 環境設定</translation>
+        <source>%1 Preferences</source>
+        <translation>%1 環境設定</translation>
     </message>
     <message>
         <location filename="config_dialog.cc" line="131"/>
@@ -1125,8 +1125,8 @@
     <message>
         <location filename="config_dialog.cc" line="732"/>
         <location filename="config_dialog.cc" line="754"/>
-        <source>[ProductName] Converter is not running. Settings were not saved.</source>
-        <translation>変換サーバが反応していません。設定の反映に失敗しました。</translation>
+        <source>%1 Converter is not running. Settings were not saved.</source>
+        <translation>%1の変換サーバが反応していません。設定の反映に失敗しました。</translation>
     </message>
     <message>
         <source>Dictionary preloading</source>
@@ -1149,8 +1149,8 @@
     </message>
     <message>
         <location filename="config_dialog.cc" line="776"/>
-        <source>[ProductName] Converter is not running. Operation was not executed.</source>
-        <translation>[ProductName]コンバーターが起動していません。設定の反映に失敗しました。</translation>
+        <source>%1 Converter is not running. Operation was not executed.</source>
+        <translation>%1の変換サーバが反応していません。操作を実行できませんでした。</translation>
     </message>
     <message>
         <location filename="config_dialog.cc" line="742"/>
@@ -1183,7 +1183,7 @@
  - Personalization data
  - Input history
  - Administrator settings</source>
-        <translation>%1 の設定を初期値に戻しますか？
+        <translation>%1の設定を初期値に戻しますか？
 変更した設定は初期値に戻ります。
 なお、以下の項目はこの操作ではリセットされません。
 ・学習履歴
@@ -1193,26 +1193,26 @@
     <message>
         <location filename="config_dialog.cc" line="0"/>
         <source>Failed to get %1 InputTip.</source>
-        <translation>%1 の InputTip を取得できませんでした。</translation>
+        <translation>%1の InputTip を取得できませんでした。</translation>
     </message>
     <message>
         <location filename="config_dialog.cc" line="0"/>
         <source>Set %1 as the Windows default IME?
 
 The current Windows default IME override will be saved so it can be restored later.</source>
-        <translation>%1 を Windows の既定 IME に設定しますか？
+        <translation>%1を Windows の既定 IME に設定しますか？
 
 現在の Windows 既定 IME の上書き設定は保存され、あとで元に戻せます。</translation>
     </message>
     <message>
         <location filename="config_dialog.cc" line="0"/>
         <source>%1 has been set as the Windows default IME.</source>
-        <translation>%1 を Windows の既定 IME に設定しました。</translation>
+        <translation>%1を Windows の既定 IME に設定しました。</translation>
     </message>
     <message>
         <location filename="config_dialog.cc" line="0"/>
         <source>Failed to set %1 as the Windows default IME.</source>
-        <translation>%1 を Windows の既定 IME に設定できませんでした。</translation>
+        <translation>%1を Windows の既定 IME に設定できませんでした。</translation>
     </message>
     <message>
         <location filename="config_dialog.cc" line="0"/>
@@ -1865,7 +1865,7 @@ These assignments can match the same physical key input. Choose non-overlapping 
     <message>
         <location filename="roman_table_editor.cc" line="48"/>
         <source>[ProductName] Romaji table editor</source>
-        <translation>[ProductName]ローマ字テーブル設定</translation>
+        <translation>[ProductName] ローマ字テーブル設定</translation>
     </message>
     <message>
         <location filename="roman_table_editor.cc" line="52"/>
@@ -1888,7 +1888,7 @@ These assignments can match the same physical key input. Choose non-overlapping 
         <location filename="roman_table_editor.cc" line="192"/>
         <location filename="roman_table_editor.cc" line="219"/>
         <source>[ProductName] settings</source>
-        <translation>[ProductName]プロパティ</translation>
+        <translation>[ProductName] プロパティ</translation>
     </message>
     <message>
         <location filename="roman_table_editor.cc" line="132"/>

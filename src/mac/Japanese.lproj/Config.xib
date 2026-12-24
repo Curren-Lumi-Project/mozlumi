@@ -46,7 +46,7 @@
                         <action selector="checkForUpdatesClicked:" target="-2" id="35"/>
                     </connections>
                 </menuItem>
-                <menuItem title="Mozlumiについて" id="28">
+                <menuItem title="もずるみについて" id="28">
                     <modifierMask key="keyEquivalentModifierMask"/>
                     <connections>
                         <action selector="aboutDialogClicked:" target="-2" id="29"/>

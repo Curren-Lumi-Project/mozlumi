@@ -3218,7 +3218,7 @@
             <item>
              <widget class="QCheckBox" name="updateCheckCheckBox">
               <property name="text">
-               <string>Mozlumi のアップデートを1日1回確認する（GitHub に問い合わせます）</string>
+               <string>[ProductName]のアップデートを1日1回確認する（GitHub に問い合わせます）</string>
               </property>
              </widget>
             </item>

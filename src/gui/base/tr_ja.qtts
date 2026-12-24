@@ -11,7 +11,7 @@
     <message>
         <location filename="tr.cc" line="23"/>
         <source>Mozlumi</source>
-        <translation></translation>
+        <translation>もずるみ</translation>
     </message>
     <message>
         <location filename="../about_dialog/about_dialog.cc" line="39"/>
