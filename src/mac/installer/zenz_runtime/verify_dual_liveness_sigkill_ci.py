@@ -23,8 +23,8 @@ import sys
 import tempfile
 import time
 
-MODEL_SHA = "3315908e950d630f6184740b5231d35afda1e4bb7875fda69b114d0babdecf20"
-MODEL_NAME = "curren-v1-small-Q5_K_M.gguf"
+MODEL_SHA = "6623907a50ffabeae15d48da73dbbc2919c0cdb0ebc537b0f02298195c13f5e7"
+MODEL_NAME = "curren-v2-small-Q5_K_M.gguf"
 MAX_READY = 240
 
 # macOS process identity must be verified using the kernel's executable path,
