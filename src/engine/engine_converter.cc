@@ -1425,6 +1425,22 @@ bool CanLearnTypos(const config::Config& config,
          composer.GetInputFieldType() != commands::Context::PASSWORD;
 }
 
+// AutoSwitchMode can already have changed a word to ASCII before Space.
+// Then the segment key and the surface both contain the whole word. Check
+// the underlying kana for the same span rather than guessing from its length.
+bool IsRecognizedLatinWord(const composer::Composer& composer,
+                           const Segment& segment, size_t offset) {
+  const auto key = segment.key();
+  if (!HasLatinAfterAlphabetWords(key)) return false;
+  const auto& value = segment.candidate(0).value;
+  if (HasExpandedLatinWord(key, value)) return true;
+  const size_t length = Util::CharsLen(key);
+  if (offset + length > composer.GetLength()) return false;
+  const std::string kana = composer.GetSubTransliteration(
+      transliteration::HIRAGANA, offset, length);
+  return HasExpandedLatinWord(kana, value);
+}
+
 }  // namespace
 
 bool EngineConverter::AddDanglingRomajiFix(const composer::Composer& composer,
@@ -1899,12 +1915,14 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
     if (!sentence_typo_pool_.empty() &&
         HasStrayRomaji(composer.GetStringForPreedit())) {
       // Inspect Mozc's result before either AI ranking stage can change it.
+      size_t offset = 0;
       for (const Segment& segment : segments_.conversion_segments()) {
         if (segment.candidates_size() == 0 ||
-            HasExpandedLatinWord(segment.key(), segment.candidate(0).value)) {
+            IsRecognizedLatinWord(composer, segment, offset)) {
           sentence_typo_original_.clear();
           break;
         }
+        offset += Util::CharsLen(segment.key());
         sentence_typo_original_.push_back({sentence_typo_original_.size(),
                                            std::string(segment.key()),
                                            segment.candidate(0).value});
