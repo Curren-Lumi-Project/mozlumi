@@ -40,6 +40,31 @@ class SessionTestPeer {
     session.context_->set_state(ImeContext::COMPOSITION);
   }
 
+  static void PrepareTypo(Session& s, std::unique_ptr<ZenzClient> reply,
+                          const std::string& raw) {
+    s.zenz_live_corrector_ =
+        std::make_unique<ZenzLiveCorrector>(std::move(reply));
+    s.context_->mutable_composer()->InsertCharacter(raw);
+    s.context_->set_state(ImeContext::COMPOSITION);
+  }
+
+  static bool CanPromote(Session& s, const std::string& preedit) {
+    auto* composer = s.context_->mutable_composer();
+    composer->Reset();
+    composer->SetPreeditTextForTestOnly(preedit);
+    EXPECT_EQ(composer->GetStringForPreedit(), preedit);
+    return s.CanPromoteTypoFix();
+  }
+
+  static void SetAiHint(Session& s) {
+    s.ai_candidate_badge_ = Session::AiCandidateBadge::kAvailable;
+    s.ai_candidate_hint_ = "駅";
+  }
+
+  static void AgeShown(Session& s) {
+    s.shown_before_ai_first_time_ -= absl::Milliseconds(301);
+  }
+
   static void ExpectNoWorker(const Session& s) {
     EXPECT_EQ(s.zenz_live_corrector_, nullptr);
     EXPECT_EQ(s.zenz_warmup_corrector_, nullptr);
@@ -171,6 +196,46 @@ class FixedReply : public ZenzClient {
   ScoreJobs score_jobs_;
 };
 
+// Use the real dictionary and polling path, with deterministic scores.
+class TypoReply : public ZenzClient {
+ public:
+  enum class Mode { kStrong, kSmall, kTimeout, kSlow };
+  explicit TypoReply(Mode mode) : mode_(mode) {}
+  bool IsAvailable() const override { return true; }
+
+  ZenzLiveResponse Convert(const ZenzLiveRequest& request) override {
+    ZenzLiveResponse response;
+    response.generation = request.generation;
+    response.key = request.key;
+    response.ok = true;
+    std::string prefix;
+    std::vector<std::string> jobs;
+    const bool scoring =
+        zenz::DecodeZenzTypoBatchPrompt(request.prompt, &prefix, &jobs);
+    if (mode_ == Mode::kSlow) {
+      // Each phase fits in 300 ms, but the two together do not.
+      std::this_thread::sleep_for(std::chrono::milliseconds(210));
+    }
+    if (!scoring) {
+      response.value = request.mozc_value;
+      return response;
+    }
+    response.timeout = mode_ == Mode::kTimeout;
+    std::vector<zenz::ZenzTypoBatchResult> scores;
+    for (const auto& job : jobs) {
+      const bool target = job.starts_with("デンシャ") ||
+                          job.starts_with("サカナヲタベル");
+      const double score = target ? (mode_ == Mode::kSmall ? -26 : -1) : -30;
+      scores.push_back({true, score, 0.0, ""});
+    }
+    response.value = zenz::EncodeZenzTypoBatchResponse(scores);
+    return response;
+  }
+
+ private:
+  Mode mode_;
+};
+
 std::string Shown(const commands::Command& command) {
   std::string value;
   for (const auto& part : command.output().preedit().segment()) {
@@ -279,6 +344,49 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
     Poll(std::move(command), preceding, pause);
   }
 
+  void StartTypo(bool commit_shown,
+                 TypoReply::Mode mode = TypoReply::Mode::kStrong,
+                 bool weak = false, const std::string& raw = "denhsa") {
+    auto config = config::ConfigHandler::GetProductDefaultConfig();
+    config.set_use_ai_conversion(true);
+    config.set_ai_candidate_first(false);
+    config.set_ai_candidate_auto_first(false);
+    config.set_enter_commit_candidate(commit_shown
+        ? config::Config::ENTER_COMMIT_SHOWN
+        : config::Config::ENTER_COMMIT_AFTER_AI);
+    if (weak) {
+      config.set_typo_correction_strength(config::Config::TYPO_CORRECTION_WEAK);
+    }
+    commands::Request request;
+    auto table = std::make_shared<composer::Table>();
+    ASSERT_TRUE(table->InitializeWithRequestAndConfig(request, config));
+    session_ = std::make_unique<Session>(*engine_);
+    session_->SetConfig(config);
+    session_->SetRequest(request);
+    session_->SetTable(table);
+    session_->SetKeyMapManager(std::make_shared<keymap::KeyMapManager>(config));
+    SessionTestPeer::PrepareTypo(*session_, std::make_unique<TypoReply>(mode),
+                                 raw);
+    pending_.Clear();
+    pending_.mutable_input()->set_type(commands::Input::SEND_KEY);
+    pending_.mutable_input()->mutable_key()->set_special_key(
+        commands::KeyEvent::SPACE);
+    ASSERT_TRUE(session_->SendKey(&pending_));
+    ASSERT_TRUE(pending_.output().has_callback());
+    typed_ = Shown(pending_);
+    ASSERT_FALSE(typed_.empty());
+    ASSERT_NE(typed_, "電車");
+  }
+
+  std::string Enter() {
+    commands::Command command;
+    command.mutable_input()->set_type(commands::Input::SEND_KEY);
+    command.mutable_input()->mutable_key()->set_special_key(
+        commands::KeyEvent::ENTER);
+    EXPECT_TRUE(session_->SendKey(&command));
+    return command.output().result().value();
+  }
+
   void Poll(commands::Command command, const std::string& preceding = "",
             Pause pause = Pause::kNone) {
     for (int i = 0; command.output().has_callback(); ++i) {
@@ -301,6 +409,7 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
     }
     shown_ = Shown(command);
     hint_ = command.output().ai_candidate_hint();
+    last_ = command.output();
   }
 
   void Commit(const std::string& expected, bool next) {
@@ -333,6 +442,8 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
   std::unique_ptr<Engine> engine_;
   std::unique_ptr<Session> session_;
   commands::Command pending_;
+  commands::Output last_;
+  std::string typed_;
   std::string hint_;
   std::string shown_;
   size_t protected_ = 0;
@@ -346,6 +457,93 @@ TEST_F(AiHistoryTest, SuggestsShiniseForRouhoBeforeSpace) {
 
 TEST_F(AiHistoryTest, SuggestsFunikiForFuinkiBeforeSpace) {
   ExpectSuggestion("fuinki", "ふいんき", "雰囲気");
+}
+
+TEST_F(AiHistoryTest, PromotionAndEnterWaitRequireCorrectionAndStrayRomaji) {
+  Session s(*engine_);
+  auto config = config::ConfigHandler::GetProductDefaultConfig();
+  s.SetConfig(config);
+  EXPECT_FALSE(SessionTestPeer::CanPromote(s, "くさwww"));
+  EXPECT_FALSE(SessionTestPeer::CanPromote(s, "おk"));
+  EXPECT_FALSE(SessionTestPeer::CanPromote(s, "だｋらChiFiの"));
+  EXPECT_FALSE(SessionTestPeer::CanPromote(s, "おはよう"));
+  EXPECT_TRUE(SessionTestPeer::CanPromote(s, "だｋら"));
+  config.set_use_typing_correction(false);
+  s.SetConfig(config);
+  EXPECT_FALSE(SessionTestPeer::CanPromote(s, "だｋら"));
+  config.set_use_typing_correction(true);
+  config.set_use_typo_correction_conversion(false);
+  s.SetConfig(config);
+  EXPECT_FALSE(SessionTestPeer::CanPromote(s, "だｋら"));
+  config.set_use_typo_correction_conversion(true);
+  config.set_typo_correction_strength(config::Config::TYPO_CORRECTION_WEAK);
+  s.SetConfig(config);
+  EXPECT_FALSE(SessionTestPeer::CanPromote(s, "だｋら"));
+  config.set_typo_correction_strength(config::Config::TYPO_CORRECTION_STRONG);
+  s.SetConfig(config);
+  EXPECT_TRUE(SessionTestPeer::CanPromote(s, "だｋら"));
+}
+
+TEST_F(AiHistoryTest, EnterWaitsForStrayTypoAfterAiCandidate) {
+  StartTypo(false);
+  EXPECT_EQ(Enter(), "電車");
+}
+
+TEST_F(AiHistoryTest, EnterUsesOneBudgetForGenerationAndTypo) {
+  StartTypo(false, TypoReply::Mode::kSlow);
+  EXPECT_EQ(Enter(), typed_);
+}
+
+TEST_F(AiHistoryTest, PromotedTypoClearsAiBadgeAndHonorsShownEnter) {
+  StartTypo(true);
+  SessionTestPeer::SetAiHint(*session_);
+  Poll(std::move(pending_));
+  ASSERT_EQ(shown_, "電車");
+  EXPECT_TRUE(last_.typing_correction_available());
+  EXPECT_TRUE(last_.typing_correction_hint().empty());
+  EXPECT_FALSE(last_.ai_candidate_available());
+  EXPECT_FALSE(last_.ai_candidate_applied());
+  EXPECT_TRUE(hint_.empty());
+  EXPECT_EQ(Enter(), typed_);
+}
+
+TEST_F(AiHistoryTest, ShownEnterKeepsVisibleFixAfterGracePeriod) {
+  StartTypo(true);
+  Poll(std::move(pending_));
+  ASSERT_EQ(shown_, "電車");
+  SessionTestPeer::AgeShown(*session_);
+  EXPECT_EQ(Enter(), "電車");
+}
+
+TEST_F(AiHistoryTest, SpaceAfterPromotedTypoRestoresTheTypedConversion) {
+  StartTypo(true);
+  Poll(std::move(pending_));
+  ASSERT_EQ(shown_, "電車");
+  commands::Command next;
+  next.mutable_input()->set_type(commands::Input::SEND_KEY);
+  next.mutable_input()->mutable_key()->set_special_key(
+      commands::KeyEvent::SPACE);
+  ASSERT_TRUE(session_->SendKey(&next));
+  EXPECT_EQ(Shown(next), typed_);
+  EXPECT_EQ(Enter(), typed_);
+}
+
+TEST_F(AiHistoryTest, NoPromotionWithWeakCorrectionSmallGainOrTimeout) {
+  for (auto mode : {TypoReply::Mode::kStrong, TypoReply::Mode::kSmall,
+                    TypoReply::Mode::kTimeout}) {
+    StartTypo(false, mode, /*weak=*/mode == TypoReply::Mode::kStrong);
+    Poll(std::move(pending_));
+    EXPECT_EQ(shown_, typed_);
+  }
+}
+
+TEST_F(AiHistoryTest, NoStrayRomajiKeepsTypedFirstAndFixAsHint) {
+  StartTypo(false, TypoReply::Mode::kStrong, false, "sakanaeotaberu");
+  Poll(std::move(pending_));
+  EXPECT_EQ(shown_, typed_);
+  EXPECT_TRUE(last_.typing_correction_available());
+  EXPECT_FALSE(last_.typing_correction_hint().empty());
+  EXPECT_EQ(Enter(), typed_);
 }
 
 TEST_F(AiHistoryTest, TypoConversionWithoutScorer) {

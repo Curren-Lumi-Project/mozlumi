@@ -62,6 +62,7 @@
 #include "data_manager/testing/mock_data_manager.h"
 #include "engine/candidate_list.h"
 #include "engine/engine_converter_interface.h"
+#include "prediction/typo_habit_store.h"
 #include "protocol/candidate_window.pb.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
@@ -125,6 +126,29 @@ class EngineConverterTest : public testing::TestWithTempUserProfile {
   void TearDown() override {
     table_.reset();
     composer_.reset();
+  }
+
+  void PrepareStrayConversion(MockConverter& mock, EngineConverter& converter,
+                              const std::string& value) {
+    composer_->InsertCharacter("denhsa");
+    const std::string typed = composer_->GetQueryForConversion();
+    EXPECT_CALL(mock, StartConversion(_, _))
+        .WillRepeatedly(Invoke([typed, value](const ConversionRequest& request,
+                                              Segments* segments) {
+          const std::string key = request.composer().GetQueryForConversion();
+          segments->Clear();
+          auto* segment = segments->add_segment();
+          segment->set_key(key);
+          auto* c = segment->add_candidate();
+          c->key = c->content_key = key;
+          c->value = c->content_value = key == typed ? value : key;
+          c->cost = key == "でんしゃ" ? 1000 : 20000;
+          return true;
+        }));
+    ASSERT_TRUE(converter.Convert(*composer_));
+    converter.AddTypingCorrectionCandidates(*composer_, commands::Context());
+    std::string key;
+    ASSERT_FALSE(converter.GetSentenceTypoFixesForZenz(&key).empty());
   }
 
   static void GetSegments(const EngineConverter& converter, Segments* dest) {
@@ -1508,6 +1532,113 @@ TEST_F(EngineConverterTest, ReplacesSentenceTypoFixesChosenByZenz) {
 
   // Once the user has moved, nothing changes.
   EXPECT_EQ(converter.ReplaceSentenceTypoFixes({}, "sakanaeotaberu"), -1);
+}
+
+TEST_F(EngineConverterTest, PromotedFixThenTypedThenOtherFix) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PrepareStrayConversion(*mock, converter, "でんｈさ");
+  const std::string key = composer_->GetQueryForConversion();
+  ASSERT_EQ(converter.InsertExternalSegmentCandidates(
+                {{0, key, "伝差"}}, "AI", 0), 1);
+  bool promoted = false;
+  ASSERT_EQ(converter.ReplaceSentenceTypoFixes(
+                {{"でんしゃ", "電車", "t:hs", "補正", true},
+                 {"でんさ", "電差", "d:h", "補正"}},
+                "denhsa", &promoted), 2);
+  ASSERT_TRUE(promoted);
+  const Segment& segment = GetSegments(converter).conversion_segment(0);
+  ASSERT_GE(segment.candidates_size(), 3);
+  EXPECT_EQ(segment.candidate(0).value, "電車");
+  EXPECT_EQ(segment.candidate(1).value, "でんｈさ");
+  EXPECT_EQ(segment.candidate(2).value, "電差");
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  EXPECT_TRUE(output.typing_correction_available());
+  EXPECT_TRUE(output.typing_correction_hint().empty());
+  EXPECT_EQ(output.preedit().segment(0).value(), "電車");
+  converter.CandidateNext(*composer_);
+  output.Clear();
+  converter.FillOutput(*composer_, &output);
+  EXPECT_EQ(output.preedit().segment(0).value(), "でんｈさ");
+}
+
+TEST_F(EngineConverterTest, PromotionReusesSurfaceOfExistingAiCandidate) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PrepareStrayConversion(*mock, converter, "でんｈさ");
+  const std::string key = composer_->GetQueryForConversion();
+  ASSERT_EQ(converter.InsertExternalSegmentCandidates(
+                {{0, key, "電車"}}, "AI", 1), 1);
+  bool promoted = false;
+  ASSERT_EQ(converter.ReplaceSentenceTypoFixes(
+                {{"でんしゃ", "電車", "t:hs", "補正", true}},
+                "denhsa", &promoted), 1);
+  ASSERT_TRUE(promoted);
+  const auto& segment = GetSegments(converter).conversion_segment(0);
+  EXPECT_EQ(segment.candidate(0).key, "でんしゃ");
+  EXPECT_EQ(segment.candidate(1).value, "でんｈさ");
+  for (size_t i = 1; i < segment.candidates_size(); ++i) {
+    EXPECT_NE(segment.candidate(i).value, "電車");
+  }
+}
+
+TEST_F(EngineConverterTest, PromotionVetoLeavesFixSecond) {
+  for (const bool english : {false, true}) {
+    composer_->Reset();
+    auto mock = std::make_shared<MockConverter>();
+    EngineConverter converter(mock, request_, config_);
+    const std::string typed = english ? "desk" : "でんｈさ";
+    PrepareStrayConversion(*mock, converter, typed);
+    bool promoted = true;
+    EXPECT_EQ(converter.ReplaceSentenceTypoFixes(
+                  {{english ? "でんしゃ" : "でんｓゃ", "電車", "t:hs", "補正", true}},
+                  "denhsa", &promoted), 1);
+    EXPECT_FALSE(promoted);
+    const auto& top = GetSegments(converter).conversion_segment(0);
+    EXPECT_EQ(top.candidate(0).value, typed);
+    EXPECT_EQ(top.candidate(1).value, "電車");
+  }
+}
+
+TEST_F(EngineConverterTest, LatePromotionDoesNotMoveChosenCandidate) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PrepareStrayConversion(*mock, converter, "でんｈさ");
+  converter.CandidateNext(*composer_);
+  commands::Output before, after;
+  converter.FillOutput(*composer_, &before);
+  bool promoted = true;
+  EXPECT_EQ(converter.ReplaceSentenceTypoFixes(
+                {{"でんしゃ", "電車", "t:hs", "補正", true}}, "denhsa", &promoted),
+            -1);
+  EXPECT_FALSE(promoted);
+  converter.FillOutput(*composer_, &after);
+  EXPECT_EQ(before.preedit().SerializeAsString(),
+            after.preedit().SerializeAsString());
+  EXPECT_EQ(before.candidate_window().SerializeAsString(),
+            after.candidate_window().SerializeAsString());
+}
+
+TEST_F(EngineConverterTest, PromotedTypoLearnsOnlyInOrdinaryInput) {
+  auto* habits = prediction::TypoHabitStore::Get();
+  for (int mode = 0; mode < 3; ++mode) {
+    composer_->Reset();
+    config_->set_incognito_mode(mode == 1);
+    if (mode == 2) composer_->SetInputFieldType(commands::Context::PASSWORD);
+    auto mock = std::make_shared<MockConverter>();
+    EngineConverter converter(mock, request_, config_);
+    PrepareStrayConversion(*mock, converter, "でんｈさ");
+    const int count = habits->Count("t:hs");
+    bool promoted = false;
+    ASSERT_EQ(converter.ReplaceSentenceTypoFixes(
+                  {{"でんしゃ", "電車", "t:hs", "補正", true}}, "denhsa", &promoted),
+              1);
+    ASSERT_TRUE(promoted);
+    EXPECT_EQ(habits->Count("t:hs"), count);
+    converter.MaybeLearnTypingCorrection(*composer_, commands::Context());
+    EXPECT_EQ(habits->Count("t:hs"), count + (mode == 0 ? 1 : 0));
+  }
 }
 
 TEST_F(EngineConverterTest, InsertExternalSegmentCandidates) {
