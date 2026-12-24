@@ -343,6 +343,17 @@ class EngineConverterInterface {
   virtual void AddTypingCorrectionCandidates(
       const composer::Composer& composer, const commands::Context& context) {}
 
+  // Return a corrected reading only if the surface cannot be formed by
+  // the original candidates in this span and its reverse reading differs.
+  virtual std::string ChangedAiReading(size_t start, size_t count,
+                                       absl::string_view value) {
+    return {};
+  }
+  virtual bool InsertAiReadingCorrection(absl::string_view reading,
+                                         absl::string_view value) {
+    return false;
+  }
+
   // Mozlumi: inserts external (AI) candidates into the current conversion
   // segments at |position|, labeled with |description|.  The visible
   // selection is kept.  Returns the number of segments that were changed.

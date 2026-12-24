@@ -2115,6 +2115,92 @@ bool EngineConverter::RestoreTypedSegmentsForTypoPromotion() {
   return true;
 }
 
+std::string EngineConverter::ChangedAiReading(size_t start, size_t count,
+                                               absl::string_view value) {
+  const size_t size = segments_.conversion_segments_size();
+  if (!CheckState(CONVERSION) || value.empty() || count == 0 ||
+      start >= size || count > size - start) {
+    return {};
+  }
+
+  // An ambiguous surface may have several correct readings. Prefer evidence
+  // from this exact conversion over the single best reverse conversion. For
+  // an aggregate, track reachable byte offsets instead of guessing a split.
+  std::vector<size_t> offsets = {0};
+  std::string key;
+  for (size_t i = start; i < start + count; ++i) {
+    const Segment& segment = segments_.conversion_segment(i);
+    key.append(segment.key());
+    std::vector<size_t> next;
+    for (size_t offset : offsets) {
+      for (size_t j = 0; j < segment.candidates_size(); ++j) {
+        const auto& c = segment.candidate(j);
+        if ((c.attributes & converter::Attribute::TYPING_CORRECTION) ||
+            c.effective_converted_segment_count() != 1 || c.value.empty() ||
+            !absl::StartsWith(value.substr(offset), c.value)) {
+          continue;
+        }
+        const size_t end = offset + c.value.size();
+        if (i + 1 == start + count && end == value.size()) return {};
+        if (end < value.size()) next.push_back(end);
+      }
+    }
+    std::sort(next.begin(), next.end());
+    next.erase(std::unique(next.begin(), next.end()), next.end());
+    offsets = std::move(next);
+  }
+
+  std::string reading;
+  if (!GetReadingText(value, &reading) || reading.empty()) return {};
+  const auto normalized = [](absl::string_view text) {
+    return japanese::KatakanaToHiragana(japanese::HalfWidthToFullWidth(text));
+  };
+  if (normalized(reading) == normalized(key)) return {};
+  return reading;
+}
+
+bool EngineConverter::InsertAiReadingCorrection(absl::string_view reading,
+                                                absl::string_view value) {
+  if (!CheckState(CONVERSION) || reading.empty() || value.empty() ||
+      candidate_moved_ || segment_index_ != 0 ||
+      segments_.conversion_segments_size() == 0 || candidate_list_.size() == 0 ||
+      candidate_list_.focused_id() != 0) {
+    return false;
+  }
+  Segment* top = segments_.mutable_conversion_segment(0);
+  const uint32_t span = segments_.conversion_segments_size();
+  if (top->candidates_size() == 0 ||
+      segments_.conversion_segment(span - 1).candidates_size() == 0) {
+    return false;
+  }
+  for (size_t i = 0; i < top->candidates_size(); ++i) {
+    const auto& c = top->candidate(i);
+    if (c.effective_converted_segment_count() == span && c.value == value) {
+      if (i == 0) return false;
+      top->erase_candidate(i);
+      break;
+    }
+  }
+
+  // One choice replaces the whole sentence, including ambiguous boundaries.
+  // Never teach the original, mistyped key as a reading of this surface.
+  auto c = std::make_unique<converter::Candidate>();
+  c->key = c->content_key = std::string(reading);
+  c->value = c->content_value = std::string(value);
+  c->lid = top->candidate(0).lid;
+  c->rid = segments_.conversion_segment(span - 1).candidate(0).rid;
+  c->converted_segment_count = span;
+  c->attributes = converter::Attribute::TYPING_CORRECTION |
+                  converter::Attribute::NO_LEARNING;
+  c->mozlumi_ai_reading_fix = true;
+  c->description = "AI補正";
+  top->insert_candidate(1, std::move(c));
+  typing_correction_offered_ = true;
+  UpdateCandidateList();
+  candidate_list_.MoveToId(0);
+  return true;
+}
+
 int EngineConverter::ReplaceSentenceTypoFixes(
     absl::Span<const SentenceTypoChoiceToApply> choices,
     absl::string_view raw, bool* promoted) {
@@ -2141,7 +2227,8 @@ int EngineConverter::ReplaceSentenceTypoFixes(
   for (int i = static_cast<int>(top_segment->candidates_size()) - 1; i >= 1;
        --i) {
     const converter::Candidate& c = top_segment->candidate(i);
-    if (!(c.attributes & converter::Attribute::TYPING_CORRECTION) ||
+    if (c.mozlumi_ai_reading_fix ||
+        !(c.attributes & converter::Attribute::TYPING_CORRECTION) ||
         c.effective_converted_segment_count() != span) {
       continue;
     }
@@ -2155,7 +2242,14 @@ int EngineConverter::ReplaceSentenceTypoFixes(
 
   prediction::TypoHabitStore* habits = prediction::TypoHabitStore::Get();
   const std::string raw_string(raw);
-  int position = 1;
+  // Keep the independent reading fix second, unless the existing scorer
+  // promotes a fix. In that case the typed conversion must remain second.
+  const auto has_reading_fix = [&](size_t index) {
+    return index < top_segment->candidates_size() &&
+           top_segment->candidate(index).mozlumi_ai_reading_fix;
+  };
+  int position = has_reading_fix(1) ? 2 : 1;
+  int added = 0;
   int typed_position = 0;
   for (const SentenceTypoChoiceToApply& choice : choices) {
     if (choice.key.empty() || choice.value.empty()) {
@@ -2218,9 +2312,9 @@ int EngineConverter::ReplaceSentenceTypoFixes(
         !choice.edit.empty()) {
       habits->Remember(raw_string, choice.key, choice.edit);
     }
-    ++position;
+    ++added;
+    position = first ? (has_reading_fix(2) ? 3 : 2) : position + 1;
   }
-  const int added = position - 1;
   // Mozlumi (1.3.7 Build 101): the badge follows the fixes that are still
   // candidates (HasOfferedTypingCorrection()), so a fix of another kind (a
   // word fix) keeps it when Zenz shows no sentence fix.

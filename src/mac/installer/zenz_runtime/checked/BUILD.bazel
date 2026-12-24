@@ -23,3 +23,36 @@ genrule(
     target_compatible_with = ["@platforms//os:macos"],
     visibility = ["//mac/installer/zenz_runtime:__pkg__"],
 )
+
+# Local prototype only. Keep the GGUF out of Git and remote execution/cache.
+_RUNTIME = "//mac/installer/zenz_runtime:"
+
+_MODEL = "models/curren-v1-small-Q5_K_M.gguf"
+
+genrule(
+    name = "curren_assets",
+    srcs = [
+        "curren_assets.py",
+        _RUNTIME + _MODEL,
+        _RUNTIME + "BUILD-CONTRACT.txt",
+        _RUNTIME + "licenses/THIRD_PARTY_NOTICES.md",
+        "//data/installer:credits_en.html",
+    ],
+    outs = [
+        _MODEL,
+        "BUILD-CONTRACT.txt",
+        "credits_en.html",
+        "licenses/THIRD_PARTY_NOTICES.md",
+        "licenses/curren-v1.txt",
+    ],
+    cmd = " ".join([
+        "/usr/bin/python3 $(location curren_assets.py) stage",
+        "$(location " + _RUNTIME + _MODEL + ")",
+        "$(location " + _RUNTIME + "BUILD-CONTRACT.txt)",
+        "$(location " + _RUNTIME + "licenses/THIRD_PARTY_NOTICES.md)",
+        "$(location //data/installer:credits_en.html)",
+        "$(RULEDIR)",
+    ]),
+    tags = ["manual", "no-remote"],
+    visibility = ["//mac/installer/zenz_runtime:__pkg__"],
+)

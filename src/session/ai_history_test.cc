@@ -1,4 +1,8 @@
 // Regression tests for Mozlumi's automatic AI ranking with conversion history.
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #include <chrono>
 #include <memory>
 #include <string>
@@ -209,7 +213,7 @@ class FixedReply : public ZenzClient {
 // Use the real dictionary and polling path, with deterministic scores.
 class TypoReply : public ZenzClient {
  public:
-  enum class Mode { kStrong, kSmall, kTimeout, kSlow, kPreferAllFixes };
+  enum class Mode { kStrong, kSmall, kTimeout, kSlow, kPreferAllFixes, kSameFix };
   explicit TypoReply(Mode mode) : mode_(mode) {}
   bool IsAvailable() const override { return true; }
 
@@ -227,7 +231,7 @@ class TypoReply : public ZenzClient {
       std::this_thread::sleep_for(std::chrono::milliseconds(210));
     }
     if (!scoring) {
-      response.value = request.mozc_value;
+      response.value = mode_ == Mode::kSameFix ? "電車" : request.mozc_value;
       return response;
     }
     response.timeout = mode_ == Mode::kTimeout;
@@ -313,13 +317,14 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
                const std::string& recheck = "",
                const std::string& reading = "はんえい",
                ScoreJobs score_jobs = {},
-               std::string preceding = "", Pause pause = Pause::kNone) {
+               std::string preceding = "", Pause pause = Pause::kNone,
+               bool force_first = false) {
     if (!recheck.empty()) {
       preceding = "反映した。";
     }
     auto config = config::ConfigHandler::GetProductDefaultConfig();
     config.set_use_ai_conversion(!ai.empty());
-    config.set_ai_candidate_first(false);
+    config.set_ai_candidate_first(force_first);
     config.set_ai_candidate_auto_first(true);
     config.set_enter_commit_candidate(config::Config::ENTER_COMMIT_AFTER_AI);
     commands::Request request;
@@ -772,6 +777,49 @@ TEST_F(AiHistoryTest, RejectedWordIsNotAdvertisedByAnUnchangedLabel) {
   EXPECT_TRUE(hint_.empty());
   EXPECT_FALSE(ranked_);
 }
+
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+TEST_F(AiHistoryTest, ChangedReadingIsSecondAndDoesNotTeachMistypedKey) {
+  ASSERT_NO_FATAL_FAILURE(Convert("遠足", "反映"));
+  EXPECT_FALSE(ranked_);
+  EXPECT_EQ(shown_, "反映");
+  EXPECT_TRUE(last_.typing_correction_available());
+  EXPECT_FALSE(last_.ai_candidate_available());
+  EXPECT_FALSE(last_.ai_candidate_applied());
+  ASSERT_NO_FATAL_FAILURE(Commit("遠足", true));
+  EXPECT_FALSE(RemoveLearning("遠足"));
+  ASSERT_NO_FATAL_FAILURE(Convert("", "反映"));
+}
+
+TEST_F(AiHistoryTest, SameReadingStillRanks) {
+  ASSERT_NO_FATAL_FAILURE(Convert("繁栄", "反映"));
+  EXPECT_TRUE(ranked_);
+  EXPECT_EQ(shown_, "繁栄");
+  EXPECT_TRUE(last_.ai_candidate_applied());
+}
+
+TEST_F(AiHistoryTest, ExplicitAiFirstStillWinsForDifferentReading) {
+  ASSERT_NO_FATAL_FAILURE(Convert("遠足", "反映", "", "はんえい", {}, "",
+                                  Pause::kNone, /*force_first=*/true));
+  EXPECT_EQ(shown_, "遠足");
+  EXPECT_TRUE(last_.ai_candidate_applied());
+}
+
+TEST_F(AiHistoryTest, StrongTypoPromotionReplacesDuplicateReadingFix) {
+  StartTypo(false, TypoReply::Mode::kSameFix);
+  ASSERT_NO_FATAL_FAILURE(Poll(std::move(pending_)));
+  EXPECT_EQ(shown_, "電車");
+  EXPECT_TRUE(last_.typing_correction_available());
+  commands::Command next;
+  ASSERT_TRUE(session_->ConvertNext(&next));
+  EXPECT_EQ(Shown(next), typed_);
+  int copies = 0;
+  for (const auto& c : next.output().all_candidate_words().candidates()) {
+    if (c.value() == "電車") ++copies;
+  }
+  EXPECT_EQ(copies, 1);
+}
+#endif
 
 TEST_F(AiHistoryTest, KeepLearnedDictionaryFirst) {
   ASSERT_NO_FATAL_FAILURE(Convert("繁栄", "反映"));

@@ -1641,6 +1641,66 @@ TEST_F(EngineConverterTest, PromotedTypoLearnsOnlyInOrdinaryInput) {
   }
 }
 
+TEST_F(EngineConverterTest, AiReadingUsesOriginalCandidatesBeforeReverse) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  Segments segments;
+  SetKamaboko(&segments);
+  composer_->InsertCharacterPreedit("かまぼこのいんぼう");
+  FillT13Ns(&segments, composer_.get());
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+
+  EXPECT_CALL(*mock_converter, StartReverseConversion(_, _)).Times(0);
+  EXPECT_TRUE(converter.ChangedAiReading(1, 1, "印房").empty());
+  EXPECT_TRUE(converter.ChangedAiReading(0, 2, "カマボコの印房").empty());
+  EXPECT_TRUE(converter.ChangedAiReading(1, 2, "別の文節").empty());
+
+  Segments reverse;
+  reverse.add_segment()->add_candidate()->value = "カマボコノ";
+  EXPECT_CALL(*mock_converter, StartReverseConversion(_, "蒲鉾の"))
+      .WillOnce(DoAll(SetArgPointee<0>(reverse), Return(true)));
+  EXPECT_TRUE(converter.ChangedAiReading(0, 1, "蒲鉾の").empty());
+  reverse.mutable_segment(0)->mutable_candidate(0)->value = "たまごの";
+  EXPECT_CALL(*mock_converter, StartReverseConversion(_, "卵の"))
+      .WillOnce(DoAll(SetArgPointee<0>(reverse), Return(true)));
+  EXPECT_EQ(converter.ChangedAiReading(0, 1, "卵の"), "たまごの");
+}
+
+TEST_F(EngineConverterTest, WholeReadingFixKeepsTheFirstAndSkipsLearning) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  Segments segments;
+  SetKamaboko(&segments);
+  composer_->InsertCharacterPreedit("かまぼこのいんぼう");
+  FillT13Ns(&segments, composer_.get());
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  for (int i = 0; i < 2; ++i) {
+    ASSERT_TRUE(converter.InsertAiReadingCorrection("たまごのいんぼう",
+                                                    "卵の陰謀"));
+  }
+  const Segment& top = GetSegments(converter).conversion_segment(0);
+  ASSERT_EQ(top.candidates_size(), 3);
+  EXPECT_EQ(top.candidate(0).value, "かまぼこの");
+  const auto& fix = top.candidate(1);
+  EXPECT_EQ(fix.value, "卵の陰謀");
+  EXPECT_EQ(fix.key, "たまごのいんぼう");
+  EXPECT_EQ(fix.description, "AI補正");
+  EXPECT_EQ(fix.effective_converted_segment_count(), 2);
+  EXPECT_TRUE(fix.attributes & converter::Attribute::NO_HISTORY_LEARNING);
+  EXPECT_TRUE(fix.attributes & converter::Attribute::NO_SUGGEST_LEARNING);
+  EXPECT_TRUE(fix.attributes & converter::Attribute::TYPING_CORRECTION);
+  converter.CandidateNext(*composer_);
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  ASSERT_EQ(output.preedit().segment_size(), 1);
+  EXPECT_EQ(output.preedit().segment(0).value(), "卵の陰謀");
+  EXPECT_FALSE(converter.InsertAiReadingCorrection("たまご", "卵"));
+}
+
 TEST_F(EngineConverterTest, InsertExternalSegmentCandidates) {
   auto mock_converter = std::make_shared<MockConverter>();
   EngineConverter converter(mock_converter, request_, config_);

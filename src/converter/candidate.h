@@ -137,6 +137,9 @@ class Candidate {
   // otherwise.
   std::string mozlumi_misreading_correction;
 
+  // A whole-sentence AI reading fix, independent of the scored typo pool.
+  bool mozlumi_ai_reading_fix = false;
+
   // Usage ID
   int32_t usage_id = 0;
   // Title of the usage containing basic form of this candidate.

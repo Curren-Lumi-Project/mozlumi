@@ -8513,6 +8513,46 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
     return true;
   }
 
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+  // Curren can fix the reading itself. A whole-sentence rank for a different
+  // reading cannot justify promoting any subset of this answer.
+  if (!config.ai_candidate_first() && !agrees_with_mozc) {
+    auto* converter = context_->mutable_converter();
+    std::vector<std::string> keys;
+    bool current = converter->GetConversionSegmentKeys(&keys);
+    bool corrected = false;
+    size_t start = 0;
+    std::string reading;
+    for (const auto& part : projection.segments) {
+      const size_t count = part.boundary_known ? 1 : part.baseline_keys.size();
+      if (!current || count == 0 || count > keys.size() - start) {
+        current = false;
+        break;
+      }
+      for (size_t j = 0; j < count; ++j) {
+        if (keys[start + j] != (part.boundary_known ? part.key
+                                                    : part.baseline_keys[j])) {
+          current = false;
+          break;
+        }
+      }
+      if (!current) break;
+      std::string replacement;
+      if (part.changed) {
+        replacement = converter->ChangedAiReading(start, count, part.zenz_value);
+      }
+      corrected |= !replacement.empty();
+      reading.append(replacement.empty() ? part.key : replacement);
+      start += count;
+    }
+    if (current && start == keys.size() && corrected) {
+      converter->InsertAiReadingCorrection(reading, prefix.value);
+      Output(command);
+      return true;
+    }
+  }
+#endif
+
   // A unit with a known boundary is one original segment, in order. An
   // aggregate with an unknown internal boundary covers baseline_keys.size()
   // segments and is skipped.

@@ -211,7 +211,7 @@ runtime="$app/Contents/Resources/ZenzRuntime"
 llama="$runtime/llama-server"
 scorer="$runtime/mozc_zenz_scorer"
 guard="$runtime/mozc_zenz_guard"
-model="$runtime/models/zenz-v3.2-small-Q5_K_M.gguf"
+model="$runtime/models/curren-v1-small-Q5_K_M.gguf"
 contract="$runtime/BUILD-CONTRACT.txt"
 license_dir="$runtime/licenses"
 
@@ -288,7 +288,7 @@ required_payload=(
   "$license_dir/Apache-2.0.txt"
   "$license_dir/llama.cpp-MIT.txt"
   "$license_dir/THIRD_PARTY_NOTICES.md"
-  "$license_dir/zenz-v3.2-small-gguf.txt"
+  "$license_dir/curren-v1.txt"
 )
 
 for payload_file in "${required_payload[@]}"; do
@@ -325,11 +325,12 @@ dual_liveness_patch_sha="$(
 patched_llama_main_sha="$(
   contract_value "$contract" patched_llama_server_main_sha256
 )"
+# The original runtime pin is retained separately from the local model pin.
 model_repository="$(
-  contract_value "$contract" model_repository
+  contract_value "$contract" runtime_input_model_repository
 )"
-model_revision="$(contract_value "$contract" model_revision)"
-contract_model_sha="$(contract_value "$contract" model_sha256)"
+model_revision="$(contract_value "$contract" runtime_input_model_revision)"
+contract_model_sha="$(contract_value "$contract" runtime_input_model_sha256)"
 minimum_macos="$(contract_value "$contract" minimum_macos)"
 architectures="$(contract_value "$contract" architectures)"
 unsigned_universal_sha="$(
@@ -420,14 +421,18 @@ actual_model_sha="$(sha256_file "$model")"
 
 echo "Model SHA256 = $actual_model_sha"
 
-[[ "$actual_model_sha" == "$EXPECTED_MODEL_SHA" ]] ||
+# Check the exact private GGUF, its contract and the generated notices
+# independently of the platform-shared upstream runtime assets.
+/usr/bin/python3 "$script_dir/checked/curren_assets.py" verify \
+  "$model" "$script_dir/BUILD-CONTRACT.txt" \
+  "$script_dir/licenses/THIRD_PARTY_NOTICES.md" \
+  "$src_root/data/installer/credits_en.html" "$runtime"
+[[ "$actual_model_sha" == "$(contract_value "$contract" model_sha256)" ]] ||
   die "Final model identity mismatch"
 
 for license_name in \
   Apache-2.0.txt \
-  llama.cpp-MIT.txt \
-  THIRD_PARTY_NOTICES.md \
-  zenz-v3.2-small-gguf.txt; do
+  llama.cpp-MIT.txt; do
 
   source_license="$script_dir/licenses/$license_name"
   payload_license="$license_dir/$license_name"

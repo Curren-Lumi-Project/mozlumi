@@ -197,6 +197,10 @@ class EngineConverter : public EngineConverterInterface {
   bool AddStrayRomajiFixes(const composer::Composer& composer,
                            const commands::Context& context) override;
 
+  std::string ChangedAiReading(size_t start, size_t count,
+                               absl::string_view value) override;
+  bool InsertAiReadingCorrection(absl::string_view reading,
+                                 absl::string_view value) override;
   size_t InsertExternalSegmentCandidates(
       absl::Span<const ExternalSegmentCandidate> candidates,
       absl::string_view description, int position) override;
