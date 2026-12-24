@@ -4,6 +4,7 @@
 #endif
 
 #include <chrono>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -68,6 +69,15 @@ class SessionTestPeer {
     composer->SetPreeditTextForTestOnly(preedit);
     EXPECT_EQ(composer->GetStringForPreedit(), preedit);
     return s.CanPromoteTypoFix();
+  }
+
+  static bool ReadingScorePending(const Session& s) {
+    return s.pending_typo_zenz_.pending &&
+           s.pending_typo_zenz_.reading_fix.has_value();
+  }
+
+  static bool CanScoreReading(const Session& s) {
+    return s.CanScoreAiReadingFix();
   }
 
   static void SetAiHint(Session& s) {
@@ -253,6 +263,49 @@ class TypoReply : public ZenzClient {
   Mode mode_;
 };
 
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+class ReadingReply : public ZenzClient {
+ public:
+  enum Mode { kStrong, kBoundary, kMissing, kTimeout, kInvalid, kSlow };
+  explicit ReadingReply(Mode mode) : mode_(mode) {}
+  bool IsAvailable() const override { return true; }
+
+  ZenzLiveResponse Convert(const ZenzLiveRequest& request) override {
+    ZenzLiveResponse response;
+    response.generation = request.generation;
+    response.key = request.key;
+    response.ok = true;
+    std::string prefix;
+    std::vector<std::string> jobs;
+    if (!zenz::DecodeZenzTypoBatchPrompt(request.prompt, &prefix, &jobs)) {
+      original_ = request.mozc_value;
+      response.value = "卵";
+      return response;
+    }
+    if (mode_ == kSlow) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(350));
+    }
+    response.timeout = mode_ == kTimeout;
+    EXPECT_GE(jobs.size(), 2u);
+    if (jobs.size() < 2) return response;
+    EXPECT_EQ(jobs[jobs.size() - 2], "タナゴ\uEE01" + original_);
+    EXPECT_EQ(jobs.back(), "タマゴ\uEE01卵");
+    std::vector<zenz::ZenzTypoBatchResult> scores(jobs.size());
+    // A deliberately adverse continuation must not affect the forced score.
+    scores[jobs.size() - 2] = {true, -15, 0, ""};
+    double score = mode_ == kBoundary ? -5.0 : -4.9999;
+    if (mode_ == kInvalid) score = std::numeric_limits<double>::infinity();
+    scores.back() = {mode_ != kMissing, score, -100, ""};
+    response.value = zenz::EncodeZenzTypoBatchResponse(scores);
+    return response;
+  }
+
+ private:
+  Mode mode_;
+  std::string original_;
+};
+#endif
+
 std::string Shown(const commands::Command& command) {
   std::string value;
   for (const auto& part : command.output().preedit().segment()) {
@@ -276,7 +329,7 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
     SetZenzClientDisabledForTest(false);
   }
 
-  enum class Pause { kNone, kBeforeAnswer, kBeforeRank };
+  enum class Pause { kNone, kBeforeAnswer, kBeforeRank, kReadingScore };
 
   // Exercise the product dictionary and the actual pre-Space suggestion list
   // with a fresh profile. No conversion command or AI response is involved.
@@ -364,11 +417,12 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
 
   void StartTypo(bool commit_shown,
                  TypoReply::Mode mode = TypoReply::Mode::kStrong,
-                 bool weak = false, const std::string& raw = "denhsa") {
+                 bool weak = false, const std::string& raw = "denhsa",
+                 std::unique_ptr<ZenzClient> reading = nullptr) {
     auto config = config::ConfigHandler::GetProductDefaultConfig();
     config.set_use_ai_conversion(true);
     config.set_ai_candidate_first(false);
-    config.set_ai_candidate_auto_first(false);
+    config.set_ai_candidate_auto_first(reading != nullptr);
     config.set_enter_commit_candidate(commit_shown
         ? config::Config::ENTER_COMMIT_SHOWN
         : config::Config::ENTER_COMMIT_AFTER_AI);
@@ -383,8 +437,8 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
     session_->SetRequest(request);
     session_->SetTable(table);
     session_->SetKeyMapManager(std::make_shared<keymap::KeyMapManager>(config));
-    SessionTestPeer::PrepareTypo(*session_, std::make_unique<TypoReply>(mode),
-                                 raw);
+    if (!reading) reading = std::make_unique<TypoReply>(mode);
+    SessionTestPeer::PrepareTypo(*session_, std::move(reading), raw);
     pending_.Clear();
     pending_.mutable_input()->set_type(commands::Input::SEND_KEY);
     pending_.mutable_input()->mutable_key()->set_special_key(
@@ -420,7 +474,9 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
       ASSERT_TRUE(session_->SendCommand(&command));
       ranked_ |= SessionTestPeer::Ranking(*session_);
       same_word_ |= SessionTestPeer::CheckingSameWord(*session_);
-      if (pause == Pause::kBeforeRank && ranked_) {
+      if ((pause == Pause::kBeforeRank && ranked_) ||
+          (pause == Pause::kReadingScore &&
+           SessionTestPeer::ReadingScorePending(*session_))) {
         pending_ = std::move(command);
         return;
       }
@@ -445,14 +501,15 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
 
   // In this private test profile, remove prediction history first. A successful
   // deletion then witnesses a conversion-history entry, independent of rank.
-  bool RemoveLearning(const std::string& value) {
+  bool RemoveLearning(const std::string& value,
+                      const std::string& key = "はんえい") {
     engine_->ClearUserPrediction();
     engine_->Wait();
     Segments segments;
     Segment* segment = segments.add_segment();
-    segment->set_key("はんえい");
+    segment->set_key(key);
     auto* c = segment->add_candidate();
-    c->key = c->content_key = "はんえい";
+    c->key = c->content_key = key;
     c->value = c->content_value = value;
     return engine_->GetConverter()->DeleteCandidateFromHistory(segments, 0, 0);
   }
@@ -779,6 +836,92 @@ TEST_F(AiHistoryTest, RejectedWordIsNotAdvertisedByAnUnchangedLabel) {
 }
 
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
+TEST_F(AiHistoryTest, ReadingPromotionNeedsAllSettingsAndNoLatin) {
+  StartTypo(false, TypoReply::Mode::kStrong, false, "tanago",
+            std::make_unique<ReadingReply>(ReadingReply::kStrong));
+  ASSERT_TRUE(SessionTestPeer::CanScoreReading(*session_));
+  const auto initial = session_->context().GetConfig();
+  for (int i = 0; i < 6; ++i) {
+    auto config = initial;
+    switch (i) {
+      case 0: config.set_use_typing_correction(false); break;
+      case 1: config.set_use_typo_correction_conversion(false); break;
+      case 2:
+        config.set_typo_correction_strength(config::Config::TYPO_CORRECTION_WEAK);
+        break;
+      case 3: config.set_ai_candidate_auto_first(false); break;
+      case 4: config.set_ai_candidate_first(true); break;
+      case 5: config.set_use_ai_conversion(false); break;
+    }
+    session_->SetConfig(config);
+    EXPECT_FALSE(SessionTestPeer::CanScoreReading(*session_)) << i;
+  }
+  StartTypo(false, TypoReply::Mode::kStrong, false, "denhsa",
+            std::make_unique<ReadingReply>(ReadingReply::kStrong));
+  EXPECT_FALSE(SessionTestPeer::CanScoreReading(*session_));
+}
+
+TEST_F(AiHistoryTest, WholeReadingScoreMustBeUsableAndStrictlyAboveMargin) {
+  for (auto mode : {ReadingReply::kBoundary, ReadingReply::kMissing,
+                    ReadingReply::kTimeout, ReadingReply::kInvalid}) {
+    StartTypo(false, TypoReply::Mode::kStrong, false, "tanago",
+              std::make_unique<ReadingReply>(mode));
+    Poll(std::move(pending_));
+    EXPECT_EQ(shown_, typed_);
+    EXPECT_TRUE(last_.typing_correction_available());
+    commands::Command next;
+    ASSERT_TRUE(session_->ConvertNext(&next));
+    EXPECT_EQ(Shown(next), "卵");
+  }
+}
+
+TEST_F(AiHistoryTest, ReadingPromotionRestoresSpaceAndShownEnter) {
+  StartTypo(true, TypoReply::Mode::kStrong, false, "tanago",
+            std::make_unique<ReadingReply>(ReadingReply::kStrong));
+  Poll(std::move(pending_));
+  ASSERT_EQ(shown_, "卵");
+  EXPECT_TRUE(last_.typing_correction_available());
+  EXPECT_FALSE(last_.ai_candidate_available());
+  EXPECT_FALSE(last_.ai_candidate_applied());
+  EXPECT_TRUE(hint_.empty());
+  EXPECT_EQ(Enter(), typed_);
+}
+
+TEST_F(AiHistoryTest, PromotedReadingDoesNotLearnTheWrongKey) {
+  StartTypo(false, TypoReply::Mode::kStrong, false, "tanago",
+            std::make_unique<ReadingReply>(ReadingReply::kStrong));
+  // A cold reverse dictionary can take longer than the entire wait on a
+  // debug build. Press Enter while the score is pending, before its callback.
+  Poll(std::move(pending_), "", Pause::kReadingScore);
+  ASSERT_TRUE(SessionTestPeer::ReadingScorePending(*session_));
+  ASSERT_EQ(Enter(), "卵");
+  session_.reset();
+  engine_->Wait();
+  EXPECT_FALSE(RemoveLearning("卵", "たなご"));
+}
+
+TEST_F(AiHistoryTest, ReadingPromotionDoesNotExtendEnterDeadline) {
+  StartTypo(false, TypoReply::Mode::kStrong, false, "tanago",
+            std::make_unique<ReadingReply>(ReadingReply::kSlow));
+  // A cold reverse dictionary can take longer than the entire wait on a
+  // debug build. Press Enter while the score is pending, before its callback.
+  Poll(std::move(pending_), "", Pause::kReadingScore);
+  ASSERT_TRUE(SessionTestPeer::ReadingScorePending(*session_));
+  EXPECT_EQ(Enter(), typed_);
+}
+
+TEST_F(AiHistoryTest, NextSpaceReturnsToTheOriginalAfterReadingPromotion) {
+  StartTypo(true, TypoReply::Mode::kStrong, false, "tanago",
+            std::make_unique<ReadingReply>(ReadingReply::kStrong));
+  Poll(std::move(pending_));
+  ASSERT_EQ(shown_, "卵");
+  commands::Command next;
+  next.mutable_input()->set_type(commands::Input::SEND_KEY);
+  next.mutable_input()->mutable_key()->set_special_key(commands::KeyEvent::SPACE);
+  ASSERT_TRUE(session_->SendKey(&next));
+  EXPECT_EQ(Shown(next), typed_);
+}
+
 TEST_F(AiHistoryTest, ChangedReadingIsSecondAndDoesNotTeachMistypedKey) {
   ASSERT_NO_FATAL_FAILURE(Convert("遠足", "反映"));
   EXPECT_FALSE(ranked_);

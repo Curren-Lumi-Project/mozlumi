@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -377,6 +378,10 @@ constexpr uint32_t kMaxZenzLiveCorrectionTimeoutMsec = 1000;
 // ready probing, and then the actual completion request.  Since this path is
 // async, a longer poll window does not block the IME thread.
 constexpr uint32_t kZenzLiveCorrectionAsyncWaitMsec = 3000;
+constexpr int kTypoScoreTimeoutMsec = 1500;
+// Compare two complete (reading, surface) pairs. Independent of the gain
+// for generated continuations used to promote stray-romaji fixes.
+constexpr double kAiReadingFixPromoteMargin = 10.0;
 // Mozlumi: inference deadline for an explicit AI conversion (Option+Tab).
 // The live-conversion default (180ms) is too short for a whole sentence; a
 // manual request may wait longer, but stays within the async wait above.
@@ -8248,6 +8253,17 @@ bool Session::CanPromoteTypoFix() const {
          engine::HasStrayRomaji(context_->composer().GetStringForPreedit());
 }
 
+bool Session::CanScoreAiReadingFix() const {
+  const auto& config = context_->GetConfig();
+  return config.use_ai_conversion() && config.ai_candidate_auto_first() &&
+         !config.ai_candidate_first() && config.use_typing_correction() &&
+         config.use_typo_correction_conversion() &&
+         config.typo_correction_strength() !=
+             config::Config::TYPO_CORRECTION_WEAK &&
+         context_->composer().GetInputFieldType() != commands::Context::PASSWORD &&
+         !engine::HasLatinFrom(context_->composer().GetStringForPreedit(), 0);
+}
+
 bool Session::ApplyAiCandidates(commands::Command* command) {
   // The typo scoring shares the callback type with the AI candidates.
   if (pending_typo_zenz_.pending &&
@@ -8324,10 +8340,14 @@ void Session::FinishAiWorkBeforeCommit() {
       zenz_live_corrector_ == nullptr) {
     return;
   }
-  const bool wait_for_typo = CanPromoteTypoFix();
+  const bool wait_for_stray = CanPromoteTypoFix();
+  // Generation may first discover the reading fix inside this wait loop.
+  const auto wait_for_typo = [&] {
+    return wait_for_stray || pending_typo_zenz_.reading_fix.has_value();
+  };
   const auto has_work = [&] {
     return pending_ai_candidates_.pending || pending_ai_rank_.pending ||
-           (wait_for_typo && pending_typo_zenz_.pending);
+           (wait_for_typo() && pending_typo_zenz_.pending);
   };
   if (!has_work()) return;
   // Generation, ranking and typo scoring share one deadline.
@@ -8335,6 +8355,7 @@ void Session::FinishAiWorkBeforeCommit() {
   const absl::Time deadline =
       start + absl::Milliseconds(kAiWaitBeforeCommitMaxMsec);
   finishing_ai_before_commit_ = true;
+  ai_commit_deadline_ = deadline;
   bool done = false;
   // Counted by steps, since tests may stop Clock, and by Clock, since a step
   // takes longer than its sleep (1.04 s instead of 0.3 s on 2026-11-25).
@@ -8342,7 +8363,7 @@ void Session::FinishAiWorkBeforeCommit() {
     // The same as the client's delayed callback: applies the result when it
     // is ready, and submits the AI rank after the AI candidates.
     const bool rank = pending_ai_rank_.pending;
-    const bool typo = wait_for_typo && pending_typo_zenz_.pending;
+    const bool typo = wait_for_typo() && pending_typo_zenz_.pending;
     if (typo && Clock::GetAbslTime() >= deadline) break;
     commands::Command poll;
     poll.mutable_input()->set_type(commands::Input::SEND_COMMAND);
@@ -8371,9 +8392,10 @@ void Session::FinishAiWorkBeforeCommit() {
       break;
     }
     const auto step = absl::Milliseconds(kAiWaitBeforeCommitStepMsec);
-    absl::SleepFor(wait_for_typo ? std::min(step, remaining) : step);
+    absl::SleepFor(wait_for_typo() ? std::min(step, remaining) : step);
   }
   finishing_ai_before_commit_ = false;
+  ai_commit_deadline_ = absl::InfiniteFuture();
   ZenzDebugOutput(absl::StrCat(
       "[ai-wait] before_commit result=", (done ? "done" : "timeout"),
       " waited_ms=",
@@ -8546,8 +8568,24 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
       start += count;
     }
     if (current && start == keys.size() && corrected) {
-      converter->InsertAiReadingCorrection(reading, prefix.value);
+      const bool inserted =
+          converter->InsertAiReadingCorrection(reading, prefix.value);
       Output(command);
+      if (inserted && CanScoreAiReadingFix() &&
+          EvaluateZenzLiveKeyPrivacy(reading).allow &&
+          EvaluateZenzLiveValuePrivacy(prefix.value).allow) {
+        engine::AiReadingPromotion fix{reading, prefix.value, pending.mozc_value,
+                                        context_->composer().GetRawString(),
+                                        std::move(keys)};
+        const auto expired = [&] {
+          return finishing_ai_before_commit_ &&
+                 Clock::GetAbslTime() >= ai_commit_deadline_;
+        };
+        if (converter->CanPromoteAiReadingCorrection(context_->composer(), fix,
+                                                     expired) && !expired()) {
+          MaybeScheduleTypoZenz(command, std::move(fix));
+        }
+      }
       return true;
     }
   }
@@ -9628,7 +9666,9 @@ void Session::AttachTypoZenzPollCallback(commands::Command* command) const {
   callback->set_delay_millisec(kDefaultZenzLiveCorrectionPollMsec);
 }
 
-void Session::MaybeScheduleTypoZenz(commands::Command* command) {
+void Session::MaybeScheduleTypoZenz(
+    commands::Command* command,
+    std::optional<engine::AiReadingPromotion> reading_fix) {
   ClearTypoZenz();
   const config::Config& config = context_->GetConfig();
   // Build 89: the fixes of a conversion can be turned off
@@ -9646,7 +9686,10 @@ void Session::MaybeScheduleTypoZenz(commands::Command* command) {
   std::string typed_key;
   std::vector<engine::SentenceTypoFixForZenz> fixes =
       context_->converter().GetSentenceTypoFixesForZenz(&typed_key);
-  if (fixes.empty() || typed_key.empty() ||
+  if (fixes.empty() && reading_fix) {
+    typed_key = context_->composer().GetQueryForConversion();
+  }
+  if (typed_key.empty() ||
       typed_key != context_->composer().GetQueryForConversion()) {
     return;
   }
@@ -9659,7 +9702,7 @@ void Session::MaybeScheduleTypoZenz(commands::Command* command) {
                                return !EvaluateZenzLiveKeyPrivacy(f.key).allow;
                              }),
               fixes.end());
-  if (fixes.empty()) {
+  if (fixes.empty() && !reading_fix) {
     return;
   }
 
@@ -9692,11 +9735,20 @@ void Session::MaybeScheduleTypoZenz(commands::Command* command) {
   }
   prefix.resize(prefix.size() - kOutputBegin.size());
   std::vector<std::string> forced;
-  forced.push_back(
-      absl::StrCat(prompt_builder.HiraganaToKatakana(typed_key), kOutputBegin));
-  for (const engine::SentenceTypoFixForZenz& fix : fixes) {
-    forced.push_back(
-        absl::StrCat(prompt_builder.HiraganaToKatakana(fix.key), kOutputBegin));
+  const auto forced_reading = [&](absl::string_view key) {
+    return absl::StrCat(prompt_builder.HiraganaToKatakana(key), kOutputBegin);
+  };
+  if (!fixes.empty()) {
+    forced.push_back(forced_reading(typed_key));
+    for (const auto& fix : fixes) forced.push_back(forced_reading(fix.key));
+  }
+  // One worker round trip even when both kinds of correction are present.
+  // The final pair has no generated continuation in its score.
+  if (reading_fix) {
+    forced.push_back(absl::StrCat(forced_reading(typed_key),
+                                  reading_fix->typed_value));
+    forced.push_back(absl::StrCat(forced_reading(reading_fix->key),
+                                  reading_fix->value));
   }
 
   ++zenz_live_generation_;
@@ -9712,10 +9764,11 @@ void Session::MaybeScheduleTypoZenz(commands::Command* command) {
   request.reading_katakana = prompt_builder.HiraganaToKatakana(typed_key);
   request.left_context = assembled_context.left.prompt_context;
   request.pipe_name = config.zenz_live_correction_pipe_name();
-  request.timeout_msec = 1500;
+  request.timeout_msec = kTypoScoreTimeoutMsec;
   request.max_output_chars = 256;
   request.issued_at = Clock::GetAbslTime();
 
+  pending_typo_zenz_.reading_fix = std::move(reading_fix);
   pending_typo_zenz_.pending = true;
   pending_typo_zenz_.generation = request.generation;
   pending_typo_zenz_.key = typed_key;
@@ -9763,12 +9816,13 @@ bool Session::ApplyTypoZenz(commands::Command* command) {
   }
 
   const PendingTypoZenz pending = std::move(pending_typo_zenz_);
+  const size_t ordinary = pending.fixes.empty() ? 0 : pending.fixes.size() + 1;
   ClearTypoZenz();
 
   std::vector<zenz::ZenzTypoBatchResult> results;
   if (!response->ok || response->timeout ||
       !zenz::DecodeZenzTypoBatchResponse(response->value, &results) ||
-      results.size() != pending.fixes.size() + 1) {
+      results.size() != ordinary + (pending.reading_fix ? 2 : 0)) {
     ZenzDebugOutput(absl::StrCat(
         "[typo-zenz] response not usable timeout=",
         ZenzBool(response->timeout), " reason=",
@@ -9778,6 +9832,32 @@ bool Session::ApplyTypoZenz(commands::Command* command) {
   }
 
   const config::Config& config = context_->GetConfig();
+  if (pending.reading_fix) {
+    const auto& fix = *pending.reading_fix;
+    const auto& typed = results[ordinary];
+    const auto& corrected = results[ordinary + 1];
+    const double difference = corrected.forced_logprob - typed.forced_logprob;
+    if (typed.ok && corrected.ok && std::isfinite(difference) &&
+        difference > kAiReadingFixPromoteMargin && CanScoreAiReadingFix() &&
+        Clock::GetAbslTime() < ai_commit_deadline_ &&
+        context_->composer().GetRawString() == fix.raw &&
+        Clock::GetAbslTime() - pending.issued_at <
+            absl::Milliseconds(kTypoScoreTimeoutMsec)) {
+      std::unique_ptr<ImeContext> before;
+      if (CommitsShownCandidate(config)) {
+        before = std::make_unique<ImeContext>(*context_);
+      }
+      if (context_->mutable_converter()->PromoteAiReadingCorrection(fix)) {
+        ai_candidate_badge_ = AiCandidateBadge::kNone;
+        ai_candidate_hint_.clear();
+        if (before) RememberShownBeforeAiFirst(std::move(before));
+      }
+    }
+  }
+  if (pending.fixes.empty()) {
+    Output(command);
+    return true;
+  }
   std::vector<ZenzTypoScoredFix> scored;
   for (size_t i = 0; i < pending.fixes.size(); ++i) {
     const engine::SentenceTypoFixForZenz& fix = pending.fixes[i];

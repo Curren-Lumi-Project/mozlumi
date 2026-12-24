@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <cstdlib>
 #include <limits>
 #include <memory>
@@ -2201,6 +2202,128 @@ bool EngineConverter::InsertAiReadingCorrection(absl::string_view reading,
   return true;
 }
 
+bool EngineConverter::IsOneKeyReadingFix(
+    const composer::Composer& composer, absl::string_view reading,
+    const std::function<bool()>& expired) {
+  const std::string raw = composer.GetRawString();
+  if (raw.empty() || reading.empty() ||
+      !std::all_of(raw.begin(), raw.end(),
+                   [](unsigned char c) { return c >= ' ' && c <= '~'; })) {
+    return false;
+  }
+  const auto normalize = [](absl::string_view s) {
+    return japanese::KatakanaToHiragana(japanese::HalfWidthToFullWidth(s));
+  };
+  const std::string target = normalize(reading);
+  if (normalize(composer.GetQueryForConversion()) == target) return false;
+
+  // Keep the active table (including custom rules). GetQueryForConversion
+  // finalizes pending input such as a trailing n exactly as Space does.
+  composer::Composer prefix = composer;
+  prefix.EditErase();
+  prefix.SetInputMode(composer.GetInputMode());
+  const auto matches = [&](std::string suffix) {
+    composer::Composer trial = prefix;
+    if (!suffix.empty()) trial.InsertCharacter(std::move(suffix));
+    return normalize(trial.GetQueryForConversion()) == target;
+  };
+  // Try the first differing key in a canonical spelling before enumerating
+  // alternatives. This is only a hint: change exactly one raw key and always
+  // verify it with the user's table. Other spellings fall through below.
+  const std::string hint = japanese::HiraganaToRomanji(target);
+  size_t pos = 0;
+  while (pos < raw.size() && pos < hint.size() && raw[pos] == hint[pos]) ++pos;
+  if (expired && expired()) return false;
+  if (pos < raw.size() && matches(std::string(raw).erase(pos, 1))) return true;
+  if (pos < hint.size() && hint[pos] >= ' ' && hint[pos] <= '~') {
+    if (pos < raw.size() &&
+        matches(std::string(raw).replace(pos, 1, 1, hint[pos]))) return true;
+    if (matches(std::string(raw).insert(pos, 1, hint[pos]))) return true;
+  }
+  if (pos + 1 < raw.size() && raw[pos] != raw[pos + 1]) {
+    std::string swapped = raw;
+    std::swap(swapped[pos], swapped[pos + 1]);
+    if (matches(std::move(swapped))) return true;
+  }
+
+  // No neighbor constraint or prediction-length limit. Share the unedited
+  // prefix and try the common lower-case keys first.
+  for (size_t i = 0; i <= raw.size(); ++i) {
+    if (i < raw.size() && matches(raw.substr(i + 1))) return true;
+    if (i + 1 < raw.size() && raw[i] != raw[i + 1]) {
+      std::string swapped = raw.substr(i);
+      std::swap(swapped[0], swapped[1]);
+      if (matches(std::move(swapped))) return true;
+    }
+    std::string inserted = " " + raw.substr(i);
+    std::string substituted = raw.substr(i);
+    for (int j = 0; j < 95; ++j) {
+      if (expired && expired()) return false;
+      const char key = ' ' + ('a' - ' ' + j) % 95;
+      if (i < raw.size() && raw[i] != key) {
+        substituted[0] = key;
+        if (matches(substituted)) return true;
+      }
+      if (i == 0 || key != raw[i - 1]) {
+        inserted[0] = key;
+        if (matches(inserted)) return true;
+      }
+    }
+    if (i < raw.size()) prefix.InsertCharacter(raw.substr(i, 1));
+  }
+  return false;
+}
+
+bool EngineConverter::CanRestoreTypedReading(const AiReadingPromotion& fix) const {
+  if (!CheckState(CONVERSION) || candidate_moved_ || segment_index_ != 0 ||
+      candidate_list_.size() < 2 || candidate_list_.focused_id() != 0 ||
+      candidate_list_.candidate(1).id() != 1 || fix.segment_keys.empty() ||
+      segments_.conversion_segments_size() != fix.segment_keys.size()) {
+    return false;
+  }
+  // Unlike stray-romaji fixes there need not be a typo pool. The original
+  // top of *every* segment must still reconstruct the scored Space text.
+  std::vector<ExternalSegmentCandidate> typed;
+  std::string value;
+  for (size_t i = 0; i < fix.segment_keys.size(); ++i) {
+    const Segment& segment = segments_.conversion_segment(i);
+    if (segment.key() != fix.segment_keys[i] || segment.candidates_size() == 0 ||
+        segment.candidate(0).effective_converted_segment_count() != 1 ||
+        (i < selected_candidate_indices_.size() &&
+         selected_candidate_indices_[i] != 0)) {
+      return false;
+    }
+    value.append(segment.candidate(0).value);
+    typed.push_back({i, fix.segment_keys[i], segment.candidate(0).value});
+  }
+  const Segment& top = segments_.conversion_segment(0);
+  if (value != fix.typed_value || top.candidates_size() < 2 ||
+      top.candidate(0).value == fix.value || CountUserChosenTopSegments(typed)) {
+    return false;
+  }
+  const auto& second = top.candidate(1);
+  return second.mozlumi_ai_reading_fix && second.key == fix.key &&
+         second.value == fix.value &&
+         second.effective_converted_segment_count() == fix.segment_keys.size();
+}
+
+bool EngineConverter::CanPromoteAiReadingCorrection(
+    const composer::Composer& composer, const AiReadingPromotion& fix,
+    const std::function<bool()>& expired) const {
+  return CanRestoreTypedReading(fix) &&
+         IsOneKeyReadingFix(composer, fix.key, expired);
+}
+
+bool EngineConverter::PromoteAiReadingCorrection(const AiReadingPromotion& fix) {
+  if (!CanRestoreTypedReading(fix)) return false;
+  segments_.mutable_conversion_segment(0)->move_candidate(1, 0);
+  if (!selected_candidate_indices_.empty()) selected_candidate_indices_[0] = 0;
+  typing_correction_offered_ = true;
+  UpdateCandidateList();
+  candidate_list_.MoveToId(0);
+  return true;
+}
+
 int EngineConverter::ReplaceSentenceTypoFixes(
     absl::Span<const SentenceTypoChoiceToApply> choices,
     absl::string_view raw, bool* promoted) {
@@ -2223,8 +2346,11 @@ int EngineConverter::ReplaceSentenceTypoFixes(
   }
   const uint32_t span = segments_.conversion_segments_size();
 
-  // Removes the sentence fixes offered by Mozc's rule.
-  for (int i = static_cast<int>(top_segment->candidates_size()) - 1; i >= 1;
+  // Reserve both the promoted AI correction and the original conversion.
+  const bool reading_first = top_segment->candidate(0).mozlumi_ai_reading_fix;
+  if (reading_first && candidate_moved_) return -1;
+  for (int i = static_cast<int>(top_segment->candidates_size()) - 1;
+       i >= (reading_first ? 2 : 1);
        --i) {
     const converter::Candidate& c = top_segment->candidate(i);
     if (c.mozlumi_ai_reading_fix ||
@@ -2248,15 +2374,16 @@ int EngineConverter::ReplaceSentenceTypoFixes(
     return index < top_segment->candidates_size() &&
            top_segment->candidate(index).mozlumi_ai_reading_fix;
   };
-  int position = has_reading_fix(1) ? 2 : 1;
+  int position = reading_first || has_reading_fix(1) ? 2 : 1;
   int added = 0;
-  int typed_position = 0;
+  // Copy the typed candidate, never the AI flag or its NO_LEARNING.
+  int typed_position = reading_first ? 1 : 0;
   for (const SentenceTypoChoiceToApply& choice : choices) {
     if (choice.key.empty() || choice.value.empty()) {
       continue;
     }
     const bool first =
-        wants_first && &choice == &choices.front() &&
+        !reading_first && wants_first && &choice == &choices.front() &&
         !HasLatinAfterAlphabetWords(choice.key) &&
         !(sentence_typo_original_.size() == 1 &&
           sentence_typo_original_.front().value == choice.value) &&

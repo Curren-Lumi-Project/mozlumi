@@ -550,6 +550,7 @@ class Session {
     std::string key;
     std::string left_context;
     std::vector<engine::SentenceTypoFixForZenz> fixes;
+    std::optional<engine::AiReadingPromotion> reading_fix;
     absl::Time issued_at;
     uint32_t poll_count = 0;
   };
@@ -598,6 +599,7 @@ class Session {
   // Mozlumi: true while FinishAiWorkBeforeCommit() applies the AI results;
   // only typo scoring that can affect the first candidate may start then.
   bool finishing_ai_before_commit_ = false;
+  absl::Time ai_commit_deadline_ = absl::InfiniteFuture();
   // Mozlumi (1.3.7 Build 104): the number of physical keys (SendKey()), and
   // the conversion as shown before the AI conversion went first, when it went
   // first, the number of keys then, and the preedit right after it went first
@@ -983,7 +985,10 @@ class Session {
   // the conversion (and its AI candidate) is shown, and replaces the fixes
   // in the candidate list with the ones Zenz prefers.
   bool CanPromoteTypoFix() const;
-  void MaybeScheduleTypoZenz(commands::Command* command);
+  bool CanScoreAiReadingFix() const;
+  void MaybeScheduleTypoZenz(
+      commands::Command* command,
+      std::optional<engine::AiReadingPromotion> reading_fix = std::nullopt);
   bool ApplyTypoZenz(commands::Command* command);
   void AttachTypoZenzPollCallback(commands::Command* command) const;
   void ClearTypoZenz();

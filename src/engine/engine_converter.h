@@ -34,6 +34,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -201,6 +202,13 @@ class EngineConverter : public EngineConverterInterface {
                                absl::string_view value) override;
   bool InsertAiReadingCorrection(absl::string_view reading,
                                  absl::string_view value) override;
+  static bool IsOneKeyReadingFix(const composer::Composer& composer,
+                                 absl::string_view reading,
+                                 const std::function<bool()>& expired = {});
+  bool CanPromoteAiReadingCorrection(
+      const composer::Composer& composer, const AiReadingPromotion& fix,
+      const std::function<bool()>& expired = {}) const override;
+  bool PromoteAiReadingCorrection(const AiReadingPromotion& fix) override;
   size_t InsertExternalSegmentCandidates(
       absl::Span<const ExternalSegmentCandidate> candidates,
       absl::string_view description, int position) override;
@@ -416,6 +424,7 @@ class EngineConverter : public EngineConverterInterface {
   // candidate.
   std::string GetTypingCorrectionHint() const;
   bool RestoreTypedSegmentsForTypoPromotion();
+  bool CanRestoreTypedReading(const AiReadingPromotion& fix) const;
   // Mozlumi (1.3.7 Build 101): a typo fix of the whole conversion in the top
   // segment, and whether one is a candidate now (typing_correction_offered_
   // stays after the fixes are gone, e.g. after the segments are resized).

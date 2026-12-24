@@ -34,6 +34,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -50,6 +51,16 @@
 
 namespace mozc {
 namespace engine {
+
+// A whole-sentence reading correction and the Space conversion it must
+// leave available. Recheck both after the asynchronous score arrives.
+struct AiReadingPromotion {
+  std::string key;
+  std::string value;
+  std::string typed_value;
+  std::string raw;
+  std::vector<std::string> segment_keys;
+};
 
 struct ConversionPreferences {
   bool use_history;
@@ -351,6 +362,15 @@ class EngineConverterInterface {
   }
   virtual bool InsertAiReadingCorrection(absl::string_view reading,
                                          absl::string_view value) {
+    return false;
+  }
+
+  virtual bool CanPromoteAiReadingCorrection(
+      const composer::Composer& composer, const AiReadingPromotion& fix,
+      const std::function<bool()>& expired = {}) const {
+    return false;
+  }
+  virtual bool PromoteAiReadingCorrection(const AiReadingPromotion& fix) {
     return false;
   }
 
