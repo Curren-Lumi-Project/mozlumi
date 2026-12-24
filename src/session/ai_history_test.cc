@@ -44,8 +44,18 @@ class SessionTestPeer {
                           const std::string& raw) {
     s.zenz_live_corrector_ =
         std::make_unique<ZenzLiveCorrector>(std::move(reply));
-    s.context_->mutable_composer()->InsertCharacter(raw);
-    s.context_->set_state(ImeContext::COMPOSITION);
+    // One key at a time: the composer's automatic mode switch runs at
+    // word boundaries, which a single InsertCharacter(raw) would skip.
+    for (char c : raw) {
+      commands::Command cmd;
+      auto* input = cmd.mutable_input();
+      input->set_type(commands::Input::SEND_KEY);
+      auto* key = input->mutable_key();
+      key->set_activated(true);
+      key->set_mode(commands::HIRAGANA);
+      key->set_key_code(c);
+      ASSERT_TRUE(s.SendKey(&cmd));
+    }
   }
 
   static bool CanPromote(Session& s, const std::string& preedit) {
@@ -199,7 +209,7 @@ class FixedReply : public ZenzClient {
 // Use the real dictionary and polling path, with deterministic scores.
 class TypoReply : public ZenzClient {
  public:
-  enum class Mode { kStrong, kSmall, kTimeout, kSlow };
+  enum class Mode { kStrong, kSmall, kTimeout, kSlow, kPreferAllFixes };
   explicit TypoReply(Mode mode) : mode_(mode) {}
   bool IsAvailable() const override { return true; }
 
@@ -223,8 +233,11 @@ class TypoReply : public ZenzClient {
     response.timeout = mode_ == Mode::kTimeout;
     std::vector<zenz::ZenzTypoBatchResult> scores;
     for (const auto& job : jobs) {
-      const bool target = job.starts_with("デンシャ") ||
-                          job.starts_with("サカナヲタベル");
+      const bool target = !scores.empty() &&
+                          (mode_ == Mode::kPreferAllFixes ||
+                           mode_ == Mode::kSmall ||
+                           job.starts_with("デンシャ") ||
+                           job.starts_with("サカナヲタベル"));
       const double score = target ? (mode_ == Mode::kSmall ? -26 : -1) : -30;
       scores.push_back({true, score, 0.0, ""});
     }
@@ -535,6 +548,24 @@ TEST_F(AiHistoryTest, NoPromotionWithWeakCorrectionSmallGainOrTimeout) {
     Poll(std::move(pending_));
     EXPECT_EQ(shown_, typed_);
   }
+}
+
+TEST_F(AiHistoryTest, AutoSwitchedEnglishWordSurvivesHighScoringFix) {
+  StartTypo(false, TypoReply::Mode::kPreferAllFixes, false, "googlede");
+  ASSERT_EQ(typed_, "googleで");
+  Poll(std::move(pending_));
+  EXPECT_TRUE(last_.typing_correction_available());
+  EXPECT_FALSE(last_.typing_correction_hint().empty());
+  EXPECT_EQ(shown_, typed_);
+  EXPECT_EQ(Enter(), typed_);
+}
+
+TEST_F(AiHistoryTest, SmallGainKeepsDmFirst) {
+  StartTypo(false, TypoReply::Mode::kSmall, false, "dmwokaku");
+  ASSERT_EQ(typed_, "dmを書く");
+  Poll(std::move(pending_));
+  EXPECT_EQ(shown_, typed_);
+  EXPECT_EQ(Enter(), typed_);
 }
 
 TEST_F(AiHistoryTest, NoStrayRomajiKeepsTypedFirstAndFixAsHint) {
