@@ -2,7 +2,7 @@ name: Mozlumi Debian 13 amd64 prototype
 
 on:
   push:
-    branches: [feat/v1.4.0]
+    branches: [feat/v1.4.0, feat/typo-first]
 
 permissions:
   contents: read
