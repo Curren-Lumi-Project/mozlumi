@@ -8239,6 +8239,15 @@ void Session::MaybeScheduleAiCandidates(commands::Command* command) {
   AttachAiCandidatesPollCallback(command);
 }
 
+bool Session::CanPromoteTypoFix() const {
+  const auto& config = context_->GetConfig();
+  return config.use_typing_correction() &&
+         config.use_typo_correction_conversion() &&
+         config.typo_correction_strength() !=
+             config::Config::TYPO_CORRECTION_WEAK &&
+         engine::HasStrayRomaji(context_->composer().GetStringForPreedit());
+}
+
 bool Session::ApplyAiCandidates(commands::Command* command) {
   // The typo scoring shares the callback type with the AI candidates.
   if (pending_typo_zenz_.pending &&
@@ -8253,7 +8262,7 @@ bool Session::ApplyAiCandidates(commands::Command* command) {
           pending_ai_rank_.generation) {
     const bool result = ApplyAiRank(command);
     if (!pending_ai_rank_.pending && !command->output().has_callback() &&
-        !finishing_ai_before_commit_) {
+        (!finishing_ai_before_commit_ || CanPromoteTypoFix())) {
       MaybeScheduleTypoZenz(command);
     }
     return result;
@@ -8271,7 +8280,7 @@ bool Session::ApplyAiCandidates(commands::Command* command) {
         return result;
       }
     }
-    if (!finishing_ai_before_commit_) {
+    if (!finishing_ai_before_commit_ || CanPromoteTypoFix()) {
       MaybeScheduleTypoZenz(command);
     }
   }
@@ -8312,11 +8321,19 @@ std::string ShownConversion(const ImeContext& context) {
 void Session::FinishAiWorkBeforeCommit() {
   if (context_->state() != ImeContext::CONVERSION ||
       CommitsShownCandidate(context_->GetConfig()) ||
-      zenz_live_corrector_ == nullptr ||
-      (!pending_ai_candidates_.pending && !pending_ai_rank_.pending)) {
+      zenz_live_corrector_ == nullptr) {
     return;
   }
+  const bool wait_for_typo = CanPromoteTypoFix();
+  const auto has_work = [&] {
+    return pending_ai_candidates_.pending || pending_ai_rank_.pending ||
+           (wait_for_typo && pending_typo_zenz_.pending);
+  };
+  if (!has_work()) return;
+  // Generation, ranking and typo scoring share one deadline.
   const absl::Time start = Clock::GetAbslTime();
+  const absl::Time deadline =
+      start + absl::Milliseconds(kAiWaitBeforeCommitMaxMsec);
   finishing_ai_before_commit_ = true;
   bool done = false;
   // Counted by steps, since tests may stop Clock, and by Clock, since a step
@@ -8325,27 +8342,36 @@ void Session::FinishAiWorkBeforeCommit() {
     // The same as the client's delayed callback: applies the result when it
     // is ready, and submits the AI rank after the AI candidates.
     const bool rank = pending_ai_rank_.pending;
+    const bool typo = wait_for_typo && pending_typo_zenz_.pending;
+    if (typo && Clock::GetAbslTime() >= deadline) break;
     commands::Command poll;
     poll.mutable_input()->set_type(commands::Input::SEND_COMMAND);
     commands::SessionCommand* session_command =
         poll.mutable_input()->mutable_command();
     session_command->set_type(commands::SessionCommand::APPLY_AI_CANDIDATES);
-    session_command->set_live_conversion_generation(
-        rank ? pending_ai_rank_.generation
-             : pending_ai_candidates_.generation);
-    session_command->set_live_conversion_key(
-        rank ? pending_ai_rank_.key : pending_ai_candidates_.key);
+    if (typo) {
+      session_command->set_live_conversion_generation(
+          pending_typo_zenz_.generation);
+      session_command->set_live_conversion_key(pending_typo_zenz_.key);
+    } else {
+      session_command->set_live_conversion_generation(
+          rank ? pending_ai_rank_.generation
+               : pending_ai_candidates_.generation);
+      session_command->set_live_conversion_key(
+          rank ? pending_ai_rank_.key : pending_ai_candidates_.key);
+    }
     ApplyAiCandidates(&poll);
-    if (!pending_ai_candidates_.pending && !pending_ai_rank_.pending) {
+    if (!has_work()) {
       done = true;
       break;
     }
+    const absl::Duration remaining = deadline - Clock::GetAbslTime();
     if (waited >= kAiWaitBeforeCommitMaxMsec ||
-        Clock::GetAbslTime() - start >=
-            absl::Milliseconds(kAiWaitBeforeCommitMaxMsec)) {
+        remaining <= absl::ZeroDuration()) {
       break;
     }
-    absl::SleepFor(absl::Milliseconds(kAiWaitBeforeCommitStepMsec));
+    const auto step = absl::Milliseconds(kAiWaitBeforeCommitStepMsec);
+    absl::SleepFor(wait_for_typo ? std::min(step, remaining) : step);
   }
   finishing_ai_before_commit_ = false;
   ZenzDebugOutput(absl::StrCat(
@@ -9743,22 +9769,38 @@ bool Session::ApplyTypoZenz(commands::Command* command) {
     }
     scored.push_back(std::move(s));
   }
+  ZenzTypoDecisionOptions options;
+  options.can_promote =
+      CanPromoteTypoFix() && Clock::GetAbslTime() - pending.issued_at <
+          absl::Milliseconds(kZenzLiveCorrectionAsyncWaitMsec);
   std::string trace;
   const std::vector<ZenzTypoChoice> choices = DecideZenzTypoChoices(
       results[0].ok, results[0].forced_logprob + results[0].value_logprob,
-      scored, ZenzTypoDecisionOptions(), &trace);
+      scored, options, &trace);
 
   std::vector<engine::SentenceTypoChoiceToApply> to_apply;
   size_t from_zenz = 0;
   for (const ZenzTypoChoice& choice : choices) {
     to_apply.push_back({choice.key, choice.value, choice.edit,
-                        choice.from_zenz ? "AI補正" : "補正"});
+                        choice.from_zenz ? "AI補正" : "補正",
+                        choice.promote});
     if (choice.from_zenz) {
       ++from_zenz;
     }
   }
+  std::unique_ptr<ImeContext> before;
+  if (!choices.empty() && choices.front().promote &&
+      CommitsShownCandidate(config)) {
+    before = std::make_unique<ImeContext>(*context_);
+  }
+  bool promoted = false;
   const int shown = context_->mutable_converter()->ReplaceSentenceTypoFixes(
-      to_apply, context_->composer().GetRawString());
+      to_apply, context_->composer().GetRawString(), &promoted);
+  if (promoted) {
+    ai_candidate_badge_ = AiCandidateBadge::kNone;
+    ai_candidate_hint_.clear();
+    if (before) RememberShownBeforeAiFirst(std::move(before));
+  }
   ZenzDebugOutput(absl::StrCat(
       "[typo-zenz] result typed_ok=", ZenzBool(results[0].ok),
       " fixes=", pending.fixes.size(), " choices=", choices.size(),

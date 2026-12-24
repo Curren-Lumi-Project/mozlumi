@@ -279,6 +279,7 @@ bool EngineConverter::Convert(const composer::Composer& composer,
   typing_correction_offered_ = false;
   sentence_typo_pool_.clear();
   sentence_typo_pool_key_.clear();
+  sentence_typo_original_.clear();
   sentence_typo_pool_can_learn_ = false;
   stray_fix_romaji_.clear();
   self_fix_offers_.clear();
@@ -1894,6 +1895,21 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
     }
     sentence_typo_pool_key_ = sentence_typo_pool_.empty() ? "" : typed_key;
     sentence_typo_pool_can_learn_ = learn_typos;
+    sentence_typo_original_.clear();
+    if (!sentence_typo_pool_.empty() &&
+        HasStrayRomaji(composer.GetStringForPreedit())) {
+      // Inspect Mozc's result before either AI ranking stage can change it.
+      for (const Segment& segment : segments_.conversion_segments()) {
+        if (segment.candidates_size() == 0 ||
+            HasExpandedLatinWord(segment.key(), segment.candidate(0).value)) {
+          sentence_typo_original_.clear();
+          break;
+        }
+        sentence_typo_original_.push_back({sentence_typo_original_.size(),
+                                           std::string(segment.key()),
+                                           segment.candidate(0).value});
+      }
+    }
   }
 
   if (offers.empty() && learned.empty()) {
@@ -2053,15 +2069,46 @@ EngineConverter::GetSentenceTypoFixesForZenz(std::string* typed_key) const {
   return sentence_typo_pool_;
 }
 
+bool EngineConverter::RestoreTypedSegmentsForTypoPromotion() {
+  // The user must be able to get back the entire typed conversion with
+  // one Space. Verify every segment before moving even the first one.
+  if (sentence_typo_original_.empty() ||
+      sentence_typo_original_.size() != segments_.conversion_segments_size()) {
+    return false;
+  }
+  std::vector<int> indices;
+  for (const auto& original : sentence_typo_original_) {
+    const Segment& segment =
+        segments_.conversion_segment(original.segment_index);
+    if (segment.key() != original.key) return false;
+    size_t i = 0;
+    while (i < segment.candidates_size() &&
+           segment.candidate(i).value != original.value) {
+      ++i;
+    }
+    if (i == segment.candidates_size()) return false;
+    indices.push_back(static_cast<int>(i));
+  }
+  for (size_t i = 0; i < indices.size(); ++i) {
+    if (indices[i] != 0) {
+      segments_.mutable_conversion_segment(i)->move_candidate(indices[i], 0);
+    }
+  }
+  return true;
+}
+
 int EngineConverter::ReplaceSentenceTypoFixes(
     absl::Span<const SentenceTypoChoiceToApply> choices,
-    absl::string_view raw) {
+    absl::string_view raw, bool* promoted) {
+  if (promoted) *promoted = false;
   if (!CheckState(CONVERSION) || segments_.conversion_segments_size() == 0 ||
       sentence_typo_pool_.empty()) {
     return -1;
   }
-  // Do not change the list under the user.
-  if (segment_index_ != 0 || candidate_list_.focused_id() != 0 ||
+  // Do not change the list under the user, even if they moved back to 0.
+  const bool wants_first = !choices.empty() && choices.front().promote;
+  if ((wants_first && candidate_moved_) ||
+      segment_index_ != 0 || candidate_list_.focused_id() != 0 ||
       (!selected_candidate_indices_.empty() &&
        selected_candidate_indices_[0] != 0)) {
     return -1;
@@ -2091,24 +2138,37 @@ int EngineConverter::ReplaceSentenceTypoFixes(
   prediction::TypoHabitStore* habits = prediction::TypoHabitStore::Get();
   const std::string raw_string(raw);
   int position = 1;
+  int typed_position = 0;
   for (const SentenceTypoChoiceToApply& choice : choices) {
     if (choice.key.empty() || choice.value.empty()) {
       continue;
     }
+    const bool first =
+        wants_first && &choice == &choices.front() &&
+        !HasLatinAfterAlphabetWords(choice.key) &&
+        !(sentence_typo_original_.size() == 1 &&
+          sentence_typo_original_.front().value == choice.value) &&
+        RestoreTypedSegmentsForTypoPromotion();
     bool duplicated = false;
     for (size_t j = 0; j < top_segment->candidates_size(); ++j) {
       const converter::Candidate& existing = top_segment->candidate(j);
       if (existing.value == choice.value &&
           existing.effective_converted_segment_count() == span) {
-        duplicated = true;
+        // An AI candidate may already have this surface form. Keep one
+        // instance with the corrected reading and typing-correction flag.
+        if (first && j > 0) {
+          top_segment->erase_candidate(j);
+        } else {
+          duplicated = true;
+        }
         break;
       }
     }
     if (duplicated) {
       continue;
     }
-    auto candidate =
-        std::make_unique<converter::Candidate>(top_segment->candidate(0));
+    auto candidate = std::make_unique<converter::Candidate>(
+        top_segment->candidate(typed_position));
     candidate->key = choice.key;
     candidate->content_key = choice.key;
     candidate->value = choice.value;
@@ -2127,9 +2187,15 @@ int EngineConverter::ReplaceSentenceTypoFixes(
     candidate->attributes &= ~converter::Attribute::SPELLING_CORRECTION;
     candidate->mozlumi_misreading_correction.clear();
     top_segment->insert_candidate(
-        std::min<int>(position,
-                      static_cast<int>(top_segment->candidates_size())),
+        first ? 0 : position,
         std::move(candidate));
+    if (first) {
+      typed_position = 1;
+      if (promoted) *promoted = true;
+      if (!selected_candidate_indices_.empty()) {
+        selected_candidate_indices_[0] = 0;
+      }
+    }
     if (sentence_typo_pool_can_learn_ && !raw_string.empty() &&
         !choice.edit.empty()) {
       habits->Remember(raw_string, choice.key, choice.edit);
@@ -3380,6 +3446,7 @@ void EngineConverter::ResetState() {
   typing_correction_offered_ = false;
   sentence_typo_pool_.clear();
   sentence_typo_pool_key_.clear();
+  sentence_typo_original_.clear();
   sentence_typo_pool_can_learn_ = false;
   stray_fix_romaji_.clear();
   self_fix_offers_.clear();

@@ -211,7 +211,7 @@ class EngineConverter : public EngineConverterInterface {
       std::string* typed_key) const override;
   int ReplaceSentenceTypoFixes(
       absl::Span<const SentenceTypoChoiceToApply> choices,
-      absl::string_view raw) override;
+      absl::string_view raw, bool* promoted = nullptr) override;
   std::vector<std::string> GetOfferedTypingCorrectionKeys() const override;
 
   // Fixes the suggestion candidate. Stores the number of characters in the key
@@ -411,6 +411,7 @@ class EngineConverter : public EngineConverterInterface {
   // badge (Output.typing_correction_hint). Empty while a fix is the selected
   // candidate.
   std::string GetTypingCorrectionHint() const;
+  bool RestoreTypedSegmentsForTypoPromotion();
   // Mozlumi (1.3.7 Build 101): a typo fix of the whole conversion in the top
   // segment, and whether one is a candidate now (typing_correction_offered_
   // stays after the fixes are gone, e.g. after the segments are resized).
@@ -553,6 +554,8 @@ class EngineConverter : public EngineConverterInterface {
   // for the session to score with Zenz, and the reading they fix.
   std::vector<SentenceTypoFixForZenz> sentence_typo_pool_;
   std::string sentence_typo_pool_key_;
+  // Mozc's original conversion, before an AI candidate can move ahead of it.
+  std::vector<ExternalSegmentCandidate> sentence_typo_original_;
   // Mozlumi: whether the typos of that conversion may be learned (see
   // CanLearnTypos() in engine_converter.cc).
   bool sentence_typo_pool_can_learn_ = false;

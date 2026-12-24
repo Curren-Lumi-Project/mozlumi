@@ -172,6 +172,25 @@ std::string StrayRomajiLetters(absl::string_view preedit) {
   return letters;
 }
 
+bool HasExpandedLatinWord(absl::string_view key, absl::string_view value) {
+  if (!HasLatinAfterAlphabetWords(key)) return false;
+  // A letter left in the reading can be full width. Only an ASCII word in
+  // the conversion is evidence of dictionary expansion.
+  size_t longest = 0;
+  size_t run = 0;
+  for (char32_t cp : DecodeUtf8(key)) {
+    run = IsLatin(cp) ? run + 1 : 0;
+    longest = std::max(longest, run);
+  }
+  run = 0;
+  for (char c : value) {
+    const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    run = letter ? run + 1 : 0;
+    if (run > longest) return true;
+  }
+  return false;
+}
+
 bool HasStrayRomaji(absl::string_view preedit) {
   // Mozlumi (Build 94): only what follows the last word typed in the
   // alphabet on purpose ("まあChiFiしじょう…もあrだろう"). Until Build 93, a

@@ -596,7 +596,7 @@ class Session {
   };
   PendingAiRank pending_ai_rank_;
   // Mozlumi: true while FinishAiWorkBeforeCommit() applies the AI results;
-  // the typo scoring is not started then (the conversion is being committed).
+  // only typo scoring that can affect the first candidate may start then.
   bool finishing_ai_before_commit_ = false;
   // Mozlumi (1.3.7 Build 104): the number of physical keys (SendKey()), and
   // the conversion as shown before the AI conversion went first, when it went
@@ -982,6 +982,7 @@ class Session {
   // Mozlumi: scores the sentence typo fixes with Zenz and the context, after
   // the conversion (and its AI candidate) is shown, and replaces the fixes
   // in the candidate list with the ones Zenz prefers.
+  bool CanPromoteTypoFix() const;
   void MaybeScheduleTypoZenz(commands::Command* command);
   bool ApplyTypoZenz(commands::Command* command);
   void AttachTypoZenzPollCallback(commands::Command* command) const;

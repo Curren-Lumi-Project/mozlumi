@@ -100,6 +100,7 @@ struct SentenceTypoChoiceToApply {
   std::string value;
   std::string edit;
   std::string description;
+  bool promote = false;
 };
 
 // Class handling ConverterInterface with a session state.  This class
@@ -566,13 +567,15 @@ class EngineConverterInterface {
   }
 
   // Mozlumi: replaces the sentence typo fixes in the candidate list with
-  // |choices| (best first, after the top candidate). Nothing changes after
+  // |choices|. Only the first may precede the typed conversion. |promoted|
+  // reports whether this actually happened. Nothing changes after
   // the user has moved to another candidate or segment. |raw| is the typed
   // romaji, for learning the typing habits. Returns the number of fixes
   // shown, or -1 when the list was left as it is.
   virtual int ReplaceSentenceTypoFixes(
       absl::Span<const SentenceTypoChoiceToApply> choices,
-      absl::string_view raw) {
+      absl::string_view raw, bool* promoted = nullptr) {
+    if (promoted) *promoted = false;
     return -1;
   }
 

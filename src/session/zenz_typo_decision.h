@@ -37,6 +37,7 @@ struct ZenzTypoChoice {
   std::string value;
   std::string edit;
   bool from_zenz = false;   // Added by Zenz (not offered by Mozc).
+  bool promote = false;     // Only the top scored choice can go first.
 };
 
 struct ZenzTypoDecisionOptions {
@@ -44,6 +45,8 @@ struct ZenzTypoDecisionOptions {
   double add_cost_per_typo = 4.0;
   double add_margin = 6.0;
   size_t max_choices = 3;
+  bool can_promote = false;
+  double promote_margin = 14.0;
 };
 
 // Returns the fixes to show, best first. When the typed reading was not
@@ -52,7 +55,8 @@ struct ZenzTypoDecisionOptions {
 // When |trace| is given, one item per fix is appended for the debug log
 // (numbers and marks only, never the text): "o<offered>g<gain>t<typo>:<mark>"
 // where the mark is K (kept), D (dropped), A (added), - (not added),
-// U (unscored offer kept) or u (unscored, not offered).
+// U (unscored offer kept) or u (unscored, not offered). A trailing !
+// marks the choice proposed for first place, subject to converter checks.
 std::vector<ZenzTypoChoice> DecideZenzTypoChoices(
     bool typed_scored, double typed_logprob,
     const std::vector<ZenzTypoScoredFix>& fixes,
