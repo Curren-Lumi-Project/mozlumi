@@ -39,5 +39,13 @@ Portions Copyright 2026 koyasi777, 2010-2026 Google LLC.</source>
         <source>0.0.0.0</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>AI model: Curren v2 small (fine-tuned by Curren Lumi Project from zenz-v3.2-small, CC BY-SA 4.0)</source>
+        <translation>AI モデル：Curren v2 small（zenz-v3.2-small をもとに Curren Lumi Project が学習、CC BY-SA 4.0）</translation>
+    </message>
+    <message>
+        <source>AI model: zenz-v3.2-small (Miwa-Keita, CC BY-SA 4.0)</source>
+        <translation>AI モデル：zenz-v3.2-small（Miwa-Keita、CC BY-SA 4.0）</translation>
+    </message>
 </context>
 </TS>

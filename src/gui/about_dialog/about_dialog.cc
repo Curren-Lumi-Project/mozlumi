@@ -29,6 +29,8 @@
 
 #include "gui/about_dialog/about_dialog.h"
 
+#include <QCoreApplication>
+#include <QDir>
 #include <QtGui>
 #include <algorithm>
 #include <memory>
@@ -40,6 +42,7 @@
 #include "base/run_level.h"
 #include "base/system_util.h"
 #include "base/version.h"
+#include "gui/about_dialog/model_info.h"
 #include "gui/base/util.h"
 
 namespace mozc {
@@ -82,6 +85,37 @@ QString ReplaceString(const QString &str) {
   Replace(replaced, "credits_en.html", credit_filepath.c_str());
 
   return replaced;
+}
+
+QString ModelText() {
+  const QDir app(QCoreApplication::applicationDirPath());
+#ifdef __APPLE__
+  // AboutDialog.app/Contents/MacOS is nested in the parent app's Resources.
+  // Resolve its sibling runtime even when inspecting an unpacked package.
+  const std::string runtime =
+      QDir::cleanPath(app.filePath("../../../ZenzRuntime")).toStdString();
+  const std::string notices;
+#else
+  const std::string runtime = app.absolutePath().toStdString();
+#ifdef _WIN32
+  const std::string notices = app.filePath("licenses").toStdString();
+#else
+  const std::string notices = SystemUtil::GetDocumentDirectory();
+#endif
+#endif
+  switch (GetBundledModel(runtime, notices)) {
+    case BundledModel::kCurrenV2Small:
+      return QCoreApplication::translate(
+          "AboutDialog",
+          "AI model: Curren v2 small (fine-tuned by Curren Lumi Project from "
+          "zenz-v3.2-small, CC BY-SA 4.0)");
+    case BundledModel::kZenzV32Small:
+      return QCoreApplication::translate(
+          "AboutDialog", "AI model: zenz-v3.2-small (Miwa-Keita, CC BY-SA 4.0)");
+    case BundledModel::kUnknown:
+      return {};
+  }
+  return {};
 }
 
 void SetLabelText(QLabel *label) {
@@ -128,6 +162,24 @@ AboutDialog::AboutDialog(QWidget *parent)
 
   SetLabelText(label_terms);
   SetLabelText(label_credits);
+
+  const QString model = ModelText();
+  if (model.isEmpty()) {
+    model_label->hide();
+  } else {
+    model_label->setText(model);
+    // The dialog uses fixed geometry. Make room for a single unwrapped line
+    // using the actual font metrics and keep the button at the bottom right.
+    const int dx = std::max(0, gridLayout_3->sizeHint().width() -
+                                   gridLayoutWidget_2->width());
+    const int dy = model_label->sizeHint().height() +
+                   gridLayout_3->verticalSpacing();
+    const QSize extra(dx, dy);
+    setFixedSize(size() + extra);
+    color_frame->resize(color_frame->size() + extra);
+    gridLayoutWidget_2->resize(gridLayoutWidget_2->size() + extra);
+    pushButton->move(pushButton->pos() + QPoint(dx, dy));
+  }
 
   product_image_ =
       std::make_unique<QImage>(QLatin1String(":/product_logo.png"));
