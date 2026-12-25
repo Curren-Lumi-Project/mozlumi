@@ -14,7 +14,7 @@ class PosixZenzScorerServer;
 struct PosixScorerRuntimeOptions {
   std::string socket_path;
   LlamaServerProcessOptions llama_server;
-  int n_predict = 64;
+  int n_predict = 128;
 };
 
 // Owns the complete macOS scorer runtime: the private Unix-domain socket

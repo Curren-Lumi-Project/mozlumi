@@ -121,7 +121,7 @@ class Server:
         self.secret = secrets.token_hex(32)
         self.log = scratch / "server.log"
         args = [*prefix, str(input_path("llama-server")), "-m", str(input_path(MODEL)),
-                "-c", "256", "-t", str(threads), "--cache-ram", "0",
+                "-c", "512", "-t", str(threads), "--cache-ram", "0",
                 "--host", "127.0.0.1", "--port", str(self.port), "--api-key", self.secret]
         env = {"PATH": "/usr/bin:/bin", "HOME": str(scratch), "TMPDIR": str(scratch),
                "XDG_CACHE_HOME": str(scratch), "XDG_CONFIG_HOME": str(scratch),

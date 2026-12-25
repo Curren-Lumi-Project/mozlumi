@@ -247,7 +247,7 @@ mozc_cc_binary(
     }),
     visibility = ["//visibility:public"],
     deps = ["//zenz:wire_protocol"] + select({
-        ":windows_x64": [":windows_backend", ":spec_response_cpp", "//zenz:cpu"],
+        ":windows_x64": [":windows_backend", "//zenz:cpu"],
         "//conditions:default": [],
     }) + select({
         "@platforms//os:linux": [
@@ -261,6 +261,7 @@ mozc_cc_binary(
         ],
         "@platforms//os:windows": [
             ":mozc_zenz_scorer_resources",
+            ":spec_response_cpp",
             ":typo_batch_runner",
             "//zenz:typo_batch",
         ],

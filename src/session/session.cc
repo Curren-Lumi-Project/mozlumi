@@ -76,6 +76,7 @@
 #include "session/zenz_text_privacy_analyzer.h"
 #include "session/zenz_typo_decision.h"
 #include "zenz/zenz_typo_batch.h"
+#include "zenz/zenz_wire_protocol.h"
 #include "transliteration/transliteration.h"
 
 #ifdef __APPLE__
@@ -1339,6 +1340,8 @@ bool StartsWithString(absl::string_view text, absl::string_view prefix) {
 }
 
 constexpr size_t kMaxZenzLiveCorrectionKeyChars = 64;
+// Space and its follow-up scoring only. Keep live and learning at 64.
+constexpr size_t kMaxZenzSpaceKeyChars = 96;
 constexpr size_t kMaxZenzLiveCorrectionValueChars = 128;
 
 struct ZenzTextPrivacyDecision {
@@ -1402,8 +1405,8 @@ bool ContainsJapaneseScriptSignal(
 
   return false;
 }
-ZenzTextPrivacyDecision EvaluateZenzLiveKeyPrivacy(
-    absl::string_view key) {
+ZenzTextPrivacyDecision EvaluateZenzKeyPrivacy(
+    absl::string_view key, size_t max_chars) {
   if (key.empty()) {
     return {false, "empty_key"};
   }
@@ -1419,8 +1422,7 @@ ZenzTextPrivacyDecision EvaluateZenzLiveKeyPrivacy(
     }
   }
 
-  if (Util::CharsLen(key) >
-      kMaxZenzLiveCorrectionKeyChars) {
+  if (Util::CharsLen(key) > max_chars) {
     return {false, "key_too_long"};
   }
 
@@ -1444,6 +1446,15 @@ ZenzTextPrivacyDecision EvaluateZenzLiveKeyPrivacy(
 
   return {true, "allow"};
 }
+
+ZenzTextPrivacyDecision EvaluateZenzLiveKeyPrivacy(absl::string_view key) {
+  return EvaluateZenzKeyPrivacy(key, kMaxZenzLiveCorrectionKeyChars);
+}
+
+ZenzTextPrivacyDecision EvaluateZenzSpaceKeyPrivacy(absl::string_view key) {
+  return EvaluateZenzKeyPrivacy(key, kMaxZenzSpaceKeyChars);
+}
+
 ZenzTextPrivacyDecision EvaluateZenzLiveValuePrivacy(
     absl::string_view value) {
   if (value.empty()) {
@@ -8166,7 +8177,7 @@ void Session::MaybeScheduleAiCandidates(commands::Command* command) {
   if (key.empty() || mozc_value.empty()) {
     return;
   }
-  const ZenzTextPrivacyDecision key_privacy = EvaluateZenzLiveKeyPrivacy(key);
+  const ZenzTextPrivacyDecision key_privacy = EvaluateZenzSpaceKeyPrivacy(key);
   const ZenzTextPrivacyDecision value_privacy =
       EvaluateZenzLiveValuePrivacy(mozc_value);
   if (!key_privacy.allow || !value_privacy.allow) {
@@ -8579,7 +8590,7 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
           converter->InsertAiReadingCorrection(reading, prefix.value);
       Output(command);
       if (inserted && CanScoreAiReadingFix(/*allow_latin=*/true) &&
-          EvaluateZenzLiveKeyPrivacy(reading).allow &&
+          EvaluateZenzSpaceKeyPrivacy(reading).allow &&
           EvaluateZenzLiveValuePrivacy(prefix.value).allow) {
         engine::AiReadingPromotion fix{reading, prefix.value, pending.mozc_value,
                                         context_->composer().GetRawString(),
@@ -8847,8 +8858,8 @@ double AiRankPromoteMargin(const config::Config& config) {
 // new word is also elsewhere (zenz_repeat_check.h). Each one adds two scoring
 // jobs to the AI rank.
 constexpr size_t kAiRankMaxRepeatChecks = 3;
-// The scorer takes a prompt of up to 8192 bytes (zenz_scorer/posix_server.cc).
-constexpr size_t kAiRankMaxPromptBytes = 8000;
+// Preserve the complete set of checks within the shared scorer wire limit.
+constexpr size_t kAiRankMaxPromptBytes = zenz::kZenzMaxPromptBytes;
 // Build 116 measurements put wrong 聞いて alternatives at up to 2.70
 // and the correct 効いて alternatives at 3.12 and 3.68 with a single change.
 constexpr double kAiContextIndependentHistoryMargin = 3.0;
@@ -9705,7 +9716,7 @@ void Session::MaybeScheduleTypoZenz(
     kana_fixes = context_->converter().GetKanaTypoPromotions(
         context_->composer(), expired);
     std::erase_if(kana_fixes, [&](const auto& fix) {
-      return !EvaluateZenzLiveKeyPrivacy(fix.key).allow ||
+      return !EvaluateZenzSpaceKeyPrivacy(fix.key).allow ||
              !EvaluateZenzLiveValuePrivacy(fix.value).allow ||
              !EvaluateZenzLiveValuePrivacy(fix.typed_value).allow ||
              (reading_fix && fix.typed_value != reading_fix->typed_value);
@@ -9729,13 +9740,13 @@ void Session::MaybeScheduleTypoZenz(
       typed_key != context_->composer().GetQueryForConversion()) {
     return;
   }
-  if (!EvaluateZenzLiveKeyPrivacy(typed_key).allow) {
+  if (!EvaluateZenzSpaceKeyPrivacy(typed_key).allow) {
     ZenzDebugOutput("[typo-zenz] skip privacy");
     return;
   }
   fixes.erase(std::remove_if(fixes.begin(), fixes.end(),
                              [](const engine::SentenceTypoFixForZenz& f) {
-                               return !EvaluateZenzLiveKeyPrivacy(f.key).allow;
+                               return !EvaluateZenzSpaceKeyPrivacy(f.key).allow;
                              }),
               fixes.end());
   if (fixes.empty() && !force_pairs && !has_ai_offer) {

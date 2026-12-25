@@ -293,7 +293,7 @@ TEST(LlamaHttpClientTest, RejectsOversizedResponseBeforeReadingBody) {
   FakeHttpServer server;
   ASSERT_TRUE(server.Start([](int fd, const std::string&) {
     const std::string response =
-        "HTTP/1.1 200 OK\r\nContent-Length: 65537\r\n"
+        "HTTP/1.1 200 OK\r\nContent-Length: 262145\r\n"
         "Connection: close\r\n\r\n";
     return SendAll(fd, response, false);
   }));

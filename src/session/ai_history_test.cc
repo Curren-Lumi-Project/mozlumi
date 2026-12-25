@@ -170,6 +170,11 @@ class SessionTestPeer {
     EXPECT_FALSE(s.pending_typo_zenz_.pending);
   }
 
+  static bool HasSpaceRequest(const Session& s, const std::string& reading) {
+    return s.pending_ai_candidates_.pending &&
+           s.pending_ai_candidates_.key == reading;
+  }
+
   static void RequestAfterResize(Session& s, commands::Command* command) {
     s.MaybeScheduleAiCandidates(command);
   }
@@ -849,6 +854,36 @@ TEST_F(AiHistoryTest, TypoConversionWithoutScorer) {
       }
       EXPECT_TRUE(found) << cmd.output().DebugString();
     }
+  }
+}
+
+TEST_F(AiHistoryTest, SpaceUsesTheEntireReadingUpTo96Characters) {
+  auto config = config::ConfigHandler::GetProductDefaultConfig();
+  config.set_use_ai_conversion(true);
+  commands::Request request;
+  auto table = std::make_shared<composer::Table>();
+  ASSERT_TRUE(table->InitializeWithRequestAndConfig(request, config));
+  for (int length : {64, 65, 96, 97}) {
+    SCOPED_TRACE(length);
+    session_ = std::make_unique<Session>(*engine_);
+    session_->SetConfig(config);
+    session_->SetRequest(request);
+    session_->SetTable(table);
+    session_->SetKeyMapManager(std::make_shared<keymap::KeyMapManager>(config));
+    std::string reading;
+    for (int i = 0; i < length / 4; ++i) reading += "あしたは";
+    if (length % 4) reading += "ね";
+    SessionTestPeer::Prepare(
+        *session_, std::make_unique<FixedReply>("明日", "", ScoreJobs{}),
+        "", reading);
+    commands::Command command;
+    auto* input = command.mutable_input();
+    input->set_type(commands::Input::SEND_KEY);
+    input->mutable_key()->set_special_key(commands::KeyEvent::SPACE);
+    ASSERT_TRUE(session_->SendKey(&command));
+    EXPECT_FALSE(Shown(command).empty());
+    EXPECT_EQ(SessionTestPeer::HasSpaceRequest(*session_, reading), length <= 96);
+    EXPECT_EQ(command.output().has_callback(), length <= 96);
   }
 }
 

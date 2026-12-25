@@ -372,7 +372,7 @@ TEST(LlamaBackendIntegrationTest, ForwardsUnixSocketRequestToLlamaHttp) {
   LlamaBackendOptions options;
   options.port = llama.port();
   options.api_key = kApiKey;
-  options.n_predict = 64;
+  options.n_predict = 128;
 
   {
     PosixZenzScorerServer scorer(socket_path,
@@ -456,6 +456,33 @@ TEST(LlamaBackendIntegrationTest, DraftAndLegacyFallback) {
     EXPECT_TRUE(server.ok());
     EXPECT_EQ(result.value, status == 200 ? "new" : "old");
     EXPECT_EQ(result.header.status, kZenzWireStatusOk);
+  }
+}
+
+TEST(LlamaBackendIntegrationTest, NoPartialAnswerOnFallback) {
+  for (const char* reply : {
+           R"({"content":"partial","tokens_evaluated":385,"stop_type":"eos"})",
+           R"({"content":"partial","tokens_evaluated":120,"stop_type":"limit"})",
+           R"({"content":"partial","truncated":true})"}) {
+    FakeLlamaServer server;
+    int calls = 0;
+    ASSERT_TRUE(server.Start([&](int fd, const std::string& http) {
+      if (++calls == 1) {
+        EXPECT_EQ(http.find("POST /mozlumi/v1/generate "), 0);
+        return Reply(fd, "{}", 413);
+      }
+      EXPECT_EQ(http.find("POST /completion "), 0);
+      EXPECT_NE(http.find("\"n_predict\":128"), std::string::npos);
+      return Reply(fd, reply);
+    }, 2));
+    const auto result = ThroughSocket(server.port(), zenz::kZenzWireKindDraft,
+                                      "prompt", 3, "abc");
+    server.Join();
+    EXPECT_TRUE(server.ok());
+    EXPECT_EQ(calls, 2);
+    EXPECT_NE(result.header.status, kZenzWireStatusOk);
+    EXPECT_TRUE(result.value.empty());
+    EXPECT_EQ(result.debug, "incomplete_completion");
   }
 }
 
@@ -556,7 +583,13 @@ TEST(LlamaBackendIntegrationTest, SplitsJobsPreservingPerJobPrefixes) {
     }
     return Reply(fd, body + "]}");
   }, 2));
-  std::vector<std::string> jobs(16, "a");
+  // A 96-character reading and a 96-character conversion exceed the old
+  // 8 KiB wire limit when batched. All jobs must reach the worker.
+  std::string forced;
+  for (int i = 0; i < 96; ++i) forced += "ア";
+  forced += "\uEE01";
+  for (int i = 0; i < 96; ++i) forced += "亜";
+  std::vector<std::string> jobs(16, forced);
   jobs.push_back(zenz::MakeZenzTypoBatchJob("custom", "b"));
   auto result = ThroughSocket(server.port(), zenz::kZenzWireKindScore,
                               zenz::EncodeZenzTypoBatchPrompt("p", jobs), 0);

@@ -23,6 +23,9 @@ inline constexpr uint16_t kZenzWireKindResponse = 2;
 // Score: header, uint32 rank threshold (1/10000, zero for no pair), ZTB prompt.
 inline constexpr uint16_t kZenzWireKindDraft = 3;
 inline constexpr uint16_t kZenzWireKindScore = 4;
+// Scoring may carry multiple jobs with separate context prefixes. This
+// bounds the whole wire message, not the individual llama.cpp prompts.
+inline constexpr uint32_t kZenzMaxPromptBytes = 128 * 1024;
 inline constexpr uint32_t kZenzMaxDraftBytes = 8192;
 inline constexpr uint32_t kZenzMaxRankThreshold = 20000;  // Weak + short.
 

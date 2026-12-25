@@ -38,7 +38,6 @@ using ::mozc::zenz::ZenzWireResponseHeader;
 // win32/installer/installer_oss_64bit.wxs).
 constexpr wchar_t kScorerExeName[] = L"mozlumi_zenz_scorer.exe";
 
-constexpr uint32_t kMaxPromptBytes = 8192;
 constexpr uint32_t kMaxResponseValueBytes = 1024 * 1024;
 constexpr uint32_t kMaxResponseDebugBytes = 64 * 1024;
 
@@ -676,7 +675,7 @@ ZenzLiveResponse ZenzNamedPipeClient::Convert(
       Clock::now() +
       std::chrono::milliseconds(transport_safety_timeout_msec_);
 
-  if (request.prompt.size() > kMaxPromptBytes) {
+  if (request.prompt.size() > ::mozc::zenz::kZenzMaxPromptBytes) {
     response.ok = false;
     response.debug = "prompt_too_large";
     return response;

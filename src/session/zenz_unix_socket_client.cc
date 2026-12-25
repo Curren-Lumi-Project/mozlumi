@@ -398,7 +398,7 @@ ZenzLiveResponse ZenzUnixSocketClient::Convert(
     response.debug = "invalid_socket_path";
     return response;
   }
-  if (request.prompt.size() > std::numeric_limits<uint32_t>::max()) {
+  if (request.prompt.size() > zenz::kZenzMaxPromptBytes) {
     response.debug = "prompt_too_large";
     return response;
   }

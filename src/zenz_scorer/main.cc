@@ -28,8 +28,8 @@
 #include "zenz/zenz_cpu.h"
 #include "zenz_scorer/llama_backend.h"
 #include "zenz_scorer/llama_http_client.h"
-#include "zenz_scorer/spec_response.h"
 #endif
+#include "zenz_scorer/spec_response.h"
 #include "zenz/zenz_typo_batch.h"
 #include "zenz/zenz_wire_protocol.h"
 #include "zenz_scorer/synchronous_io_deadline.h"
@@ -70,9 +70,9 @@ constexpr wchar_t kSingleInstanceMutexName[] =
 
 constexpr wchar_t kDefaultHost[] = L"127.0.0.1";
 constexpr int kApiKeyBytes = 32;
-constexpr int kDefaultCtx = 256;
+constexpr int kDefaultCtx = 512;
 constexpr int kDefaultThreads = 4;
-constexpr int kDefaultNPredict = 64;
+constexpr int kDefaultNPredict = 128;
 constexpr int kMaxLlamaLaunchAttempts = 3;
 constexpr int kLlamaReadyProbeAttempts = 120;
 constexpr int kLlamaReadyProbeIntervalMsec = 500;
@@ -84,14 +84,13 @@ constexpr uint32_t kMinLlamaReadyWaitMsec = 1500;
 
 // Hard caps for the named-pipe protocol.  The pipe is restricted to the current
 // user, but the scorer still must not trust client-provided lengths/timeouts.
-constexpr uint32_t kMaxPromptBytes = 8192;
 constexpr uint32_t kMaxOutputChars = 256;
 constexpr uint32_t kMaxRequestTimeoutMsec = 5000;
 constexpr uint32_t kPipeConnectSafetyTimeoutMsec = 1000;
 constexpr uint32_t kPipeIoSafetyTimeoutMsec =
     kMinLlamaReadyWaitMsec + kMaxRequestTimeoutMsec + 1500;
 constexpr uint32_t kPipeFlushSafetyTimeoutMsec = 1000;
-constexpr size_t kMaxHttpResponseBytes = 65536;
+constexpr size_t kMaxHttpResponseBytes = 256 * 1024;
 
 // Hard caps for environment-controlled runtime knobs.
 constexpr int kMaxCtx = 1024;
@@ -1361,7 +1360,8 @@ bool HttpPostCompletion(
     uint32_t timeout_msec,
     uint32_t max_output_chars,
     std::string* value,
-    std::string* debug) {
+    std::string* debug,
+    bool readiness_probe = false) {
   value->clear();
   debug->clear();
 
@@ -1413,6 +1413,12 @@ bool HttpPostCompletion(
   }
 
   std::string content;
+  if (!readiness_probe &&
+      !::mozc::zenz_scorer::IsCompleteLlamaResponseCpp(response_body,
+                                                       n_predict)) {
+    *debug = "incomplete_completion";
+    return false;
+  }
   if (!ExtractJsonStringField(response_body, "content", &content)) {
     *debug = "content_field_not_found";
     return false;
@@ -1442,7 +1448,9 @@ bool HttpPostCompletion(
   body += JsonEscapeUtf8(job.prompt);
   body += "\",";
   body += "\"n_predict\":";
-  body += std::to_string(std::clamp(job.n_predict, 1, kMaxNPredict));
+  if (job.n_predict <= 0 ||
+      job.n_predict > ::mozc::zenz_scorer::kLlamaContextTokens) return result;
+  body += std::to_string(job.n_predict);
   body += ",";
   body += "\"temperature\":0.0,";
   body += "\"top_k\":1,";
@@ -1463,7 +1471,9 @@ bool HttpPostCompletion(
                                    &response_body, &debug)) {
     return result;
   }
-  if (!ExtractJsonStringField(response_body, "content", &result.content) ||
+  if (!::mozc::zenz_scorer::IsCompleteLlamaResponseCpp(response_body,
+                                                      job.n_predict) ||
+      !ExtractJsonStringField(response_body, "content", &result.content) ||
       !::mozc::zenz_scorer::ParseZenzCompletionTokenLogprobs(response_body,
                                                              &result.tokens)) {
     result.content.clear();
@@ -1627,7 +1637,7 @@ void StartLlamaServerInBackground(const Options& options) {
                 kLlamaReadyProbeHttpTimeoutMsec,
                 8,
                 &value,
-                &local_debug)) {
+                &local_debug, /*readiness_probe=*/true)) {
           const LlamaProcessSnapshot ready_snapshot =
               GetLlamaProcessSnapshot();
           if (ready_snapshot.has_process &&
@@ -1829,7 +1839,7 @@ void HandleClient(HANDLE pipe, const Options& options, PipeDeadline deadline) {
     return;
   }
 
-  if (request_header.prompt_size > kMaxPromptBytes) {
+  if (request_header.prompt_size > ::mozc::zenz::kZenzMaxPromptBytes) {
     SendResponse(pipe, request_header.generation, kZenzWireStatusError, 0, "",
                  "prompt_too_large", deadline);
     return;

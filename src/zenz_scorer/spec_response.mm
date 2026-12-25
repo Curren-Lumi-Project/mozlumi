@@ -8,6 +8,13 @@
 namespace mozc::zenz_scorer {
 namespace {
 
+bool Complete(id row) {
+  if (![row isKindOfClass:[NSDictionary class]]) return false;
+  id stop = row[@"stop_type"];
+  return (!stop || [stop isEqual:@"eos"] || [stop isEqual:@"word"]) &&
+         (!row[@"truncated"] || row[@"truncated"] == (__bridge id)kCFBooleanFalse);
+}
+
 bool ReadText(id value, std::string* out) {
   if (![value isKindOfClass:[NSString class]]) return false;
   NSData* utf8 = [value dataUsingEncoding:NSUTF8StringEncoding];
@@ -31,12 +38,30 @@ bool ReadLogprob(id value, double* out) {
 
 }  // namespace
 
+bool IsCompleteLlamaResponse(const std::string& json, int reserved) {
+  @autoreleasepool {
+    NSData* data = [NSData dataWithBytes:json.data() length:json.size()];
+    id root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (!Complete(root) || reserved <= 0 || reserved > kLlamaContextTokens) {
+      return false;
+    }
+    id count = root[@"tokens_evaluated"];
+    if (!count) return true;
+    if (![count isKindOfClass:[NSNumber class]] ||
+        CFGetTypeID((__bridge CFTypeRef)count) == CFBooleanGetTypeID()) {
+      return false;
+    }
+    const double n = [count doubleValue];
+    return n >= 0 && n == std::floor(n) && n <= kLlamaContextTokens - reserved;
+  }
+}
+
 bool ParseSpecResponse(const std::string& json, size_t jobs, std::string* text,
                        std::vector<zenz::ZenzTypoBatchResult>* scores) {
   @autoreleasepool {
     NSData* data = [NSData dataWithBytes:json.data() length:json.size()];
     id root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-    if (![root isKindOfClass:[NSDictionary class]]) return false;
+    if (!Complete(root)) return false;
     if (jobs == 0) return ReadText(root[@"content"], text);
     NSArray* rows = root[@"results"];
     if (![rows isKindOfClass:[NSArray class]] || rows.count != jobs) {
@@ -45,7 +70,7 @@ bool ParseSpecResponse(const std::string& json, size_t jobs, std::string* text,
     std::vector<zenz::ZenzTypoBatchResult> parsed;
     for (id row in rows) {
       zenz::ZenzTypoBatchResult result;
-      if (![row isKindOfClass:[NSDictionary class]] ||
+      if (!Complete(row) ||
           row[@"ok"] != (__bridge id)kCFBooleanTrue ||
           !ReadLogprob(row[@"forced_logprob"], &result.forced_logprob) ||
           !ReadLogprob(row[@"value_logprob"], &result.value_logprob) ||

@@ -41,6 +41,29 @@ TEST(SpecResponseTest, Generation) {
   Check("{\"content\":\"" + std::string(8193, 'x') + "\"}", 0, false);
 }
 
+TEST(SpecResponseTest, RejectsIncompleteGenerationOrScore) {
+  Check(R"({"content":"春","stop_type":"limit"})", 0, false);
+  Check(R"({"content":"春","truncated":true})", 0, false);
+  Check(R"({"results":[{"ok":true,"forced_logprob":-1,"value":"春",)"
+        R"("value_logprob":0,"stop_type":"limit"}]})", 1, false);
+}
+
+TEST(SpecResponseTest, CompletionReservesTheWholeBudget) {
+  const auto check = [](const std::string& json, int output, bool ok) {
+    EXPECT_EQ(IsCompleteLlamaResponseCpp(json, output), ok);
+#if defined(__APPLE__)
+    EXPECT_EQ(IsCompleteLlamaResponse(json, output), ok);
+#endif
+  };
+  check(R"({"tokens_evaluated":384,"stop_type":"eos"})", 128, true);
+  check(R"({"tokens_evaluated":385,"stop_type":"eos"})", 128, false);
+  check(R"({"tokens_evaluated":255,"stop_type":"word"})", 257, true);
+  check(R"({"tokens_evaluated":256,"stop_type":"word"})", 257, false);
+  check(R"({"tokens_evaluated":-1})", 128, false);
+  check(R"({"tokens_evaluated":64,"truncated":true})", 128, false);
+  check(R"({"tokens_evaluated":64,"stop_type":"limit"})", 128, false);
+}
+
 TEST(SpecResponseTest, Scores) {
   const std::string row = R"({"ok":true,"forced_logprob":-2.5,"value":"春","value_logprob":)";
   Check("{\"results\":[" + row + "0}," + row + "0}]}", 2, true);

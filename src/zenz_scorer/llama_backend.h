@@ -11,7 +11,7 @@ namespace zenz_scorer {
 struct LlamaBackendOptions {
   int port = 0;
   std::string api_key;
-  int n_predict = 64;
+  int n_predict = 128;
 };
 
 // Creates the POSIX scorer backend that forwards one ZNZ1 request to the

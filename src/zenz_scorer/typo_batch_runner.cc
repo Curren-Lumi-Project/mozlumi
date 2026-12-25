@@ -87,7 +87,7 @@ std::string RunZenzTypoBatch(const std::string& prefix,
     ZenzBatchCompletionRequest request;
     request.prompt = std::move(prompt);
     request.grammar = ZenzBatchGrammar(forced);
-    request.n_predict = std::min(256, base_n_predict + Utf8Chars(forced));
+    request.n_predict = base_n_predict + Utf8Chars(forced);
     request.timeout_msec = static_cast<uint32_t>(remaining);
     const ZenzBatchCompletionResult completion = complete(request);
     if (completion.ok &&

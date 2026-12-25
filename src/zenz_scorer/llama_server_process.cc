@@ -715,6 +715,7 @@ bool LlamaServerProcess::WaitUntilReady(std::string* error) {
     // Use the minimum supported generation size so cold-start validation does
     // not spend time producing tokens that will be discarded.
     request.n_predict = 4;
+    request.readiness_probe = true;
     request.timeout_msec = static_cast<uint32_t>(std::min(
         options_.readiness_probe_timeout_msec, remaining_msec));
     request.max_output_chars = 4;

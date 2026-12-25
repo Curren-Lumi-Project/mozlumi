@@ -15,7 +15,7 @@
     },
     "spec_v1": {
       "file": "src/mac/installer/zenz_runtime/patches/llama-server-mozlumi-spec-v1.patch",
-      "sha256": "3B730C0B3780B9BD30DCD2A4D1A21E7A27086981C18BFA0F2EE956AD6072E134"
+      "sha256": "AC3D19CE788238C440583A1C415443612489D8D4C0D8198A78F40D334462C340"
     },
     "dual_liveness": {
       "file": "src/mac/installer/zenz_runtime/patches/llama-server-mozkey-dual-liveness.patch",
@@ -37,7 +37,7 @@
       "patched_vocab_sha256": "3A65249EDBCAF4A21742E44F89A2BE810A75E53C892BB5905E1A5DC71227184D",
       "patched_main_sha256": "2197FFC83775B865B97B35528A99F1DAA692CF25EB4E952509E46E2CFEBBF976",
       "patched_server_sha256": "28C166813CA2F5BECC4F60DA2DA4BD556BCB1C732C0EED0B707E5C20F91D0F53",
-      "spec_header_sha256": "09EC969982240D0D2D1C03887B9C1452A461C4CA09F7428EFDB8F332D4ACA7B9"
+      "spec_header_sha256": "1E29232715D2526568129F4ED3EC348D347BAAB870605BD64B3060A29D050A65"
     },
     "arm64": {
       "path": "src/win32/installer/zenz_runtime/arm64/llama-server.exe",
@@ -58,7 +58,7 @@
     "patched_main_sha256": "2197ffc83775b865b97b35528a99f1daa692cf25eb4e952509e46e2cfebbf976",
     "source_patches": ["tokenizer", "dual_liveness", "spec_v1"],
     "patched_server_sha256": "28c166813ca2f5becc4f60da2da4bd556bcb1c732c0eed0b707e5c20f91d0f53",
-    "spec_header_sha256": "09ec969982240d0d2d1c03887b9c1452a461c4ca09f7428efdb8f332d4aca7b9",
+    "spec_header_sha256": "1e29232715d2526568129f4ed3ec348d347baab870605bd64b3060a29d050a65",
     "minimum_os": "12.0",
     "architectures": "x86_64,arm64"
   }

@@ -18,7 +18,7 @@ struct LlamaServerProcessOptions {
   std::string executable_path;
   std::string guard_executable_path;
   std::string model_path;
-  int context_size = 256;
+  int context_size = 512;
   int threads = 4;
 
   // When true, launch llama-server with --cache-ram 0. This disables the
