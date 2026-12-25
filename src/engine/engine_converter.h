@@ -216,6 +216,9 @@ class EngineConverter : public EngineConverterInterface {
   int AiReadingPromotionDistance(
       const composer::Composer& composer, const AiReadingPromotion& fix,
       const std::function<bool()>& expired = {}) const override;
+  std::vector<AiReadingPromotion> GetAiCorrectionOffers(
+      absl::string_view raw, absl::string_view original) const override;
+  bool PromoteAiCorrectionOffer(const AiReadingPromotion& fix) override;
   bool PromoteAiReadingCorrection(const AiReadingPromotion& fix) override;
   size_t InsertExternalSegmentCandidates(
       absl::Span<const ExternalSegmentCandidate> candidates,

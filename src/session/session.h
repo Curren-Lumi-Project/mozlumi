@@ -552,6 +552,11 @@ class Session {
     std::vector<engine::SentenceTypoFixForZenz> fixes;
     std::optional<engine::AiReadingPromotion> reading_fix;
     std::vector<engine::AiReadingPromotion> kana_fixes;
+    // The extra comparison runs only after the ordinary scores have been
+    // applied. It shares the callback, cancellation and Enter deadline.
+    std::string original;
+    std::string prefix;
+    std::vector<engine::AiReadingPromotion> ai_offers;
     bool has_forced_scores() const {
       return reading_fix.has_value() || !kana_fixes.empty();
     }
@@ -992,7 +997,12 @@ class Session {
   bool CanScoreAiReadingFix(bool allow_latin = false) const;
   void MaybeScheduleTypoZenz(
       commands::Command* command,
-      std::optional<engine::AiReadingPromotion> reading_fix = std::nullopt);
+      std::optional<engine::AiReadingPromotion> reading_fix = std::nullopt,
+      bool rank_applied = false);
+  void MaybeRankAiCorrections(commands::Command* command,
+                              const PendingTypoZenz& previous,
+                              bool stray_allowed);
+  static double AiCorrectionMargin(bool latin, size_t length);
   bool ApplyTypoZenz(commands::Command* command);
   void AttachTypoZenzPollCallback(commands::Command* command) const;
   void ClearTypoZenz();
@@ -1014,7 +1024,7 @@ class Session {
       bool typo_fix_offered,
       std::vector<engine::ExternalSegmentCandidate>* to_promote,
       size_t* kana_kept);
-  bool ApplyAiRank(commands::Command* command);
+  bool ApplyAiRank(commands::Command* command, bool* ranked = nullptr);
   void AttachAiRankPollCallback(commands::Command* command) const;
   void ClearAiRank();
   // Mozlumi: before a conversion is committed, waits a little for the AI

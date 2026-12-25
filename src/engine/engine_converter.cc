@@ -2603,6 +2603,79 @@ int EngineConverter::AiReadingPromotionDistance(
   return ReadingKeyDistance(composer, fix.key, expired);
 }
 
+std::vector<AiReadingPromotion> EngineConverter::GetAiCorrectionOffers(
+    absl::string_view raw, absl::string_view original) const {
+  const size_t span = segments_.conversion_segments_size();
+  if (!CheckState(CONVERSION) || span == 0 || candidate_moved_ ||
+      segment_index_ != 0 || candidate_list_.size() < 2 ||
+      candidate_list_.focused_id() != 0 || original.empty()) {
+    return {};
+  }
+  // All segments of the original must still be selected. Moving a whole
+  // sentence to the front will then leave that exact conversion second.
+  AiReadingPromotion base;
+  base.raw = std::string(raw);
+  std::vector<ExternalSegmentCandidate> typed;
+  for (size_t i = 0; i < span; ++i) {
+    const Segment& segment = segments_.conversion_segment(i);
+    if (segment.candidates_size() == 0 ||
+        segment.candidate(0).effective_converted_segment_count() != 1 ||
+        (i < selected_candidate_indices_.size() &&
+         selected_candidate_indices_[i] != 0)) {
+      return {};
+    }
+    base.segment_keys.emplace_back(segment.key());
+    base.typed_value += segment.candidate(0).value;
+    typed.push_back({i, base.segment_keys.back(), segment.candidate(0).value});
+  }
+  if (base.typed_value != original || CountUserChosenTopSegments(typed)) {
+    return {};
+  }
+  std::vector<AiReadingPromotion> offers;
+  const Segment& top = segments_.conversion_segment(0);
+  for (size_t i = 1; i < candidate_list_.size(); ++i) {
+    const int id = candidate_list_.candidate(i).id();
+    if (id <= 0 || !top.is_valid_index(id)) continue;
+    const auto& c = top.candidate(id);
+    if (c.description != "AI補正" ||
+        !(c.attributes & converter::Attribute::TYPING_CORRECTION) ||
+        c.effective_converted_segment_count() != span ||
+        c.value.empty() || c.value == original || c.key.empty()) {
+      continue;
+    }
+    base.key = c.key;
+    base.value = c.value;
+    offers.push_back(base);
+  }
+  return offers;
+}
+
+bool EngineConverter::PromoteAiCorrectionOffer(const AiReadingPromotion& fix) {
+  const auto offers = GetAiCorrectionOffers(fix.raw, fix.typed_value);
+  if (std::none_of(offers.begin(), offers.end(), [&](const auto& offer) {
+        return offer.segment_keys == fix.segment_keys && offer.key == fix.key &&
+               offer.value == fix.value;
+      })) {
+    return false;
+  }
+  Segment* top = segments_.mutable_conversion_segment(0);
+  for (size_t i = 1; i < top->candidates_size(); ++i) {
+    const auto& c = top->candidate(i);
+    if (c.key != fix.key || c.value != fix.value || c.description != "AI補正" ||
+        !(c.attributes & converter::Attribute::TYPING_CORRECTION) ||
+        c.effective_converted_segment_count() != fix.segment_keys.size()) {
+      continue;
+    }
+    // Move the original object, keeping its reading, label and learning flags.
+    top->move_candidate(i, 0);
+    typing_correction_offered_ = true;
+    UpdateCandidateList();
+    candidate_list_.MoveToId(0);
+    return true;
+  }
+  return false;
+}
+
 bool EngineConverter::PromoteAiReadingCorrection(const AiReadingPromotion& fix) {
   if (!CanRestoreTypedReading(fix)) return false;
   segments_.mutable_conversion_segment(0)->move_candidate(1, 0);

@@ -382,6 +382,14 @@ class EngineConverterInterface {
       const std::function<bool()>& expired = {}) const {
     return 0;
   }
+  // Whole-sentence AI corrections still on offer after the other rankers.
+  virtual std::vector<AiReadingPromotion> GetAiCorrectionOffers(
+      absl::string_view raw, absl::string_view original) const {
+    return {};
+  }
+  virtual bool PromoteAiCorrectionOffer(const AiReadingPromotion& fix) {
+    return false;
+  }
   virtual bool PromoteAiReadingCorrection(const AiReadingPromotion& fix) {
     return false;
   }

@@ -71,6 +71,35 @@ class SessionTestPeer {
     return s.CanPromoteTypoFix();
   }
 
+  static double CorrectionMargin(bool latin, size_t length) {
+    return Session::AiCorrectionMargin(latin, length);
+  }
+
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+  // Make both sources available at once, independently of dictionary costs.
+  static void CompareBothOffers(Session& s, const std::string& original,
+                                commands::Command* cmd) {
+    ASSERT_TRUE(s.pending_ai_candidates_.pending);
+    Session::PendingTypoZenz previous;
+    previous.issued_at = s.pending_ai_candidates_.issued_at;
+    previous.original = original;
+    previous.key = s.context_->composer().GetQueryForConversion();
+    previous.prefix = "\uEE02\uEE00";
+    s.ClearAiCandidates();
+    auto* converter = s.context_->mutable_converter();
+    ASSERT_TRUE(converter->InsertAiReadingCorrection("でんち", "電池"));
+    const auto raw = s.context_->composer().GetRawString();
+    ASSERT_EQ(converter->ReplaceSentenceTypoFixes(
+                  {{"でんしゃ", "電車", "", "AI補正", false}}, raw), 1);
+    ASSERT_EQ(converter->GetAiCorrectionOffers(raw, original).size(), 2);
+    cmd->Clear();
+    s.MaybeRankAiCorrections(cmd, previous, /*stray_allowed=*/false);
+    ASSERT_FALSE(cmd->output().has_callback());
+    s.MaybeRankAiCorrections(cmd, previous, /*stray_allowed=*/true);
+    ASSERT_TRUE(cmd->output().has_callback());
+  }
+#endif
+
   static bool ReadingScorePending(const Session& s) {
     return s.pending_typo_zenz_.pending &&
            s.pending_typo_zenz_.reading_fix.has_value();
@@ -348,6 +377,53 @@ class MultiKeyReply : public ZenzClient {
   double ordinary_;
 };
 
+class TypedReadingReply : public ZenzClient {
+ public:
+  TypedReadingReply(std::string answer, double gain, bool prior = false)
+      : answer_(std::move(answer)), gain_(gain), prior_(prior) {}
+  bool IsAvailable() const override { return true; }
+  ZenzLiveResponse Convert(const ZenzLiveRequest& request) override {
+    ZenzLiveResponse response;
+    response.generation = request.generation;
+    response.key = request.key;
+    response.ok = true;
+    std::string prefix;
+    std::vector<std::string> jobs;
+    if (!zenz::DecodeZenzTypoBatchPrompt(request.prompt, &prefix, &jobs)) {
+      original_ = request.mozc_value;
+      response.value = answer_;
+      return response;
+    }
+    const auto typed = request.reading_katakana + "\uEE01";
+    const bool same = jobs.size() == 2 && jobs.front() == typed + original_ &&
+                      jobs.back() == typed + answer_;
+    if (same) {
+      EXPECT_FALSE(prior_);
+      ++checks;
+    }
+    std::vector<zenz::ZenzTypoBatchResult> scores;
+    for (const auto& job : jobs) {
+      // Forced scores alone favor the offer. The continuation decides.
+      if (same && job == typed + answer_) {
+        scores.push_back({true, -1, gain_ - 29.0, ""});
+      } else if (prior_ && job == "タマゴ\uEE01卵") {
+        scores.push_back({true, -2, -100, ""});
+      } else {
+        scores.push_back({true, -30, 0, ""});
+      }
+    }
+    response.value = zenz::EncodeZenzTypoBatchResponse(scores);
+    return response;
+  }
+  int checks = 0;
+
+ private:
+  std::string answer_;
+  double gain_;
+  bool prior_;
+  std::string original_;
+};
+
 class ReadingReply : public ZenzClient {
  public:
   enum Mode { kStrong, kBoundary, kMissing, kTimeout, kInvalid, kSlow };
@@ -373,6 +449,13 @@ class ReadingReply : public ZenzClient {
     EXPECT_GE(jobs.size(), 2u);
     if (jobs.size() < 2) return response;
     EXPECT_EQ(jobs[jobs.size() - 2], "タナゴ\uEE01" + original_);
+    if (jobs.back() == "タナゴ\uEE01卵") {
+      // The second pass uses the typed reading for both surfaces.
+      EXPECT_EQ(jobs.size(), 2u);
+      response.value = zenz::EncodeZenzTypoBatchResponse(
+          {{true, -15.0, 0, ""}, {true, -1.0, -100.0, ""}});
+      return response;
+    }
     EXPECT_EQ(jobs.back(), "タマゴ\uEE01卵");
     std::vector<zenz::ZenzTypoBatchResult> scores(jobs.size());
     // A deliberately adverse continuation must not affect the forced score.
@@ -920,13 +1003,88 @@ TEST_F(AiHistoryTest, RejectedWordIsNotAdvertisedByAnUnchangedLabel) {
 }
 
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
+TEST_F(AiHistoryTest, ReadingCorrectionUsesTypedKeyAndContinuation) {
+  EXPECT_EQ(SessionTestPeer::CorrectionMargin(false, 4), 8.0);
+  EXPECT_EQ(SessionTestPeer::CorrectionMargin(false, 3), 8.5);
+  EXPECT_EQ(SessionTestPeer::CorrectionMargin(true, 4), 14.0);
+  EXPECT_EQ(SessionTestPeer::CorrectionMargin(true, 3), 14.5);
+  for (double gain : {8.4999, 8.5}) {
+    auto reply = std::make_unique<TypedReadingReply>("卵", gain);
+    auto* observed = reply.get();
+    StartTypo(false, TypoReply::Mode::kStrong, false, "tanago", std::move(reply));
+    Poll(std::move(pending_));
+    ASSERT_EQ(observed->checks, 1);
+    EXPECT_EQ(shown_, gain < 8.5 ? typed_ : "卵");
+    if (gain < 8.5) continue;
+    EXPECT_TRUE(last_.typing_correction_available());
+    commands::Command next;
+    ASSERT_TRUE(session_->ConvertNext(&next));
+    EXPECT_EQ(Shown(next), typed_);
+    ASSERT_GE(next.output().all_candidate_words().candidates_size(), 2);
+    EXPECT_EQ(next.output().all_candidate_words().candidates(0)
+                  .annotation().description(), "AI補正");
+  }
+}
+
+TEST_F(AiHistoryTest, ReadingCorrectionRequiresStrayPermissionForLatin) {
+  for (double gain : {13.9999, 14.0}) {
+    auto reply = std::make_unique<TypedReadingReply>("電池", gain);
+    auto* observed = reply.get();
+    StartTypo(false, TypoReply::Mode::kStrong, false, "denhsa", std::move(reply));
+    Poll(std::move(pending_));
+    ASSERT_EQ(observed->checks, 1);
+    EXPECT_EQ(shown_, gain < 14.0 ? typed_ : "電池");
+  }
+  auto reply = std::make_unique<TypedReadingReply>("卵", 25);
+  auto* observed = reply.get();
+  StartTypo(false, TypoReply::Mode::kStrong, false, "tamgo", std::move(reply));
+  Poll(std::move(pending_));
+  EXPECT_EQ(observed->checks, 0);
+  EXPECT_EQ(shown_, typed_);
+}
+
+TEST_F(AiHistoryTest, HighestTypedReadingGainWinsAcrossBothAiLabels) {
+  StartTypo(false, TypoReply::Mode::kStrong, false, "denhsa",
+            std::make_unique<FixedReply>(
+                "", "", ScoreJobs{{"", -30}, {"電池", -15}, {"電車", -10}}));
+  ASSERT_NO_FATAL_FAILURE(
+      SessionTestPeer::CompareBothOffers(*session_, typed_, &pending_));
+  Poll(std::move(pending_));
+  ASSERT_EQ(shown_, "電車");
+  EXPECT_TRUE(last_.typing_correction_available());
+  commands::Command next;
+  ASSERT_TRUE(session_->ConvertNext(&next));
+  EXPECT_EQ(Shown(next), typed_);
+  const auto& words = next.output().all_candidate_words();
+  ASSERT_GE(words.candidates_size(), 3);
+  EXPECT_EQ(words.candidates(0).annotation().description(), "AI補正");
+  EXPECT_EQ(words.candidates(2).value(), "電池");
+}
+
+TEST_F(AiHistoryTest, ReadingCorrectionDoesNotOverrideEarlierPromotion) {
+  auto reply = std::make_unique<TypedReadingReply>("卵", 25, true);
+  auto* observed = reply.get();
+  StartTypo(false, TypoReply::Mode::kStrong, false, "tanago", std::move(reply));
+  Poll(std::move(pending_));
+  EXPECT_EQ(shown_, "卵");
+  EXPECT_EQ(observed->checks, 0);
+}
+
+TEST_F(AiHistoryTest, ReadingCorrectionHonorsShownEnter) {
+  StartTypo(true, TypoReply::Mode::kStrong, false, "tanago",
+            std::make_unique<TypedReadingReply>("卵", 9));
+  Poll(std::move(pending_));
+  ASSERT_EQ(shown_, "卵");
+  EXPECT_EQ(Enter(), typed_);
+}
+
 TEST_F(AiHistoryTest, KanaPromotionUsesStrictForcedMarginAndRestoresSpace) {
-  for (double gain : {14.0, 14.0001}) {
+  for (double gain : {13.0, 13.0001}) {
     StartTypo(false, TypoReply::Mode::kStrong, false, "sakanaeotaberu",
               std::make_unique<KanaReply>(gain));
     Poll(std::move(pending_));
     EXPECT_TRUE(last_.typing_correction_available());
-    if (gain == 14.0) {
+    if (gain == 13.0) {
       EXPECT_EQ(shown_, typed_);
       EXPECT_FALSE(last_.typing_correction_hint().empty());
     } else {
@@ -1094,13 +1252,24 @@ TEST_F(AiHistoryTest, NextSpaceReturnsToTheOriginalAfterReadingPromotion) {
 }
 
 TEST_F(AiHistoryTest, ChangedReadingIsSecondAndDoesNotTeachMistypedKey) {
-  ASSERT_NO_FATAL_FAILURE(Convert("遠足", "反映"));
+  // Keep the typed-reading comparison below the promotion threshold.
+  ASSERT_NO_FATAL_FAILURE(Convert("遠足", "反映", "", "はんえい",
+                                  {{"反映", -8.0}, {"遠足", -1.0}}));
   EXPECT_FALSE(ranked_);
   EXPECT_EQ(shown_, "反映");
   EXPECT_TRUE(last_.typing_correction_available());
   EXPECT_FALSE(last_.ai_candidate_available());
   EXPECT_FALSE(last_.ai_candidate_applied());
   ASSERT_NO_FATAL_FAILURE(Commit("遠足", true));
+  EXPECT_FALSE(RemoveLearning("遠足"));
+  ASSERT_NO_FATAL_FAILURE(Convert("", "反映"));
+}
+
+TEST_F(AiHistoryTest, PromotedReadingDoesNotTeachMistypedKey) {
+  ASSERT_NO_FATAL_FAILURE(Convert("遠足", "反映", "", "はんえい",
+                                  {{"反映", -9.0}, {"遠足", -1.0}}));
+  ASSERT_EQ(shown_, "遠足");
+  ASSERT_NO_FATAL_FAILURE(Commit("遠足", false));
   EXPECT_FALSE(RemoveLearning("遠足"));
   ASSERT_NO_FATAL_FAILURE(Convert("", "反映"));
 }
