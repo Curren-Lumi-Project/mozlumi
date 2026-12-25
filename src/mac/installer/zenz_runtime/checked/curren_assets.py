@@ -5,18 +5,18 @@ from pathlib import Path
 import shutil
 import sys
 
-MODEL = "curren-v2-small-Q5_K_M.gguf"
-SHA256 = "6623907a50ffabeae15d48da73dbbc2919c0cdb0ebc537b0f02298195c13f5e7"
+MODEL = "curren-v3-small-Q5_K_M.gguf"
+SHA256 = "190af466bdc410fc9c15b90c4762bc13a9a8490e13398e825c7d9d1dbc9ac718"
 SOURCE = "https://huggingface.co/Miwa-Keita/zenz-v3.2-small"
 LICENSE = "https://creativecommons.org/licenses/by-sa/4.0/"
-CHANGE = ("Curren v2 was fine-tuned from Miwa-Keita/zenz-v3.2-small for "
+CHANGE = ("Curren v3 was fine-tuned from Miwa-Keita/zenz-v3.2-small for "
           "Mozlumi to correct typing errors. The model weights were modified.")
-NOTICE = f"""Curren v2 small (Q5_K_M)
+NOTICE = f"""Curren v3 small (Q5_K_M)
 {CHANGE}
 Original model by Miwa-Keita: {SOURCE}
 Original revision: 2f5133077880a21e1da9f347b42c32b96d829fb4
 Included model: models/{MODEL}
-Both the original model and Curren v2 are licensed under
+Both the original model and Curren v3 are licensed under
 Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).
 {LICENSE}
 """
@@ -34,7 +34,7 @@ def assets(base, notices, credits):
     # Preserve the build identity of the executable. The original model pin
     # records the upstream runtime inputs, not a second packaged GGUF.
     fields = {
-        "model_repository": "local/curren-v2-small",
+        "model_repository": "local/curren-v3-small",
         "model_revision": SHA256,
         "model_remote_file": MODEL,
         "model_output_file": MODEL,
@@ -46,25 +46,25 @@ def assets(base, notices, credits):
         lines[index] = "runtime_input_" + lines[index]
         lines.append(f"{key}={value}")
     yield "BUILD-CONTRACT.txt", "\n".join(lines) + "\n"
-    yield "licenses/curren-v2.txt", NOTICE
+    yield "licenses/curren-v3.txt", NOTICE
     text = replace_once(notices.read_text(), "## Zenz v3.2 small GGUF",
                         "## llama.cpp / ggml runtime", "## " + NOTICE + "\n")
     yield "licenses/THIRD_PARTY_NOTICES.md", text.replace(
         "the bundled Zenz GGUF model", "the bundled Curren GGUF model")
     yield "credits_en.html", replace_once(
         credits.read_text(), '<span class="title">Zenz v3.2 small GGUF</span>',
-        '</div>\n</div>', f'''<span class="title">Curren v2 small</span>
+        '</div>\n</div>', f'''<span class="title">Curren v3 small</span>
 <span class="homepage"><a href="{SOURCE}">Original model</a></span>
 <div class="licence">
 <p>{CHANGE}</p>
 <p>Original model by Miwa-Keita: <a href="{SOURCE}">{SOURCE}</a></p>
-<p>Original model and Curren v2: <a href="{LICENSE}">Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)</a></p>
+<p>Original model and Curren v3: <a href="{LICENSE}">Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)</a></p>
 ''')
 
 
 def check_model(path):
     if path.name != MODEL or hashlib.sha256(path.read_bytes()).hexdigest() != SHA256:
-        raise ValueError("Unexpected Curren v2 filename or SHA-256")
+        raise ValueError("Unexpected Curren v3 filename or SHA-256")
 
 
 def main():

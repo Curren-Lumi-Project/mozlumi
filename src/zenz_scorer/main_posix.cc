@@ -42,7 +42,7 @@ constexpr int kDefaultThreads = 4;
 #endif
 constexpr int kDefaultNPredict = 64;
 #ifdef __APPLE__
-constexpr char kModelFileName[] = "curren-v2-small-Q5_K_M.gguf";
+constexpr char kModelFileName[] = "curren-v3-small-Q5_K_M.gguf";
 #else
 constexpr char kModelFileName[] = "zenz-v3.2-small-Q5_K_M.gguf";
 #endif

@@ -211,7 +211,7 @@ runtime="$app/Contents/Resources/ZenzRuntime"
 llama="$runtime/llama-server"
 scorer="$runtime/mozc_zenz_scorer"
 guard="$runtime/mozc_zenz_guard"
-model="$runtime/models/curren-v2-small-Q5_K_M.gguf"
+model="$runtime/models/curren-v3-small-Q5_K_M.gguf"
 contract="$runtime/BUILD-CONTRACT.txt"
 license_dir="$runtime/licenses"
 
@@ -288,7 +288,7 @@ required_payload=(
   "$license_dir/Apache-2.0.txt"
   "$license_dir/llama.cpp-MIT.txt"
   "$license_dir/THIRD_PARTY_NOTICES.md"
-  "$license_dir/curren-v2.txt"
+  "$license_dir/curren-v3.txt"
 )
 
 for payload_file in "${required_payload[@]}"; do
