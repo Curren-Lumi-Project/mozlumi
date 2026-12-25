@@ -205,6 +205,10 @@ class EngineConverter : public EngineConverterInterface {
   static bool IsOneKeyReadingFix(const composer::Composer& composer,
                                  absl::string_view reading,
                                  const std::function<bool()>& expired = {});
+  std::vector<AiReadingPromotion> GetKanaTypoPromotions(
+      const composer::Composer& composer,
+      const std::function<bool()>& expired) const override;
+  bool PromoteKanaTypoCorrection(const AiReadingPromotion& fix) override;
   bool CanPromoteAiReadingCorrection(
       const composer::Composer& composer, const AiReadingPromotion& fix,
       const std::function<bool()>& expired = {}) const override;
@@ -569,6 +573,9 @@ class EngineConverter : public EngineConverterInterface {
   std::string sentence_typo_pool_key_;
   // Mozc's original conversion, before an AI candidate can move ahead of it.
   std::vector<ExternalSegmentCandidate> sentence_typo_original_;
+  // An automatic AI merge may replace both the original segment boundaries
+  // and the offers. Retain its immutable backup only for this conversion.
+  std::shared_ptr<const Segments> before_kana_ai_merge_;
   // Mozlumi: whether the typos of that conversion may be learned (see
   // CanLearnTypos() in engine_converter.cc).
   bool sentence_typo_pool_can_learn_ = false;

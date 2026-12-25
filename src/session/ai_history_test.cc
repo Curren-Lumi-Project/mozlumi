@@ -264,6 +264,55 @@ class TypoReply : public ZenzClient {
 };
 
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
+// Exercise both complete-surface scores in one batch. The ordinary
+// continuation gain is deliberately different from the forced gain.
+class KanaReply : public ZenzClient {
+ public:
+  explicit KanaReply(double kana, double ai = 0)
+      : kana_(kana), ai_(ai) {}
+  bool IsAvailable() const override { return true; }
+  ZenzLiveResponse Convert(const ZenzLiveRequest& request) override {
+    ZenzLiveResponse response;
+    response.generation = request.generation;
+    response.key = request.key;
+    response.ok = true;
+    std::string prefix;
+    std::vector<std::string> jobs;
+    if (!zenz::DecodeZenzTypoBatchPrompt(request.prompt, &prefix, &jobs)) {
+      typed_ = request.mozc_value;
+      response.value = ai_ ? "魚と食べる" : typed_;
+      return response;
+    }
+    std::vector<zenz::ZenzTypoBatchResult> scores;
+    int regular = 0, baseline = 0, ai = 0;
+    for (const auto& job : jobs) {
+      double score = -30;
+      if (job == "サカナヲタベル\uEE01魚を食べる") {
+        score += kana_;
+        ++regular;
+      } else if (job == "サカナエオタベル\uEE01" + typed_) {
+        ++baseline;
+      } else if (job == "サカナトタベル\uEE01魚と食べる") {
+        score += ai_;
+        ++ai;
+      } else if (job == "サカナヲタベル\uEE01") {
+        score = -1;
+      }
+      scores.push_back({true, score, job.ends_with("食べる") ? -100.0 : 0.0, ""});
+    }
+    EXPECT_EQ(regular, 1);
+    EXPECT_EQ(baseline, 1);
+    EXPECT_EQ(ai, ai_ ? 1 : 0);
+    response.value = zenz::EncodeZenzTypoBatchResponse(scores);
+    return response;
+  }
+
+ private:
+  double kana_;
+  double ai_;
+  std::string typed_;
+};
+
 class ReadingReply : public ZenzClient {
  public:
   enum Mode { kStrong, kBoundary, kMissing, kTimeout, kInvalid, kSlow };
@@ -293,7 +342,7 @@ class ReadingReply : public ZenzClient {
     std::vector<zenz::ZenzTypoBatchResult> scores(jobs.size());
     // A deliberately adverse continuation must not affect the forced score.
     scores[jobs.size() - 2] = {true, -15, 0, ""};
-    double score = mode_ == kBoundary ? -5.0 : -4.9999;
+    double score = mode_ == kBoundary ? -4.0 : -3.9999;
     if (mode_ == kInvalid) score = std::numeric_limits<double>::infinity();
     scores.back() = {mode_ != kMissing, score, -100, ""};
     response.value = zenz::EncodeZenzTypoBatchResponse(scores);
@@ -836,6 +885,49 @@ TEST_F(AiHistoryTest, RejectedWordIsNotAdvertisedByAnUnchangedLabel) {
 }
 
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
+TEST_F(AiHistoryTest, KanaPromotionUsesStrictForcedMarginAndRestoresSpace) {
+  for (double gain : {14.0, 14.0001}) {
+    StartTypo(false, TypoReply::Mode::kStrong, false, "sakanaeotaberu",
+              std::make_unique<KanaReply>(gain));
+    Poll(std::move(pending_));
+    EXPECT_TRUE(last_.typing_correction_available());
+    if (gain == 14.0) {
+      EXPECT_EQ(shown_, typed_);
+      EXPECT_FALSE(last_.typing_correction_hint().empty());
+    } else {
+      ASSERT_EQ(shown_, "魚を食べる");
+      EXPECT_TRUE(last_.typing_correction_hint().empty());
+      EXPECT_FALSE(last_.ai_candidate_applied());
+      commands::Command next;
+      ASSERT_TRUE(session_->ConvertNext(&next));
+      EXPECT_EQ(Shown(next), typed_);
+    }
+  }
+}
+
+TEST_F(AiHistoryTest, KanaAndAiCorrectionsCompeteByForcedGain) {
+  for (double ai : {15.0, 16.0, 17.0}) {
+    StartTypo(false, TypoReply::Mode::kStrong, false, "sakanaeotaberu",
+              std::make_unique<KanaReply>(16.0, ai));
+    Poll(std::move(pending_));
+    EXPECT_EQ(shown_, ai < 16.0 ? "魚を食べる" : "魚と食べる");
+    commands::Command next;
+    ASSERT_TRUE(session_->ConvertNext(&next));
+    EXPECT_EQ(Shown(next), typed_);
+    ASSERT_GE(next.output().all_candidate_words().candidates_size(), 3);
+    EXPECT_EQ(next.output().all_candidate_words().candidates(2).value(),
+              ai < 16.0 ? "魚と食べる" : "魚を食べる");
+  }
+}
+
+TEST_F(AiHistoryTest, KanaPromotionHonorsShownEnter) {
+  StartTypo(true, TypoReply::Mode::kStrong, false, "sakanaeotaberu",
+            std::make_unique<KanaReply>(18.0));
+  Poll(std::move(pending_));
+  ASSERT_EQ(shown_, "魚を食べる");
+  EXPECT_EQ(Enter(), typed_);
+}
+
 TEST_F(AiHistoryTest, ReadingPromotionNeedsAllSettingsAndNoLatin) {
   StartTypo(false, TypoReply::Mode::kStrong, false, "tanago",
             std::make_unique<ReadingReply>(ReadingReply::kStrong));

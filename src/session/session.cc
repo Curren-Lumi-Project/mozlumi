@@ -381,7 +381,8 @@ constexpr uint32_t kZenzLiveCorrectionAsyncWaitMsec = 3000;
 constexpr int kTypoScoreTimeoutMsec = 1500;
 // Compare two complete (reading, surface) pairs. Independent of the gain
 // for generated continuations used to promote stray-romaji fixes.
-constexpr double kAiReadingFixPromoteMargin = 10.0;
+constexpr double kAiReadingFixPromoteMargin = 11.0;
+constexpr double kKanaTypoPromoteMargin = 14.0;
 // Mozlumi: inference deadline for an explicit AI conversion (Option+Tab).
 // The live-conversion default (180ms) is too short for a whole sentence; a
 // manual request may wait longer, but stays within the async wait above.
@@ -8278,7 +8279,8 @@ bool Session::ApplyAiCandidates(commands::Command* command) {
           pending_ai_rank_.generation) {
     const bool result = ApplyAiRank(command);
     if (!pending_ai_rank_.pending && !command->output().has_callback() &&
-        (!finishing_ai_before_commit_ || CanPromoteTypoFix())) {
+        (!finishing_ai_before_commit_ || CanPromoteTypoFix() ||
+         CanScoreAiReadingFix())) {
       MaybeScheduleTypoZenz(command);
     }
     return result;
@@ -8296,7 +8298,8 @@ bool Session::ApplyAiCandidates(commands::Command* command) {
         return result;
       }
     }
-    if (!finishing_ai_before_commit_ || CanPromoteTypoFix()) {
+    if (!finishing_ai_before_commit_ || CanPromoteTypoFix() ||
+        CanScoreAiReadingFix()) {
       MaybeScheduleTypoZenz(command);
     }
   }
@@ -8343,7 +8346,7 @@ void Session::FinishAiWorkBeforeCommit() {
   const bool wait_for_stray = CanPromoteTypoFix();
   // Generation may first discover the reading fix inside this wait loop.
   const auto wait_for_typo = [&] {
-    return wait_for_stray || pending_typo_zenz_.reading_fix.has_value();
+    return wait_for_stray || pending_typo_zenz_.has_forced_scores();
   };
   const auto has_work = [&] {
     return pending_ai_candidates_.pending || pending_ai_rank_.pending ||
@@ -9686,7 +9689,28 @@ void Session::MaybeScheduleTypoZenz(
   std::string typed_key;
   std::vector<engine::SentenceTypoFixForZenz> fixes =
       context_->converter().GetSentenceTypoFixesForZenz(&typed_key);
-  if (fixes.empty() && reading_fix) {
+  std::vector<engine::AiReadingPromotion> kana_fixes;
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+  if (CanScoreAiReadingFix()) {
+    const auto expired = [&] {
+      return Clock::GetAbslTime() >= ai_commit_deadline_;
+    };
+    kana_fixes = context_->converter().GetKanaTypoPromotions(
+        context_->composer(), expired);
+    std::erase_if(kana_fixes, [&](const auto& fix) {
+      return !EvaluateZenzLiveKeyPrivacy(fix.key).allow ||
+             !EvaluateZenzLiveValuePrivacy(fix.value).allow ||
+             !EvaluateZenzLiveValuePrivacy(fix.typed_value).allow ||
+             (reading_fix && fix.typed_value != reading_fix->typed_value);
+    });
+    if (expired()) return;
+  }
+#endif
+  const bool force_pairs = reading_fix || !kana_fixes.empty();
+  if (finishing_ai_before_commit_ && !force_pairs && !CanPromoteTypoFix()) {
+    return;
+  }
+  if (fixes.empty() && force_pairs) {
     typed_key = context_->composer().GetQueryForConversion();
   }
   if (typed_key.empty() ||
@@ -9702,7 +9726,7 @@ void Session::MaybeScheduleTypoZenz(
                                return !EvaluateZenzLiveKeyPrivacy(f.key).allow;
                              }),
               fixes.end());
-  if (fixes.empty() && !reading_fix) {
+  if (fixes.empty() && !force_pairs) {
     return;
   }
 
@@ -9742,11 +9766,17 @@ void Session::MaybeScheduleTypoZenz(
     forced.push_back(forced_reading(typed_key));
     for (const auto& fix : fixes) forced.push_back(forced_reading(fix.key));
   }
-  // One worker round trip even when both kinds of correction are present.
-  // The final pair has no generated continuation in its score.
-  if (reading_fix) {
+  // Append the complete surfaces to the existing request. All forced
+  // comparisons share one copy of the original Space conversion.
+  for (const auto& fix : kana_fixes) {
+    forced.push_back(absl::StrCat(forced_reading(fix.key), fix.value));
+  }
+  if (force_pairs) {
+    const auto& original = reading_fix ? *reading_fix : kana_fixes.front();
     forced.push_back(absl::StrCat(forced_reading(typed_key),
-                                  reading_fix->typed_value));
+                                  original.typed_value));
+  }
+  if (reading_fix) {
     forced.push_back(absl::StrCat(forced_reading(reading_fix->key),
                                   reading_fix->value));
   }
@@ -9768,6 +9798,7 @@ void Session::MaybeScheduleTypoZenz(
   request.max_output_chars = 256;
   request.issued_at = Clock::GetAbslTime();
 
+  pending_typo_zenz_.kana_fixes = std::move(kana_fixes);
   pending_typo_zenz_.reading_fix = std::move(reading_fix);
   pending_typo_zenz_.pending = true;
   pending_typo_zenz_.generation = request.generation;
@@ -9817,12 +9848,15 @@ bool Session::ApplyTypoZenz(commands::Command* command) {
 
   const PendingTypoZenz pending = std::move(pending_typo_zenz_);
   const size_t ordinary = pending.fixes.empty() ? 0 : pending.fixes.size() + 1;
+  const size_t original = ordinary + pending.kana_fixes.size();
+  const size_t expected = original + pending.has_forced_scores() +
+                          pending.reading_fix.has_value();
   ClearTypoZenz();
 
   std::vector<zenz::ZenzTypoBatchResult> results;
   if (!response->ok || response->timeout ||
       !zenz::DecodeZenzTypoBatchResponse(response->value, &results) ||
-      results.size() != ordinary + (pending.reading_fix ? 2 : 0)) {
+      results.size() != expected) {
     ZenzDebugOutput(absl::StrCat(
         "[typo-zenz] response not usable timeout=",
         ZenzBool(response->timeout), " reason=",
@@ -9832,29 +9866,66 @@ bool Session::ApplyTypoZenz(commands::Command* command) {
   }
 
   const config::Config& config = context_->GetConfig();
-  if (pending.reading_fix) {
-    const auto& fix = *pending.reading_fix;
-    const auto& typed = results[ordinary];
-    const auto& corrected = results[ordinary + 1];
-    const double difference = corrected.forced_logprob - typed.forced_logprob;
-    if (typed.ok && corrected.ok && std::isfinite(difference) &&
-        difference > kAiReadingFixPromoteMargin && CanScoreAiReadingFix() &&
-        Clock::GetAbslTime() < ai_commit_deadline_ &&
-        context_->composer().GetRawString() == fix.raw &&
-        Clock::GetAbslTime() - pending.issued_at <
-            absl::Milliseconds(kTypoScoreTimeoutMsec)) {
-      std::unique_ptr<ImeContext> before;
-      if (CommitsShownCandidate(config)) {
-        before = std::make_unique<ImeContext>(*context_);
+  // Compare only the forced probabilities. A candidate rejected by the
+  // ordinary reranker must not be reintroduced by its forced score.
+  struct Promotion {
+    const engine::AiReadingPromotion* fix;
+    double gain;
+    bool ai;
+  };
+  std::vector<Promotion> promotions;
+  if (pending.has_forced_scores() && results[original].ok &&
+      CanScoreAiReadingFix()) {
+    const auto consider = [&](const engine::AiReadingPromotion& fix,
+                              size_t index, bool ai) {
+      const auto& corrected = results[index];
+      const double difference =
+          corrected.forced_logprob - results[original].forced_logprob;
+      const double margin = ai ? kAiReadingFixPromoteMargin
+                               : kKanaTypoPromoteMargin;
+      if (corrected.ok && std::isfinite(difference) && difference > margin &&
+          context_->composer().GetRawString() == fix.raw) {
+        promotions.push_back({&fix, difference, ai});
       }
-      if (context_->mutable_converter()->PromoteAiReadingCorrection(fix)) {
-        ai_candidate_badge_ = AiCandidateBadge::kNone;
-        ai_candidate_hint_.clear();
-        if (before) RememberShownBeforeAiFirst(std::move(before));
+    };
+    if (pending.reading_fix) {
+      consider(*pending.reading_fix, original + 1, true);
+    }
+    for (size_t i = 0; i < pending.kana_fixes.size(); ++i) {
+      consider(pending.kana_fixes[i], ordinary + i, false);
+    }
+    // Prefer the existing AI reading correction on exact ties.
+    std::stable_sort(promotions.begin(), promotions.end(),
+                     [](const Promotion& a, const Promotion& b) {
+                       return a.gain > b.gain;
+                     });
+  }
+  const auto promote_best = [&] {
+    for (const auto& item : promotions) {
+      const auto now = Clock::GetAbslTime();
+      if (now >= ai_commit_deadline_ ||
+          now - pending.issued_at >= absl::Milliseconds(kTypoScoreTimeoutMsec)) {
+        break;
+      }
+      auto* converter = context_->mutable_converter();
+      if (item.ai ? converter->PromoteAiReadingCorrection(*item.fix)
+                  : converter->PromoteKanaTypoCorrection(*item.fix)) {
+        return true;
       }
     }
+    return false;
+  };
+  std::unique_ptr<ImeContext> before;
+  if (!promotions.empty() && CommitsShownCandidate(config)) {
+    before = std::make_unique<ImeContext>(*context_);
   }
+  const auto finish_promotion = [&] {
+    ai_candidate_badge_ = AiCandidateBadge::kNone;
+    ai_candidate_hint_.clear();
+    if (before) RememberShownBeforeAiFirst(std::move(before));
+  };
   if (pending.fixes.empty()) {
+    if (promote_best()) finish_promotion();
     Output(command);
     return true;
   }
@@ -9908,7 +9979,6 @@ bool Session::ApplyTypoZenz(commands::Command* command) {
       ++from_zenz;
     }
   }
-  std::unique_ptr<ImeContext> before;
   if (!choices.empty() && choices.front().promote &&
       CommitsShownCandidate(config)) {
     before = std::make_unique<ImeContext>(*context_);
@@ -9916,11 +9986,7 @@ bool Session::ApplyTypoZenz(commands::Command* command) {
   bool promoted = false;
   const int shown = context_->mutable_converter()->ReplaceSentenceTypoFixes(
       to_apply, context_->composer().GetRawString(), &promoted);
-  if (promoted) {
-    ai_candidate_badge_ = AiCandidateBadge::kNone;
-    ai_candidate_hint_.clear();
-    if (before) RememberShownBeforeAiFirst(std::move(before));
-  }
+  if (promoted || (shown >= 0 && promote_best())) finish_promotion();
   ZenzDebugOutput(absl::StrCat(
       "[typo-zenz] result typed_ok=", ZenzBool(results[0].ok),
       " fixes=", pending.fixes.size(), " choices=", choices.size(),

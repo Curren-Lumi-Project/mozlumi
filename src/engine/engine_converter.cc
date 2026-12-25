@@ -31,6 +31,10 @@
 
 #include "engine/engine_converter.h"
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -281,6 +285,7 @@ bool EngineConverter::Convert(const composer::Composer& composer,
   sentence_typo_pool_.clear();
   sentence_typo_pool_key_.clear();
   sentence_typo_original_.clear();
+  before_kana_ai_merge_.reset();
   sentence_typo_pool_can_learn_ = false;
   stray_fix_romaji_.clear();
   self_fix_offers_.clear();
@@ -1913,8 +1918,14 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
     sentence_typo_pool_key_ = sentence_typo_pool_.empty() ? "" : typed_key;
     sentence_typo_pool_can_learn_ = learn_typos;
     sentence_typo_original_.clear();
-    if (!sentence_typo_pool_.empty() &&
-        HasStrayRomaji(composer.GetStringForPreedit())) {
+    const std::string preedit = composer.GetStringForPreedit();
+    bool save_original = !sentence_typo_pool_.empty() && HasStrayRomaji(preedit);
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+    // Word corrections can also be offered when the sentence pool is empty.
+    const bool kana = !HasLatinFrom(preedit, 0);
+    save_original |= kana;
+#endif
+    if (save_original) {
       // Inspect Mozc's result before either AI ranking stage can change it.
       size_t offset = 0;
       for (const Segment& segment : segments_.conversion_segments()) {
@@ -1928,6 +1939,11 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
                                            std::string(segment.key()),
                                            segment.candidate(0).value});
       }
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+      if (kana && CountUserChosenTopSegments(sentence_typo_original_) != 0) {
+        sentence_typo_original_.clear();
+      }
+#endif
     }
   }
 
@@ -2270,6 +2286,125 @@ bool EngineConverter::IsOneKeyReadingFix(
       }
     }
     if (i < raw.size()) prefix.InsertCharacter(raw.substr(i, 1));
+  }
+  return false;
+}
+
+namespace {
+bool IsKanaTypoOffer(const converter::Candidate& c, size_t span) {
+  return c.description == "補正" && !c.mozlumi_ai_reading_fix &&
+         (c.attributes & converter::Attribute::TYPING_CORRECTION) &&
+         c.effective_converted_segment_count() == span;
+}
+}  // namespace
+
+std::vector<AiReadingPromotion> EngineConverter::GetKanaTypoPromotions(
+    const composer::Composer& composer,
+    const std::function<bool()>& expired) const {
+  const Segments& offered = before_kana_ai_merge_ ? *before_kana_ai_merge_
+                                                   : segments_;
+  const size_t span = offered.conversion_segments_size();
+  AiReadingPromotion base;
+  if (candidate_moved_ || segment_index_ != 0 || span == 0 ||
+      sentence_typo_original_.size() != span ||
+      candidate_list_.size() == 0 || candidate_list_.focused_id() != 0 ||
+      !GetConversionSegmentKeys(&base.segment_keys) ||
+      CountUserChosenTopSegments(sentence_typo_original_) != 0) {
+    return {};
+  }
+  base.raw = composer.GetRawString();
+  for (const auto& original : sentence_typo_original_) {
+    if (offered.conversion_segment(original.segment_index).key() !=
+        original.key) {
+      return {};
+    }
+    base.typed_value += original.value;
+  }
+  std::vector<AiReadingPromotion> offers;
+  const Segment& top = offered.conversion_segment(0);
+  for (size_t i = 1; i < top.candidates_size(); ++i) {
+    const auto& c = top.candidate(i);
+    if (!IsKanaTypoOffer(c, span) || c.value == base.typed_value ||
+        c.key.empty() || c.value.empty()) {
+      continue;
+    }
+    if (expired && expired()) break;
+    if (!IsOneKeyReadingFix(composer, c.key, expired)) continue;
+    base.key = c.key;
+    base.value = c.value;
+    offers.push_back(base);
+  }
+  return offers;
+}
+
+bool EngineConverter::PromoteKanaTypoCorrection(const AiReadingPromotion& fix) {
+  std::vector<std::string> current_keys;
+  if (candidate_moved_ || segment_index_ != 0 ||
+      candidate_list_.size() < 2 || candidate_list_.focused_id() != 0 ||
+      !GetConversionSegmentKeys(&current_keys) || current_keys != fix.segment_keys ||
+      CountUserChosenTopSegments(sentence_typo_original_) != 0 ||
+      std::any_of(selected_candidate_indices_.begin(),
+                  selected_candidate_indices_.end(), [](int i) { return i != 0; })) {
+    return false;
+  }
+  std::string original_value;
+  for (const auto& original : sentence_typo_original_) {
+    original_value += original.value;
+  }
+  if (original_value != fix.typed_value || original_value == fix.value) {
+    return false;
+  }
+  // Only promote offers still present after the ordinary rerank. Preserve
+  // their attributes and order even if the AI merged original segments.
+  const auto span = segments_.conversion_segments_size();
+  Segment* top = segments_.mutable_conversion_segment(0);
+  for (size_t i = 1; i < top->candidates_size(); ++i) {
+    const auto& c = top->candidate(i);
+    if (!IsKanaTypoOffer(c, span) || c.key != fix.key || c.value != fix.value) {
+      continue;
+    }
+    if (before_kana_ai_merge_) {
+      Segments restored = *before_kana_ai_merge_;
+      const auto count = restored.conversion_segments_size();
+      if (count != sentence_typo_original_.size()) return false;
+      for (const auto& original : sentence_typo_original_) {
+        const Segment& s = restored.conversion_segment(original.segment_index);
+        if (s.key() != original.key || s.candidates_size() == 0 ||
+            s.candidate(0).value != original.value) {
+          return false;
+        }
+      }
+      Segment* first = restored.mutable_conversion_segment(0);
+      for (int j = static_cast<int>(first->candidates_size()) - 1; j > 0; --j) {
+        const auto& old = first->candidate(j);
+        if ((old.attributes & converter::Attribute::TYPING_CORRECTION) &&
+            old.effective_converted_segment_count() == count) {
+          first->erase_candidate(j);
+        }
+      }
+      int next = 1;
+      for (size_t j = 1; j < top->candidates_size(); ++j) {
+        const auto& item = top->candidate(j);
+        if (!IsOfferedTypingCorrection(item)) continue;
+        auto copy = std::make_unique<converter::Candidate>(item);
+        copy->converted_segment_count = count;
+        first->insert_candidate(j == i ? 0 : next, std::move(copy));
+        ++next;
+      }
+      segments_ = std::move(restored);
+      selected_candidate_indices_.assign(count, 0);
+      before_kana_ai_merge_.reset();
+    } else {
+      // Moving the original to the front can shift the offer one position.
+      const auto* offer = &c;
+      if (!RestoreTypedSegmentsForTypoPromotion()) return false;
+      if (&top->candidate(i) != offer) ++i;
+      top->move_candidate(i, 0);
+    }
+    typing_correction_offered_ = true;
+    UpdateCandidateList();
+    candidate_list_.MoveToId(0);
+    return true;
   }
   return false;
 }
@@ -2698,6 +2833,12 @@ bool EngineConverter::ResizeConversionSegmentsForExternal(
     segments_ = std::move(backup);
     return false;
   }
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+  if (!sentence_typo_original_.empty() && typing_correction_offered_ &&
+      !HasLatinFrom(composer.GetStringForPreedit(), 0)) {
+    before_kana_ai_merge_ = std::make_shared<Segments>(std::move(backup));
+  }
+#endif
   // Not the user's boundary edit: UserBoundaryHistoryRewriter does not learn
   // it when the conversion is committed.
   segments_.set_resized(false);
@@ -3686,6 +3827,7 @@ void EngineConverter::ResetState() {
   sentence_typo_pool_.clear();
   sentence_typo_pool_key_.clear();
   sentence_typo_original_.clear();
+  before_kana_ai_merge_.reset();
   sentence_typo_pool_can_learn_ = false;
   stray_fix_romaji_.clear();
   self_fix_offers_.clear();

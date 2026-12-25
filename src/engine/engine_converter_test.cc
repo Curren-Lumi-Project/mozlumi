@@ -35,6 +35,10 @@
 
 #include "engine/engine_converter.h"
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -158,6 +162,12 @@ class EngineConverterTest : public testing::TestWithTempUserProfile {
 
   static const Segments& GetSegments(const EngineConverter& converter) {
     return converter.segments_;
+  }
+
+  static void SaveOriginalForPromotion(EngineConverter& converter) {
+    converter.typing_correction_offered_ = true;
+    converter.sentence_typo_original_ = {
+        {0, "かまぼこの", "かまぼこの"}, {1, "いんぼう", "陰謀"}};
   }
 
   static void SetSegments(const Segments& src, EngineConverter* converter) {
@@ -1732,6 +1742,126 @@ TEST_F(EngineConverterTest, PromoteReadingOnlyOverRestorableUnlearnedText) {
   EXPECT_EQ(output.preedit().segment(0).value() +
                 output.preedit().segment(1).value(), fix.typed_value);
 }
+
+TEST_F(EngineConverterTest, KanaPromotesOnlySurvivingOneKeyOffers) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  Segments segments;
+  SetKamaboko(&segments);
+  composer_->InsertCharacter("kamabokonoinbou");
+  FillT13Ns(&segments, composer_.get());
+  auto add = [&](const std::string& key, const std::string& value,
+                 const std::string& label) {
+    auto* c = segments.mutable_conversion_segment(0)->insert_candidate(1);
+    c->key = c->content_key = key;
+    c->value = c->content_value = value;
+    c->description = label;
+    c->converted_segment_count = 2;
+    c->attributes = converter::Attribute::TYPING_CORRECTION;
+  };
+  add("たまごのいんぼう", "卵の陰謀", "補正");  // More than one key.
+  add("たまぼこのいんぼう", "玉鉾の印房", "AI補正");
+  add("たまぼこのいんぼう", "玉鉾の陰謀", "補正");
+  EXPECT_CALL(*mock, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  SaveOriginalForPromotion(converter);
+  EXPECT_TRUE(converter.GetKanaTypoPromotions(*composer_, [] { return true; })
+                  .empty());
+  const auto fixes = converter.GetKanaTypoPromotions(*composer_, {});
+  ASSERT_EQ(fixes.size(), 1);
+  const auto& fix = fixes.front();
+  EXPECT_EQ(fix.value, "玉鉾の陰謀");
+  EXPECT_EQ(fix.typed_value, "かまぼこの陰謀");
+
+  const Segments saved = GetSegments(converter);
+  Segments changed = saved;
+  changed.mutable_conversion_segment(0)->erase_candidate(1);
+  SetSegments(changed, &converter);
+  EXPECT_FALSE(converter.PromoteKanaTypoCorrection(fix));
+  changed = saved;
+  changed.mutable_conversion_segment(1)->mutable_candidate(0)->attributes |=
+      converter::Attribute::USER_DICTIONARY;
+  SetSegments(changed, &converter);
+  EXPECT_FALSE(converter.PromoteKanaTypoCorrection(fix));
+  changed = saved;
+  changed.mutable_conversion_segment(1)->set_key("いん");
+  SetSegments(changed, &converter);
+  EXPECT_FALSE(converter.PromoteKanaTypoCorrection(fix));
+
+  // A same-reading AI candidate has moved the original behind the offer.
+  changed = saved;
+  auto* top = changed.mutable_conversion_segment(0);
+  top->move_candidate(0, 2);
+  top->move_candidate(1, 0);
+  changed.mutable_conversion_segment(1)->move_candidate(1, 0);
+  SetSegments(changed, &converter);
+  ASSERT_TRUE(converter.PromoteKanaTypoCorrection(fix));
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  ASSERT_EQ(output.preedit().segment_size(), 1);
+  EXPECT_EQ(output.preedit().segment(0).value(), fix.value);
+  EXPECT_TRUE(output.typing_correction_available());
+  converter.CandidateNext(*composer_);
+  output.Clear();
+  converter.FillOutput(*composer_, &output);
+  ASSERT_EQ(output.preedit().segment_size(), 2);
+  EXPECT_EQ(output.preedit().segment(0).value() +
+                output.preedit().segment(1).value(), fix.typed_value);
+  EXPECT_FALSE(converter.PromoteKanaTypoCorrection(fix));
+}
+
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+TEST_F(EngineConverterTest, KanaRestoresSegmentsAfterAutomaticAiMerge) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  composer_->InsertCharacter("kamabokonoinbou");
+  auto add_offer = [](Segments* segments) {
+    auto* c = segments->mutable_conversion_segment(0)->insert_candidate(1);
+    c->key = c->content_key = "たまぼこのいんぼう";
+    c->value = c->content_value = "玉鉾の陰謀";
+    c->description = "補正";
+    c->converted_segment_count = segments->conversion_segments_size();
+    c->attributes = converter::Attribute::TYPING_CORRECTION;
+  };
+  Segments segments;
+  SetKamaboko(&segments);
+  add_offer(&segments);
+  FillT13Ns(&segments, composer_.get());
+  EXPECT_CALL(*mock, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  SaveOriginalForPromotion(converter);
+
+  Segments merged;
+  auto* segment = merged.add_segment();
+  segment->set_key("かまぼこのいんぼう");
+  auto* ai = segment->add_candidate();
+  ai->key = ai->content_key = "かまぼこのいんぼう";
+  ai->value = ai->content_value = "蒲鉾の陰謀";
+  add_offer(&merged);
+  FillT13Ns(&merged, composer_.get());
+  static constexpr std::array<const uint8_t, 1> sizes = {9};
+  static constexpr absl::Span<const uint8_t> whole = sizes;
+  EXPECT_CALL(*mock, ResizeSegments(_, _, 0, whole))
+      .WillOnce(DoAll(SetArgPointee<0>(merged), Return(true)));
+  ASSERT_TRUE(converter.ResizeConversionSegmentsForExternal(*composer_, whole));
+  const auto fixes = converter.GetKanaTypoPromotions(*composer_, {});
+  ASSERT_EQ(fixes.size(), 1);
+  ASSERT_TRUE(converter.PromoteKanaTypoCorrection(fixes.front()));
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  ASSERT_EQ(output.preedit().segment_size(), 1);
+  EXPECT_EQ(output.preedit().segment(0).value(), "玉鉾の陰謀");
+  EXPECT_TRUE(output.typing_correction_available());
+  converter.CandidateNext(*composer_);
+  output.Clear();
+  converter.FillOutput(*composer_, &output);
+  ASSERT_EQ(output.preedit().segment_size(), 2);
+  EXPECT_EQ(output.preedit().segment(0).value(), "かまぼこの");
+  EXPECT_EQ(output.preedit().segment(1).value(), "陰謀");
+}
+#endif
 
 TEST_F(EngineConverterTest, LaterFixesCopyOnlyTheOriginalCandidate) {
   auto mock = std::make_shared<MockConverter>();

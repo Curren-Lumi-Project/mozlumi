@@ -27,7 +27,7 @@ genrule(
 # Local prototype only. Keep the GGUF out of Git and remote execution/cache.
 _RUNTIME = "//mac/installer/zenz_runtime:"
 
-_MODEL = "models/curren-v3-small-Q5_K_M.gguf"
+_MODEL = "models/curren-v2-small-Q5_K_M.gguf"
 
 genrule(
     name = "curren_assets",
@@ -43,7 +43,7 @@ genrule(
         "BUILD-CONTRACT.txt",
         "credits_en.html",
         "licenses/THIRD_PARTY_NOTICES.md",
-        "licenses/curren-v3.txt",
+        "licenses/curren-v2.txt",
     ],
     cmd = " ".join([
         "/usr/bin/python3 $(location curren_assets.py) stage",

@@ -551,6 +551,10 @@ class Session {
     std::string left_context;
     std::vector<engine::SentenceTypoFixForZenz> fixes;
     std::optional<engine::AiReadingPromotion> reading_fix;
+    std::vector<engine::AiReadingPromotion> kana_fixes;
+    bool has_forced_scores() const {
+      return reading_fix.has_value() || !kana_fixes.empty();
+    }
     absl::Time issued_at;
     uint32_t poll_count = 0;
   };

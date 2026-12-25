@@ -365,6 +365,17 @@ class EngineConverterInterface {
     return false;
   }
 
+  // Whole-sentence corrections actually offered by Mozlumi, excluding
+  // generated AI surfaces. A later score may only move a surviving offer.
+  virtual std::vector<AiReadingPromotion> GetKanaTypoPromotions(
+      const composer::Composer& composer,
+      const std::function<bool()>& expired) const {
+    return {};
+  }
+  virtual bool PromoteKanaTypoCorrection(const AiReadingPromotion& fix) {
+    return false;
+  }
+
   virtual bool CanPromoteAiReadingCorrection(
       const composer::Composer& composer, const AiReadingPromotion& fix,
       const std::function<bool()>& expired = {}) const {
