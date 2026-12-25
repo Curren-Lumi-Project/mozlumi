@@ -203,6 +203,7 @@ class Composer final {
   // Check the preedit string is empty or not.
   bool Empty() const;
 
+  const Table& GetTable() const { return *table_; }
   void SetTable(std::shared_ptr<const Table> table);
 
   void SetRequest(std::shared_ptr<const commands::Request> request);

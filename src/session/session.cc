@@ -382,6 +382,7 @@ constexpr int kTypoScoreTimeoutMsec = 1500;
 // Compare two complete (reading, surface) pairs. Independent of the gain
 // for generated continuations used to promote stray-romaji fixes.
 constexpr double kAiReadingFixPromoteMargin = 11.0;
+constexpr double kMultiKeyAiReadingFixPromoteMargin = 60.0;
 constexpr double kKanaTypoPromoteMargin = 14.0;
 // Mozlumi: inference deadline for an explicit AI conversion (Option+Tab).
 // The live-conversion default (180ms) is too short for a whole sentence; a
@@ -8254,7 +8255,7 @@ bool Session::CanPromoteTypoFix() const {
          engine::HasStrayRomaji(context_->composer().GetStringForPreedit());
 }
 
-bool Session::CanScoreAiReadingFix() const {
+bool Session::CanScoreAiReadingFix(bool allow_latin) const {
   const auto& config = context_->GetConfig();
   return config.use_ai_conversion() && config.ai_candidate_auto_first() &&
          !config.ai_candidate_first() && config.use_typing_correction() &&
@@ -8262,7 +8263,8 @@ bool Session::CanScoreAiReadingFix() const {
          config.typo_correction_strength() !=
              config::Config::TYPO_CORRECTION_WEAK &&
          context_->composer().GetInputFieldType() != commands::Context::PASSWORD &&
-         !engine::HasLatinFrom(context_->composer().GetStringForPreedit(), 0);
+         (allow_latin ||
+          !engine::HasLatinFrom(context_->composer().GetStringForPreedit(), 0));
 }
 
 bool Session::ApplyAiCandidates(commands::Command* command) {
@@ -8574,7 +8576,7 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
       const bool inserted =
           converter->InsertAiReadingCorrection(reading, prefix.value);
       Output(command);
-      if (inserted && CanScoreAiReadingFix() &&
+      if (inserted && CanScoreAiReadingFix(/*allow_latin=*/true) &&
           EvaluateZenzLiveKeyPrivacy(reading).allow &&
           EvaluateZenzLiveValuePrivacy(prefix.value).allow) {
         engine::AiReadingPromotion fix{reading, prefix.value, pending.mozc_value,
@@ -8584,8 +8586,11 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
           return finishing_ai_before_commit_ &&
                  Clock::GetAbslTime() >= ai_commit_deadline_;
         };
-        if (converter->CanPromoteAiReadingCorrection(context_->composer(), fix,
-                                                     expired) && !expired()) {
+        fix.key_edits = converter->AiReadingPromotionDistance(
+            context_->composer(), fix, expired);
+        // Score all three distances. Only multi-key fixes may be promoted
+        // over an input that still contains Latin letters.
+        if (fix.key_edits >= 1 && fix.key_edits <= 3 && !expired()) {
           MaybeScheduleTypoZenz(command, std::move(fix));
         }
       }
@@ -9874,15 +9879,17 @@ bool Session::ApplyTypoZenz(commands::Command* command) {
     bool ai;
   };
   std::vector<Promotion> promotions;
-  if (pending.has_forced_scores() && results[original].ok &&
-      CanScoreAiReadingFix()) {
+  if (pending.has_forced_scores() && results[original].ok) {
     const auto consider = [&](const engine::AiReadingPromotion& fix,
                               size_t index, bool ai) {
       const auto& corrected = results[index];
       const double difference =
           corrected.forced_logprob - results[original].forced_logprob;
-      const double margin = ai ? kAiReadingFixPromoteMargin
-                               : kKanaTypoPromoteMargin;
+      const bool multi = ai && (fix.key_edits == 2 || fix.key_edits == 3);
+      if (!CanScoreAiReadingFix(/*allow_latin=*/multi)) return;
+      const double margin = multi ? kMultiKeyAiReadingFixPromoteMargin
+                                  : ai ? kAiReadingFixPromoteMargin
+                                       : kKanaTypoPromoteMargin;
       if (corrected.ok && std::isfinite(difference) && difference > margin &&
           context_->composer().GetRawString() == fix.raw) {
         promotions.push_back({&fix, difference, ai});
@@ -9983,10 +9990,25 @@ bool Session::ApplyTypoZenz(commands::Command* command) {
       CommitsShownCandidate(config)) {
     before = std::make_unique<ImeContext>(*context_);
   }
+  // A multi-key AI fix can now compete with a stray-romaji promotion.
+  // Apply it first when it wins, so replacement reserves the original text.
+  bool reading_first = false;
+  if (!promotions.empty() && !choices.empty() && choices.front().promote) {
+    const auto it = std::find_if(scored.begin(), scored.end(), [&](const auto& f) {
+      return f.key == choices.front().key;
+    });
+    if (it != scored.end() &&
+        promotions.front().gain >=
+            it->logprob - (results[0].forced_logprob + results[0].value_logprob)) {
+      reading_first = promote_best();
+    }
+  }
   bool promoted = false;
   const int shown = context_->mutable_converter()->ReplaceSentenceTypoFixes(
       to_apply, context_->composer().GetRawString(), &promoted);
-  if (promoted || (shown >= 0 && promote_best())) finish_promotion();
+  if (reading_first || promoted || (shown >= 0 && promote_best())) {
+    finish_promotion();
+  }
   ZenzDebugOutput(absl::StrCat(
       "[typo-zenz] result typed_ok=", ZenzBool(results[0].ok),
       " fixes=", pending.fixes.size(), " choices=", choices.size(),

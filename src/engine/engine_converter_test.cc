@@ -1701,6 +1701,30 @@ TEST_F(EngineConverterTest, OneKeyReadingUsesTheActiveComposer) {
                                                    [] { return true; }));
 }
 
+TEST_F(EngineConverterTest, ReadingKeyDistanceUsesClosestActualSpelling) {
+  const auto edits = [&](const std::string& raw, const std::string& key) {
+    composer_->EditErase();
+    for (char c : raw) composer_->InsertCharacter(std::string(1, c));
+    return EngineConverter::ReadingKeyDistance(*composer_, key);
+  };
+  EXPECT_EQ(edits("tamago", "タマゴ"), 0);
+  EXPECT_EQ(edits("tanago", "たまご"), 1);
+  EXPECT_EQ(edits("kanago", "たまご"), 2);
+  EXPECT_EQ(edits("kanako", "たまご"), 3);
+  EXPECT_EQ(edits("kanaki", "たまご"), 0);
+  EXPECT_EQ(edits("sikeno", "しろの"), 2);
+  EXPECT_EQ(edits("shikeno", "しろの"), 2);
+  EXPECT_EQ(edits("atamgo", "たまご"), 2);
+  EXPECT_EQ(edits("gakuu", "がっこう"), 2);
+  EXPECT_EQ(edits("komon", "かなん"), 3);
+  EXPECT_EQ(edits("tmg", "たまご"), 3);
+  EXPECT_EQ(edits("tammaggo", "たまご"), 2);
+  ASSERT_NE(table_->AddRule("qo", "ねこ", ""), nullptr);
+  EXPECT_EQ(edits("px", "ねこ"), 2);
+  EXPECT_EQ(EngineConverter::ReadingKeyDistance(*composer_, "ねこ",
+                                                [] { return true; }), 0);
+}
+
 TEST_F(EngineConverterTest, PromoteReadingOnlyOverRestorableUnlearnedText) {
   auto mock = std::make_shared<MockConverter>();
   EngineConverter converter(mock, request_, config_);
@@ -1715,7 +1739,7 @@ TEST_F(EngineConverterTest, PromoteReadingOnlyOverRestorableUnlearnedText) {
                          composer_->GetRawString(), {"かまぼこの", "いんぼう"}};
   EXPECT_FALSE(converter.PromoteAiReadingCorrection(fix));
   ASSERT_TRUE(converter.InsertAiReadingCorrection(fix.key, fix.value));
-  ASSERT_TRUE(converter.CanPromoteAiReadingCorrection(*composer_, fix));
+  ASSERT_EQ(converter.AiReadingPromotionDistance(*composer_, fix), 1);
   auto old = fix;
   old.typed_value = "かまぼこの印房";
   EXPECT_FALSE(converter.PromoteAiReadingCorrection(old));

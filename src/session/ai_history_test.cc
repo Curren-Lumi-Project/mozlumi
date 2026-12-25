@@ -313,6 +313,41 @@ class KanaReply : public ZenzClient {
   std::string typed_;
 };
 
+class MultiKeyReply : public ZenzClient {
+ public:
+  explicit MultiKeyReply(double gain, double ordinary = 0)
+      : gain_(gain), ordinary_(ordinary) {}
+  bool IsAvailable() const override { return true; }
+  ZenzLiveResponse Convert(const ZenzLiveRequest& request) override {
+    ZenzLiveResponse response;
+    response.generation = request.generation;
+    response.key = request.key;
+    response.ok = true;
+    std::string prefix;
+    std::vector<std::string> jobs;
+    if (!zenz::DecodeZenzTypoBatchPrompt(request.prompt, &prefix, &jobs)) {
+      response.value = ordinary_ > 0 ? "電池" : "卵";
+      return response;
+    }
+    std::vector<zenz::ZenzTypoBatchResult> scores;
+    for (const auto& job : jobs) {
+      if (job == "タマゴ\uEE01卵" || job == "デンチ\uEE01電池") {
+        scores.push_back({true, -100 + gain_, -200, ""});
+      } else if (job == "デンシャ\uEE01") {
+        scores.push_back({true, -100 + ordinary_, 0, ""});
+      } else {
+        scores.push_back({true, -100, 0, ""});
+      }
+    }
+    response.value = zenz::EncodeZenzTypoBatchResponse(scores);
+    return response;
+  }
+
+ private:
+  double gain_;
+  double ordinary_;
+};
+
 class ReadingReply : public ZenzClient {
  public:
   enum Mode { kStrong, kBoundary, kMissing, kTimeout, kInvalid, kSlow };
@@ -951,6 +986,50 @@ TEST_F(AiHistoryTest, ReadingPromotionNeedsAllSettingsAndNoLatin) {
   StartTypo(false, TypoReply::Mode::kStrong, false, "denhsa",
             std::make_unique<ReadingReply>(ReadingReply::kStrong));
   EXPECT_FALSE(SessionTestPeer::CanScoreReading(*session_));
+}
+
+TEST_F(AiHistoryTest, MultiKeyReadingUsesStrictForcedGain) {
+  for (const char* raw : {"kanago", "kanako", "katmgo"}) {
+    for (double gain : {60.0, 60.001}) {
+      StartTypo(false, TypoReply::Mode::kStrong, false, raw,
+                std::make_unique<MultiKeyReply>(gain));
+      Poll(std::move(pending_));
+      ASSERT_TRUE(last_.typing_correction_available()) << raw;
+      if (gain == 60.0) {
+        EXPECT_EQ(shown_, typed_) << raw;
+      } else {
+        ASSERT_EQ(shown_, "卵") << raw;
+        EXPECT_FALSE(last_.ai_candidate_applied());
+        commands::Command next;
+        ASSERT_TRUE(session_->ConvertNext(&next));
+        EXPECT_EQ(Shown(next), typed_);
+      }
+    }
+  }
+}
+
+TEST_F(AiHistoryTest, MultiKeyReadingCompetesWithStrayRomaji) {
+  for (double ordinary : {55.0, 70.0}) {
+    StartTypo(false, TypoReply::Mode::kStrong, false, "denhsa",
+              std::make_unique<MultiKeyReply>(61.0, ordinary));
+    Poll(std::move(pending_));
+    EXPECT_EQ(shown_, ordinary < 61.0 ? "電池" : "電車") << ordinary;
+    commands::Command next;
+    ASSERT_TRUE(session_->ConvertNext(&next));
+    EXPECT_EQ(Shown(next), typed_);
+  }
+}
+
+TEST_F(AiHistoryTest, MultiKeyReadingRejectsOutOfRangeAndOneLatinEdit) {
+  for (const char* raw : {"kanaki", "tamgo"}) {
+    StartTypo(false, TypoReply::Mode::kStrong, false, raw,
+              std::make_unique<MultiKeyReply>(80.0));
+    Poll(std::move(pending_), "", Pause::kReadingScore);
+    const bool score = SessionTestPeer::ReadingScorePending(*session_);
+    EXPECT_EQ(score, std::string(raw) == "tamgo");
+    if (score) Poll(std::move(pending_));
+    EXPECT_EQ(shown_, typed_) << raw;
+  }
 }
 
 TEST_F(AiHistoryTest, WholeReadingScoreMustBeUsableAndStrictlyAboveMargin) {

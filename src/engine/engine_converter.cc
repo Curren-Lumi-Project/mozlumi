@@ -36,6 +36,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -43,6 +44,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -57,6 +59,7 @@
 #include "base/util.h"
 #include "base/vlog.h"
 #include "composer/composer.h"
+#include "composer/table.h"
 #include "config/config_handler.h"
 #include "converter/attribute.h"
 #include "converter/candidate.h"
@@ -2291,6 +2294,157 @@ bool EngineConverter::IsOneKeyReadingFix(
 }
 
 namespace {
+// One band of the Damerau-Levenshtein matrix per spelling prefix. The
+// shortest path may transpose across a kana boundary or skip characters
+// between the swapped keys. Distances above three are indistinguishable.
+class ReadingKeySearch {
+ public:
+  ReadingKeySearch(const composer::Composer& composer, std::string raw,
+                   std::string target, const std::function<bool()>& expired)
+      : composer_(composer), raw_(std::move(raw)), target_(std::move(target)),
+        expired_(expired), rows_(raw_.size() + kLimit + 1),
+        rules_(target_.size()) {
+    for (int i = 0; i <= kLimit; ++i) rows_[0][kLimit + i] = i;
+  }
+
+  int Run() {
+    // Index the active table by matching output position. Carry pending
+    // keys (e.g. the second k of kk) over to the following rule.
+    std::vector<const composer::Entry*> entries;
+    composer_.GetTable().LookUpPredictiveAll("", &entries);
+    for (const auto* entry : entries) {
+      if (Expired()) return 0;
+      const std::string result = Normalize(entry->result());
+      if (result.empty() || entry->input().empty() ||
+          !Printable(entry->input())) continue;
+      for (size_t i = target_.find(result); i != std::string::npos;
+           i = target_.find(result, i + 1)) {
+        rules_[i].push_back({std::string(entry->input()),
+                             std::string(entry->pending()), result.size()});
+      }
+    }
+    // Digits and punctuation without a table rule pass through the composer.
+    for (size_t i = 0; i < target_.size();) {
+      size_t bytes = 1;
+      while (i + bytes < target_.size() &&
+             (target_[i + bytes] & 0xc0) == 0x80) ++bytes;
+      const std::string literal = japanese::FullWidthAsciiToHalfWidthAscii(
+          target_.substr(i, bytes));
+      if (literal.size() == 1 && Printable(literal)) {
+        rules_[i].push_back({literal, "", bytes});
+      }
+      i += bytes;
+    }
+    Search(0, "");
+    return Expired() || best_ > kLimit ? 0 : best_;
+  }
+
+ private:
+  struct Rule {
+    std::string keys;
+    std::string pending;
+    size_t bytes;
+  };
+  static constexpr int kLimit = 3;
+  static bool Printable(absl::string_view keys) {
+    return std::all_of(keys.begin(), keys.end(),
+                       [](unsigned char c) { return c >= ' ' && c <= '~'; });
+  }
+  static std::string Normalize(absl::string_view s) {
+    return japanese::KatakanaToHiragana(japanese::HalfWidthToFullWidth(s));
+  }
+  bool Expired() const { return expired_ && expired_(); }
+  int Cost(int i, int j) const {
+    if (i < 0 || j < 0 || j - i > kLimit || i - j > kLimit) return kLimit + 1;
+    return rows_[i][j - i + kLimit];
+  }
+  bool Append(char key) {
+    if (keys_.size() + 1 >= rows_.size()) return false;
+    keys_.push_back(key);
+    const int i = keys_.size();
+    int lowest = kLimit + 1;
+    const int last = std::min<int>(raw_.size(), i + kLimit);
+    for (int j = std::max(0, i - kLimit); j <= last; ++j) {
+      int d = std::min(Cost(i - 1, j), Cost(i, j - 1)) + 1;
+      if (j > 0) d = std::min(d, Cost(i - 1, j - 1) + (raw_[j - 1] != key));
+      for (int a = 1; a < i && a <= kLimit; ++a) {
+        if (j == 0 || keys_[i - a - 1] != raw_[j - 1]) continue;
+        for (int b = 1; b < j && a + b - 1 <= kLimit; ++b) {
+          if (raw_[j - b - 1] == key) {
+            d = std::min(d, Cost(i - a - 1, j - b - 1) + a + b - 1);
+          }
+        }
+      }
+      rows_[i][j - i + kLimit] = d;
+      lowest = std::min(lowest, d);
+    }
+    return lowest < best_;
+  }
+  void Search(size_t offset, absl::string_view pending) {
+    // A run of n keys can reach an identical prefix via many combinations
+    // of n and nn. Explore that spelling only once at each reading offset.
+    if (pending.empty() && !visited_[offset].insert(keys_).second) return;
+    if (offset == target_.size()) {
+      const int distance = Cost(keys_.size(), raw_.size());
+      if (distance >= best_) return;
+      // A reverse spelling can be ambiguous (especially n before a vowel).
+      // Only a full replay can establish what Space will actually convert.
+      composer::Composer check = composer_;
+      check.EditErase();
+      check.SetInputMode(composer_.GetInputMode());
+      check.InsertCharacter(keys_);
+      if (Normalize(check.GetQueryForConversion()) == target_) best_ = distance;
+      return;
+    }
+    for (const Rule& rule : rules_[offset]) {
+      // A single edit has already been checked by IsOneKeyReadingFix.
+      if (best_ <= 2 || Expired()) return;
+      if (!absl::StartsWith(rule.keys, pending)) continue;
+      const size_t old_size = keys_.size();
+      const auto suffix = absl::string_view(rule.keys).substr(pending.size());
+      bool viable = true;
+      for (char c : suffix) {
+        if (!Append(c)) {
+          viable = false;
+          break;
+        }
+      }
+      if (viable) Search(offset + rule.bytes, rule.pending);
+      keys_.resize(old_size);
+    }
+  }
+
+  const composer::Composer& composer_;
+  const std::string raw_;
+  const std::string target_;
+  const std::function<bool()>& expired_;
+  std::vector<std::array<int, 2 * kLimit + 1>> rows_;
+  std::vector<std::vector<Rule>> rules_;
+  std::vector<std::set<std::string>> visited_{target_.size() + 1};
+  std::string keys_;
+  int best_ = kLimit + 1;
+};
+}  // namespace
+
+int EngineConverter::ReadingKeyDistance(const composer::Composer& composer,
+                                        absl::string_view reading,
+                                        const std::function<bool()>& expired) {
+  const std::string raw = composer.GetRawString();
+  if (raw.empty() || reading.empty() || (expired && expired()) ||
+      !std::all_of(raw.begin(), raw.end(),
+                   [](unsigned char c) { return c >= ' ' && c <= '~'; })) {
+    return 0;
+  }
+  const auto normalize = [](absl::string_view s) {
+    return japanese::KatakanaToHiragana(japanese::HalfWidthToFullWidth(s));
+  };
+  const std::string target = normalize(reading);
+  if (normalize(composer.GetQueryForConversion()) == target) return 0;
+  if (IsOneKeyReadingFix(composer, reading, expired)) return 1;
+  return ReadingKeySearch(composer, raw, target, expired).Run();
+}
+
+namespace {
 bool IsKanaTypoOffer(const converter::Candidate& c, size_t span) {
   return c.description == "補正" && !c.mozlumi_ai_reading_fix &&
          (c.attributes & converter::Attribute::TYPING_CORRECTION) &&
@@ -2442,11 +2596,11 @@ bool EngineConverter::CanRestoreTypedReading(const AiReadingPromotion& fix) cons
          second.effective_converted_segment_count() == fix.segment_keys.size();
 }
 
-bool EngineConverter::CanPromoteAiReadingCorrection(
+int EngineConverter::AiReadingPromotionDistance(
     const composer::Composer& composer, const AiReadingPromotion& fix,
     const std::function<bool()>& expired) const {
-  return CanRestoreTypedReading(fix) &&
-         IsOneKeyReadingFix(composer, fix.key, expired);
+  if (!CanRestoreTypedReading(fix)) return 0;
+  return ReadingKeyDistance(composer, fix.key, expired);
 }
 
 bool EngineConverter::PromoteAiReadingCorrection(const AiReadingPromotion& fix) {

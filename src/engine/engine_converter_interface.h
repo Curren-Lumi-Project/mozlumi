@@ -60,6 +60,7 @@ struct AiReadingPromotion {
   std::string typed_value;
   std::string raw;
   std::vector<std::string> segment_keys;
+  int key_edits = 1;
 };
 
 struct ConversionPreferences {
@@ -376,10 +377,10 @@ class EngineConverterInterface {
     return false;
   }
 
-  virtual bool CanPromoteAiReadingCorrection(
+  virtual int AiReadingPromotionDistance(
       const composer::Composer& composer, const AiReadingPromotion& fix,
       const std::function<bool()>& expired = {}) const {
-    return false;
+    return 0;
   }
   virtual bool PromoteAiReadingCorrection(const AiReadingPromotion& fix) {
     return false;

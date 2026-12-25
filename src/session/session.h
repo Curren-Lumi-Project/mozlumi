@@ -989,7 +989,7 @@ class Session {
   // the conversion (and its AI candidate) is shown, and replaces the fixes
   // in the candidate list with the ones Zenz prefers.
   bool CanPromoteTypoFix() const;
-  bool CanScoreAiReadingFix() const;
+  bool CanScoreAiReadingFix(bool allow_latin = false) const;
   void MaybeScheduleTypoZenz(
       commands::Command* command,
       std::optional<engine::AiReadingPromotion> reading_fix = std::nullopt);

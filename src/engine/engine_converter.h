@@ -202,6 +202,10 @@ class EngineConverter : public EngineConverterInterface {
                                absl::string_view value) override;
   bool InsertAiReadingCorrection(absl::string_view reading,
                                  absl::string_view value) override;
+  // Returns 1..3, or zero for unchanged, out of range or expired.
+  static int ReadingKeyDistance(const composer::Composer& composer,
+                                absl::string_view reading,
+                                const std::function<bool()>& expired = {});
   static bool IsOneKeyReadingFix(const composer::Composer& composer,
                                  absl::string_view reading,
                                  const std::function<bool()>& expired = {});
@@ -209,7 +213,7 @@ class EngineConverter : public EngineConverterInterface {
       const composer::Composer& composer,
       const std::function<bool()>& expired) const override;
   bool PromoteKanaTypoCorrection(const AiReadingPromotion& fix) override;
-  bool CanPromoteAiReadingCorrection(
+  int AiReadingPromotionDistance(
       const composer::Composer& composer, const AiReadingPromotion& fix,
       const std::function<bool()>& expired = {}) const override;
   bool PromoteAiReadingCorrection(const AiReadingPromotion& fix) override;
