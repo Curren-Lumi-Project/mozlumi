@@ -68,6 +68,7 @@
 #include "engine/curren_platform.h"
 #include "engine/engine_converter_interface.h"
 #include "engine/engine_output.h"
+#include "engine/reading_clock.h"
 #include "engine/sentence_typo_corrector.h"
 #include "engine/stray_romaji_fix.h"
 #include "engine/typing_correction_hint.h"
@@ -2245,7 +2246,6 @@ bool EngineConverter::InsertAiReadingCorrection(absl::string_view reading,
 }
 
 namespace {
-using ReadingClock = std::chrono::steady_clock;
 constexpr auto kReadingSearchBudget = std::chrono::milliseconds(20);
 constexpr size_t kMaxReadingReplays = 4096;
 constexpr size_t kMaxReadingSteps = 32768;

@@ -403,6 +403,7 @@ mozc_cc_library(
     hdrs = [
         "curren_platform.h",
         "engine_converter_interface.h",
+        "reading_clock.h",
     ],
     visibility = ["//session:__pkg__"],
     deps = [

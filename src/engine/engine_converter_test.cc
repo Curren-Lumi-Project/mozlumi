@@ -68,6 +68,7 @@
 #include "engine/candidate_list.h"
 #include "engine/curren_platform.h"
 #include "engine/engine_converter_interface.h"
+#include "engine/reading_clock.h"
 #include "prediction/typo_habit_store.h"
 #include "protocol/candidate_window.pb.h"
 #include "protocol/commands.pb.h"
@@ -1764,7 +1765,31 @@ TEST_F(EngineConverterTest, OneKeyReadingUsesTheActiveComposer) {
                                                    [] { return true; }));
 }
 
+#ifndef NDEBUG
+TEST_F(EngineConverterTest, ReadingSearchExpiresAtTwentyMilliseconds) {
+  composer_->InsertCharacter("tanago");
+  for (const int elapsed_ms : {19, 20}) {
+    SCOPED_TRACE(elapsed_ms);
+    ScopedReadingClockForTest reading_clock;
+    bool advanced = false;
+    const auto expired = [&] {
+      if (!advanced) {
+        reading_clock.Advance(std::chrono::milliseconds(elapsed_ms));
+        advanced = true;
+      }
+      return false;
+    };
+    EXPECT_EQ(EngineConverter::ReadingKeyDistance(*composer_, "たまご", expired),
+              elapsed_ms == 19 ? 1 : 0);
+    EXPECT_TRUE(advanced);
+  }
+}
+#endif  // NDEBUG
+
 TEST_F(EngineConverterTest, ReadingKeyDistanceUsesClosestActualSpelling) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
   const auto edits = [&](const std::string& raw, const std::string& key) {
     composer_->EditErase();
     for (char c : raw) composer_->InsertCharacter(std::string(1, c));
@@ -2205,6 +2230,9 @@ TEST_F(EngineConverterTest, OneEditPrecedesAlternateReverseSpelling) {
 }
 
 TEST_F(EngineConverterTest, OneEditSurvivesReverseSearchStepLimit) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
   // Indexing 400 spellings at 90 offsets exceeds the reverse search limit.
   // The one-edit spelling "qo" is not the canonical hint for ねこ.
   table_ = std::make_shared<composer::Table>();
@@ -2359,6 +2387,9 @@ TEST_F(EngineConverterTest, KanaOffersShareOneSearchDeadline) {
 }
 
 TEST_F(EngineConverterTest, ReadingEditsAtChunkBoundaries) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
   const auto check = [&](const std::string& typed, const std::string& fixed) {
     SCOPED_TRACE(typed);
     composer_->EditErase();

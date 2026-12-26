@@ -17,6 +17,7 @@
 #include "engine/engine.h"
 #include "engine/curren_platform.h"
 #include "engine/engine_converter_interface.h"
+#include "engine/reading_clock.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "session/ime_context.h"
@@ -1514,6 +1515,9 @@ TEST_F(AiHistoryTest, MultiKeyReadingUsesStrictForcedGain) {
 }
 
 TEST_F(AiHistoryTest, MultiKeyReadingCompetesWithStrayRomaji) {
+#ifndef NDEBUG
+  engine::ScopedReadingClockForTest reading_clock;
+#endif
   for (double ordinary : {55.0, 70.0}) {
     StartTypo(false, TypoReply::Mode::kStrong, false, "denhsa",
               std::make_unique<MultiKeyReply>(61.0, ordinary));
