@@ -5,13 +5,19 @@ dictionary data.
 
 ## Bundled runtime and model notices
 
-Platform-specific notices for bundled Zenz runtime and model files are maintained at:
+Platform-specific notices for bundled inference runtime and model files are maintained at:
 
 - Windows: `src/win32/installer/zenz_runtime/licenses/THIRD_PARTY_NOTICES.md`
 - macOS: `src/mac/installer/zenz_runtime/licenses/THIRD_PARTY_NOTICES.md`
 
-These notices cover the bundled Zenz GGUF model, llama.cpp / ggml runtime
+These notices cover the bundled Curren v2 small GGUF model, llama.cpp / ggml runtime
 components, and the local inference privacy note.
+
+## Curren v2 small
+
+- [Curren v2 small](https://huggingface.co/Curren-Lumi-Project/curren-v2-small-gguf/tree/62e0800b3dedc1ae994aadb732485cf2139a3005), models/curren-v2-small-Q5_K_M.gguf
+- Curren Lumi Project fine-tuned [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small) by Miwa-Keita and modified the model weights.
+- Both models are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 ## Generated dictionary data
 

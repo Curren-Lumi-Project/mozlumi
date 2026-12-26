@@ -550,6 +550,16 @@ class Session {
     std::string key;
     std::string left_context;
     std::vector<engine::SentenceTypoFixForZenz> fixes;
+    std::optional<engine::AiReadingPromotion> reading_fix;
+    std::vector<engine::AiReadingPromotion> kana_fixes;
+    // The extra comparison runs only after the ordinary scores have been
+    // applied. It shares the callback, cancellation and Enter deadline.
+    std::string original;
+    std::string prefix;
+    std::vector<engine::AiReadingPromotion> ai_offers;
+    bool has_forced_scores() const {
+      return reading_fix.has_value() || !kana_fixes.empty();
+    }
     absl::Time issued_at;
     uint32_t poll_count = 0;
   };
@@ -596,8 +606,9 @@ class Session {
   };
   PendingAiRank pending_ai_rank_;
   // Mozlumi: true while FinishAiWorkBeforeCommit() applies the AI results;
-  // the typo scoring is not started then (the conversion is being committed).
+  // only typo scoring that can affect the first candidate may start then.
   bool finishing_ai_before_commit_ = false;
+  absl::Time ai_commit_deadline_ = absl::InfiniteFuture();
   // Mozlumi (1.3.7 Build 104): the number of physical keys (SendKey()), and
   // the conversion as shown before the AI conversion went first, when it went
   // first, the number of keys then, and the preedit right after it went first
@@ -973,7 +984,9 @@ class Session {
   // Mozlumi: AI candidates.
   void MaybeScheduleAiCandidates(commands::Command* command);
   bool ApplyAiCandidates(commands::Command* command);
-  bool ApplyAiCandidatesInternal(commands::Command* command);
+  bool ApplyAiCandidatesInternal(
+      commands::Command* command,
+      std::optional<engine::AiReadingPromotion>* reading_fix);
   void AttachAiCandidatesPollCallback(commands::Command* command) const;
   void ClearAiCandidates();
   void ClearConversionAiState();
@@ -982,7 +995,16 @@ class Session {
   // Mozlumi: scores the sentence typo fixes with Zenz and the context, after
   // the conversion (and its AI candidate) is shown, and replaces the fixes
   // in the candidate list with the ones Zenz prefers.
-  void MaybeScheduleTypoZenz(commands::Command* command);
+  bool CanPromoteTypoFix() const;
+  bool CanScoreAiReadingFix(bool allow_latin = false) const;
+  void MaybeScheduleTypoZenz(
+      commands::Command* command,
+      std::optional<engine::AiReadingPromotion> reading_fix = std::nullopt,
+      bool rank_applied = false);
+  void MaybeRankAiCorrections(commands::Command* command,
+                              const PendingTypoZenz& previous,
+                              bool stray_allowed);
+  static double AiCorrectionMargin(bool latin, size_t length);
   bool ApplyTypoZenz(commands::Command* command);
   void AttachTypoZenzPollCallback(commands::Command* command) const;
   void ClearTypoZenz();
@@ -1004,7 +1026,7 @@ class Session {
       bool typo_fix_offered,
       std::vector<engine::ExternalSegmentCandidate>* to_promote,
       size_t* kana_kept);
-  bool ApplyAiRank(commands::Command* command);
+  bool ApplyAiRank(commands::Command* command, bool* ranked = nullptr);
   void AttachAiRankPollCallback(commands::Command* command) const;
   void ClearAiRank();
   // Mozlumi: before a conversion is committed, waits a little for the AI

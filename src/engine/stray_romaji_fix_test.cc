@@ -26,6 +26,28 @@ size_t IndexOf(const std::vector<StrayRomajiEdit>& edits,
   return edits.size();
 }
 
+TEST(StrayRomajiFixTest, PreservedLatinPrefixMayChangeWidth) {
+  EXPECT_FALSE(HasExpandedLatinWord("ＬｏｎｇＮａｍｅのだｋら", "LongNameのだkら"));
+  EXPECT_TRUE(HasExpandedLatinWord("ＬｏｎｇＮａｍｅのごおｇぇ", "LongNameのgoogle"));
+  EXPECT_TRUE(HasExpandedLatinWord("ＬｏｎｇＮａｍｅのだｋら", "OtherNameのだkら"));
+}
+
+TEST(StrayRomajiFixTest, ExpandedLatinWordIgnoresIntentionalPrefix) {
+  EXPECT_TRUE(HasExpandedLatinWord("LongNameのごおｇぇ", "LongNameのgoogle"));
+  EXPECT_FALSE(HasExpandedLatinWord("LongNameのだｋら", "LongNameのだkら"));
+}
+
+TEST(StrayRomajiFixTest, ExpandedLatinWordRequiresStrayLettersInThisSegment) {
+  EXPECT_TRUE(HasExpandedLatinWord("ごおgぇで", "googleで"));
+  EXPECT_TRUE(HasExpandedLatinWord("あんｄろいｄの", "Androidの"));
+  EXPECT_FALSE(HasExpandedLatinWord("あい", "AI"));
+  EXPECT_FALSE(HasExpandedLatinWord("ChiFiの", "ChiFiAudioの"));
+  EXPECT_FALSE(HasExpandedLatinWord("ｄｍを", "dmを"));
+  EXPECT_FALSE(HasExpandedLatinWord("だｋら", "だkら"));
+  EXPECT_FALSE(HasExpandedLatinWord("ｄｍを", "ab-cdを"));
+  EXPECT_FALSE(HasExpandedLatinWord("ごおｇぇ", "ｇｏｏｇｌｅ"));
+}
+
 TEST(StrayRomajiFixTest, HasStrayRomaji) {
   // The typos in the user's log (2026-12-02).
   EXPECT_TRUE(HasStrayRomaji("だkら"));

@@ -52,6 +52,10 @@ bool HasLatinFrom(absl::string_view text, size_t start);
 // into kana) after AlphabetWordPrefixLength(text).
 bool HasLatinAfterAlphabetWords(absl::string_view text);
 
+// A stray letter in the segment may be part of a dictionary word. Protect
+// it if Mozc expanded a run of Latin letters into a longer ASCII word.
+bool HasExpandedLatinWord(absl::string_view key, absl::string_view value);
+
 struct StrayRomajiEdit {
   enum Type {
     kInsertVowel = 0,   // A vowel was not typed ("dakra" -> "dakara").

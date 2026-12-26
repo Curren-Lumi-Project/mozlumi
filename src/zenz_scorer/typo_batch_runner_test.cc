@@ -2,6 +2,7 @@
 // Licensed under the same terms as Mozc.
 
 #include "zenz_scorer/typo_batch_runner.h"
+#include "zenz_scorer/windows_request.h"
 
 #include <string>
 #include <vector>
@@ -12,6 +13,25 @@
 namespace mozc {
 namespace zenz_scorer {
 namespace {
+
+TEST(WindowsScorerRequestTest, TimeoutSourcesAreDistinct) {
+  WindowsHttpFailure transport;
+  transport.RecordWinHttp(408);
+  transport.RecordHttpStatus(429);
+  EXPECT_FALSE(transport.timed_out());
+  transport.RecordWinHttp(12002);
+  EXPECT_TRUE(transport.timed_out());
+  WindowsHttpFailure server;
+  server.RecordHttpStatus(408);
+  server.RecordWinHttp(12029);
+  EXPECT_TRUE(server.timed_out());
+}
+
+TEST(WindowsScorerRequestTest, TimeoutResponseHasItsOwnDeadline) {
+  const auto expired = std::chrono::steady_clock::time_point{};
+  const auto write_start = expired + std::chrono::seconds(2);
+  EXPECT_EQ(ResponseDeadline(write_start), write_start + std::chrono::seconds(1));
+}
 
 using ::mozc::zenz::DecodeZenzTypoBatchResponse;
 using ::mozc::zenz::MakeZenzTypoBatchJob;
@@ -66,13 +86,13 @@ TEST(ZenzTypoBatchRunnerTest, RunsJobsWithTheirPrefixes) {
   };
   size_t succeeded = 0;
   const std::string value =
-      RunZenzTypoBatch(prefix, jobs, 1500, 64, complete, &succeeded);
+      RunZenzTypoBatch(prefix, jobs, 1500, 128, complete, &succeeded);
   EXPECT_EQ(succeeded, 2u);
   ASSERT_EQ(requests.size(), 2u);
   EXPECT_EQ(requests[0].prompt, "P");
   EXPECT_EQ(requests[0].grammar,
             ZenzBatchGrammar("ドウキ\xEE\xB8\x81同期"));
-  EXPECT_EQ(requests[0].n_predict, 64 + 6);
+  EXPECT_EQ(requests[0].n_predict, 128 + 6);
   EXPECT_EQ(requests[1].prompt, "Q");
 
   std::vector<ZenzTypoBatchResult> results;
@@ -86,6 +106,17 @@ TEST(ZenzTypoBatchRunnerTest, RunsJobsWithTheirPrefixes) {
   EXPECT_DOUBLE_EQ(results[1].forced_logprob, -1.5);
   EXPECT_DOUBLE_EQ(results[1].value_logprob, -0.75);
   EXPECT_EQ(results[1].value, "動悸");
+}
+
+TEST(ZenzTypoBatchRunnerTest, LongForcedPartDoesNotClipContinuation) {
+  int calls = 0;
+  const auto inspect = [&](const ZenzBatchCompletionRequest& request) {
+    ++calls;
+    EXPECT_EQ(request.n_predict, 128 + 193);
+    return ZenzBatchCompletionResult();
+  };
+  RunZenzTypoBatch("P", {std::string(193, 'a')}, 1500, 128, inspect, nullptr);
+  EXPECT_EQ(calls, 1);
 }
 
 TEST(ZenzTypoBatchRunnerTest, FailedAndLateJobs) {

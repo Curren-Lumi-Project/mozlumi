@@ -34,6 +34,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -197,6 +198,28 @@ class EngineConverter : public EngineConverterInterface {
   bool AddStrayRomajiFixes(const composer::Composer& composer,
                            const commands::Context& context) override;
 
+  std::string ChangedAiReading(size_t start, size_t count,
+                               absl::string_view value) override;
+  bool InsertAiReadingCorrection(absl::string_view reading,
+                                 absl::string_view value) override;
+  // Returns 1..3, or zero for unchanged, out of range or expired.
+  static int ReadingKeyDistance(const composer::Composer& composer,
+                                absl::string_view reading,
+                                const std::function<bool()>& expired = {});
+  static bool IsOneKeyReadingFix(const composer::Composer& composer,
+                                 absl::string_view reading,
+                                 const std::function<bool()>& expired = {});
+  std::vector<AiReadingPromotion> GetKanaTypoPromotions(
+      const composer::Composer& composer,
+      const std::function<bool()>& expired) const override;
+  bool PromoteKanaTypoCorrection(const AiReadingPromotion& fix) override;
+  int AiReadingPromotionDistance(
+      const composer::Composer& composer, const AiReadingPromotion& fix,
+      const std::function<bool()>& expired = {}) const override;
+  std::vector<AiReadingPromotion> GetAiCorrectionOffers(
+      absl::string_view raw, absl::string_view original) const override;
+  bool PromoteAiCorrectionOffer(const AiReadingPromotion& fix) override;
+  bool PromoteAiReadingCorrection(const AiReadingPromotion& fix) override;
   size_t InsertExternalSegmentCandidates(
       absl::Span<const ExternalSegmentCandidate> candidates,
       absl::string_view description, int position) override;
@@ -211,7 +234,7 @@ class EngineConverter : public EngineConverterInterface {
       std::string* typed_key) const override;
   int ReplaceSentenceTypoFixes(
       absl::Span<const SentenceTypoChoiceToApply> choices,
-      absl::string_view raw) override;
+      absl::string_view raw, bool* promoted = nullptr) override;
   std::vector<std::string> GetOfferedTypingCorrectionKeys() const override;
 
   // Fixes the suggestion candidate. Stores the number of characters in the key
@@ -380,6 +403,12 @@ class EngineConverter : public EngineConverterInterface {
 
   friend class EngineConverterTest;
 
+  // The caller supplies the shared wall-clock deadline. The replay count
+  // is enforced here independently of scheduling and machine speed.
+  static bool CanReplayOneEdit(const composer::Composer& composer,
+                               absl::string_view reading,
+                               const std::function<bool()>& expired);
+
   // Resets the result value stored at the previous command.
   void ResetResult();
 
@@ -411,6 +440,9 @@ class EngineConverter : public EngineConverterInterface {
   // badge (Output.typing_correction_hint). Empty while a fix is the selected
   // candidate.
   std::string GetTypingCorrectionHint() const;
+  bool RestoreTypedSegmentsForTypoPromotion();
+  void ClearSentenceTypoState();
+  bool CanRestoreTypedReading(const AiReadingPromotion& fix) const;
   // Mozlumi (1.3.7 Build 101): a typo fix of the whole conversion in the top
   // segment, and whether one is a candidate now (typing_correction_offered_
   // stays after the fixes are gone, e.g. after the segments are resized).
@@ -553,6 +585,11 @@ class EngineConverter : public EngineConverterInterface {
   // for the session to score with Zenz, and the reading they fix.
   std::vector<SentenceTypoFixForZenz> sentence_typo_pool_;
   std::string sentence_typo_pool_key_;
+  // Mozc's original conversion, before an AI candidate can move ahead of it.
+  std::vector<ExternalSegmentCandidate> sentence_typo_original_;
+  // An automatic AI merge may replace both the original segment boundaries
+  // and the offers. Retain its immutable backup only for this conversion.
+  std::shared_ptr<const Segments> before_kana_ai_merge_;
   // Mozlumi: whether the typos of that conversion may be learned (see
   // CanLearnTypos() in engine_converter.cc).
   bool sentence_typo_pool_can_learn_ = false;
@@ -581,6 +618,9 @@ class EngineConverter : public EngineConverterInterface {
   // it, the candidate selection shortcuts are not used right after a
   // conversion (candidate_shortcut_only_after_move).
   bool candidate_moved_ = false;
+  // Unlike the per-segment shortcut state, these cover the whole conversion.
+  bool user_edited_conversion_ = false;
+  bool recognized_latin_word_ = false;
 
   // Mutable values of |config_|.  These values may be changed temporarily per
   // session.

@@ -35,6 +35,9 @@
 
 #include "engine/engine_converter.h"
 
+#include <chrono>
+#include <thread>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -42,6 +45,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <random>
 #include <set>
 #include <string>
 #include <vector>
@@ -50,6 +54,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
+#include "base/strings/japanese.h"
 #include "base/util.h"
 #include "composer/composer.h"
 #include "composer/table.h"
@@ -61,7 +66,10 @@
 #include "converter/segments_matchers.h"
 #include "data_manager/testing/mock_data_manager.h"
 #include "engine/candidate_list.h"
+#include "engine/curren_platform.h"
 #include "engine/engine_converter_interface.h"
+#include "engine/reading_clock.h"
+#include "prediction/typo_habit_store.h"
 #include "protocol/candidate_window.pb.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
@@ -111,6 +119,17 @@ void AddSegmentWithSingleCandidate(Segments* segments, absl::string_view key,
 
 class EngineConverterTest : public testing::TestWithTempUserProfile {
  protected:
+  static bool UserEdited(const EngineConverter& converter) {
+    return converter.user_edited_conversion_;
+  }
+
+  bool ReplayWithoutClock(absl::string_view target) const {
+    // Compare reachability, not the OS scheduling of 1024 debug calls.
+    // The real deadline and work limit are tested separately below.
+    return EngineConverter::CanReplayOneEdit(*composer_, target,
+                                             [] { return false; });
+  }
+
   void SetUp() override {
     config_ = std::make_shared<Config>();
     config_->set_use_cascading_window(true);
@@ -127,6 +146,32 @@ class EngineConverterTest : public testing::TestWithTempUserProfile {
     composer_.reset();
   }
 
+  void PrepareStrayConversion(MockConverter& mock, EngineConverter& converter,
+                              const std::string& value, bool user_word = false) {
+    composer_->InsertCharacter("denhsa");
+    const std::string typed = composer_->GetQueryForConversion();
+    EXPECT_CALL(mock, StartConversion(_, _))
+        .WillRepeatedly(Invoke([typed, value, user_word](const ConversionRequest& request,
+                                              Segments* segments) {
+          const std::string key = request.composer().GetQueryForConversion();
+          segments->Clear();
+          auto* segment = segments->add_segment();
+          segment->set_key(key);
+          auto* c = segment->add_candidate();
+          c->key = c->content_key = key;
+          c->value = c->content_value = key == typed ? value : key;
+          if (user_word && key == typed) {
+            c->attributes |= converter::Attribute::USER_DICTIONARY;
+          }
+          c->cost = key == "でんしゃ" ? 1000 : 20000;
+          return true;
+        }));
+    ASSERT_TRUE(converter.Convert(*composer_));
+    converter.AddTypingCorrectionCandidates(*composer_, commands::Context());
+    std::string key;
+    ASSERT_FALSE(converter.GetSentenceTypoFixesForZenz(&key).empty());
+  }
+
   static void GetSegments(const EngineConverter& converter, Segments* dest) {
     CHECK(dest);
     *dest = converter.segments_;
@@ -134,6 +179,53 @@ class EngineConverterTest : public testing::TestWithTempUserProfile {
 
   static const Segments& GetSegments(const EngineConverter& converter) {
     return converter.segments_;
+  }
+
+  void PreparePair(MockConverter& mock, EngineConverter& converter,
+                   bool trailing = false) {
+    composer_->InsertCharacter(trailing ? "denshak" : "kamabokonoinbou");
+    Segments pair;
+    if (trailing) {
+      AddSegmentWithSingleCandidate(&pair, "でんしゃ", "電車");
+      AddSegmentWithSingleCandidate(&pair, "ｋ", "ｋ");
+    } else {
+      SetKamaboko(&pair);
+    }
+    FillT13Ns(&pair, composer_.get());
+    EXPECT_CALL(mock, StartConversion(_, _))
+        .WillOnce(DoAll(SetArgPointee<1>(pair), Return(true)));
+    ASSERT_TRUE(converter.Convert(*composer_));
+    converter.sentence_typo_pool_.emplace_back();
+    for (const auto& seg : pair.conversion_segments()) {
+      converter.sentence_typo_original_.push_back(
+          {converter.sentence_typo_original_.size(), std::string(seg.key()),
+           seg.candidate(0).value});
+    }
+  }
+
+  static void SaveBeforeMerge(EngineConverter& converter) {
+    converter.before_kana_ai_merge_ =
+        std::make_shared<Segments>(converter.segments_);
+  }
+
+  static size_t SavedSpan(const EngineConverter& converter) {
+    return converter.before_kana_ai_merge_->conversion_segments_size();
+  }
+
+  static bool RestoreOriginal(EngineConverter& c) {
+    return c.RestoreTypedSegmentsForTypoPromotion();
+  }
+
+  static void ExpectNoSavedCorrection(const EngineConverter& c) {
+    EXPECT_TRUE(c.sentence_typo_original_.empty());
+    EXPECT_TRUE(c.sentence_typo_pool_.empty());
+    EXPECT_FALSE(c.before_kana_ai_merge_);
+  }
+
+  static void SaveOriginalForPromotion(EngineConverter& converter) {
+    converter.typing_correction_offered_ = true;
+    converter.sentence_typo_original_ = {
+        {0, "かまぼこの", "かまぼこの"}, {1, "いんぼう", "陰謀"}};
   }
 
   static void SetSegments(const Segments& src, EngineConverter* converter) {
@@ -1181,6 +1273,9 @@ TEST_F(EngineConverterTest, PutsDanglingRomajiFixFirst) {
     EXPECT_FALSE(output.has_typing_correction_hint());
   }
   // The typed text is the second candidate.
+  EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(0).attributes &
+                converter::Attribute::NO_LEARNING,
+            converter::Attribute::NO_LEARNING);
   converter.CandidateNext(*composer_);
   commands::Output output;
   converter.FillOutput(*composer_, &output);
@@ -1257,6 +1352,9 @@ TEST_F(EngineConverterTest, OffersSentenceTypoFixSecond) {
     ASSERT_FALSE(keys.empty());
     EXPECT_EQ(keys[0], "さかなをたべる");
   }
+  EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(1).attributes &
+                converter::Attribute::NO_LEARNING,
+            converter::Attribute::NO_LEARNING);
   converter.CandidateNext(*composer_);
   commands::Output output;
   converter.FillOutput(*composer_, &output);
@@ -1508,6 +1606,1085 @@ TEST_F(EngineConverterTest, ReplacesSentenceTypoFixesChosenByZenz) {
 
   // Once the user has moved, nothing changes.
   EXPECT_EQ(converter.ReplaceSentenceTypoFixes({}, "sakanaeotaberu"), -1);
+}
+
+TEST_F(EngineConverterTest, PromotedFixThenTypedThenOtherFix) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PrepareStrayConversion(*mock, converter, "でんｈさ");
+  const std::string key = composer_->GetQueryForConversion();
+  ASSERT_EQ(converter.InsertExternalSegmentCandidates(
+                {{0, key, "伝差"}}, "AI", 0), 1);
+  bool promoted = false;
+  ASSERT_EQ(converter.ReplaceSentenceTypoFixes(
+                {{"でんしゃ", "電車", "t:hs", "補正", true},
+                 {"でんさ", "電差", "d:h", "補正"}},
+                "denhsa", &promoted), 2);
+  ASSERT_TRUE(promoted);
+  const Segment& segment = GetSegments(converter).conversion_segment(0);
+  ASSERT_GE(segment.candidates_size(), 3);
+  EXPECT_EQ(segment.candidate(0).value, "電車");
+  EXPECT_EQ(segment.candidate(1).value, "でんｈさ");
+  EXPECT_EQ(segment.candidate(2).value, "電差");
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  EXPECT_TRUE(output.typing_correction_available());
+  EXPECT_TRUE(output.typing_correction_hint().empty());
+  EXPECT_EQ(output.preedit().segment(0).value(), "電車");
+  converter.CandidateNext(*composer_);
+  output.Clear();
+  converter.FillOutput(*composer_, &output);
+  EXPECT_EQ(output.preedit().segment(0).value(), "でんｈさ");
+}
+
+TEST_F(EngineConverterTest, PromotionReusesSurfaceOfExistingAiCandidate) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PrepareStrayConversion(*mock, converter, "でんｈさ");
+  const std::string key = composer_->GetQueryForConversion();
+  ASSERT_EQ(converter.InsertExternalSegmentCandidates(
+                {{0, key, "電車"}}, "AI", 1), 1);
+  bool promoted = false;
+  ASSERT_EQ(converter.ReplaceSentenceTypoFixes(
+                {{"でんしゃ", "電車", "t:hs", "補正", true}},
+                "denhsa", &promoted), 1);
+  ASSERT_TRUE(promoted);
+  const auto& segment = GetSegments(converter).conversion_segment(0);
+  EXPECT_EQ(segment.candidate(0).key, "でんしゃ");
+  EXPECT_EQ(segment.candidate(1).value, "でんｈさ");
+  for (size_t i = 1; i < segment.candidates_size(); ++i) {
+    EXPECT_NE(segment.candidate(i).value, "電車");
+  }
+}
+
+TEST_F(EngineConverterTest, PromotionVetoLeavesFixSecond) {
+  for (const bool english : {false, true}) {
+    composer_->Reset();
+    auto mock = std::make_shared<MockConverter>();
+    EngineConverter converter(mock, request_, config_);
+    const std::string typed = english ? "desk" : "でんｈさ";
+    PrepareStrayConversion(*mock, converter, typed);
+    bool promoted = true;
+    EXPECT_EQ(converter.ReplaceSentenceTypoFixes(
+                  {{english ? "でんしゃ" : "でんｓゃ", "電車", "t:hs", "補正", true}},
+                  "denhsa", &promoted), 1);
+    EXPECT_FALSE(promoted);
+    const auto& top = GetSegments(converter).conversion_segment(0);
+    EXPECT_EQ(top.candidate(0).value, typed);
+    EXPECT_EQ(top.candidate(1).value, "電車");
+  }
+}
+
+TEST_F(EngineConverterTest, LatePromotionDoesNotMoveChosenCandidate) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PrepareStrayConversion(*mock, converter, "でんｈさ");
+  converter.CandidateNext(*composer_);
+  commands::Output before, after;
+  converter.FillOutput(*composer_, &before);
+  bool promoted = true;
+  EXPECT_EQ(converter.ReplaceSentenceTypoFixes(
+                {{"でんしゃ", "電車", "t:hs", "補正", true}}, "denhsa", &promoted),
+            -1);
+  EXPECT_FALSE(promoted);
+  converter.FillOutput(*composer_, &after);
+  EXPECT_EQ(before.preedit().SerializeAsString(),
+            after.preedit().SerializeAsString());
+  EXPECT_EQ(before.candidate_window().SerializeAsString(),
+            after.candidate_window().SerializeAsString());
+}
+
+TEST_F(EngineConverterTest, PromotedTypoLearnsOnlyInOrdinaryInput) {
+  auto* habits = prediction::TypoHabitStore::Get();
+  for (int mode = 0; mode < 3; ++mode) {
+    composer_->Reset();
+    config_->set_incognito_mode(mode == 1);
+    if (mode == 2) composer_->SetInputFieldType(commands::Context::PASSWORD);
+    auto mock = std::make_shared<MockConverter>();
+    EngineConverter converter(mock, request_, config_);
+    PrepareStrayConversion(*mock, converter, "でんｈさ");
+    const int count = habits->Count("t:hs");
+    bool promoted = false;
+    ASSERT_EQ(converter.ReplaceSentenceTypoFixes(
+                  {{"でんしゃ", "電車", "t:hs", "補正", true}}, "denhsa", &promoted),
+              1);
+    ASSERT_TRUE(promoted);
+    EXPECT_EQ(habits->Count("t:hs"), count);
+    converter.MaybeLearnTypingCorrection(*composer_, commands::Context());
+    EXPECT_EQ(habits->Count("t:hs"), count + (mode == 0 ? 1 : 0));
+  }
+}
+
+TEST_F(EngineConverterTest, AiReadingUsesOriginalCandidatesBeforeReverse) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  Segments segments;
+  SetKamaboko(&segments);
+  composer_->InsertCharacterPreedit("かまぼこのいんぼう");
+  FillT13Ns(&segments, composer_.get());
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+
+  EXPECT_CALL(*mock_converter, StartReverseConversion(_, _)).Times(0);
+  EXPECT_TRUE(converter.ChangedAiReading(1, 1, "印房").empty());
+  EXPECT_TRUE(converter.ChangedAiReading(0, 2, "カマボコの印房").empty());
+  EXPECT_TRUE(converter.ChangedAiReading(1, 2, "別の文節").empty());
+
+  Segments reverse;
+  reverse.add_segment()->add_candidate()->value = "カマボコノ";
+  EXPECT_CALL(*mock_converter, StartReverseConversion(_, "蒲鉾の"))
+      .WillOnce(DoAll(SetArgPointee<0>(reverse), Return(true)));
+  EXPECT_TRUE(converter.ChangedAiReading(0, 1, "蒲鉾の").empty());
+  reverse.mutable_segment(0)->mutable_candidate(0)->value = "たまごの";
+  EXPECT_CALL(*mock_converter, StartReverseConversion(_, "卵の"))
+      .WillOnce(DoAll(SetArgPointee<0>(reverse), Return(true)));
+  EXPECT_EQ(converter.ChangedAiReading(0, 1, "卵の"), "たまごの");
+}
+
+TEST_F(EngineConverterTest, OneKeyReadingUsesTheActiveComposer) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
+  auto matches = [&](const std::string& raw, const std::string& reading) {
+    composer_->EditErase();
+    for (char c : raw) composer_->InsertCharacter(std::string(1, c));
+    return EngineConverter::IsOneKeyReadingFix(*composer_, reading);
+  };
+  EXPECT_TRUE(matches("tamao", "たまご"));       // insert
+  EXPECT_TRUE(matches("tamaago", "タマゴ"));    // delete
+  EXPECT_TRUE(matches("kamago", "ﾀﾏｺﾞ"));       // non-neighbor substitution
+  EXPECT_TRUE(matches("tamaog", "たまご"));     // adjacent transposition
+  EXPECT_TRUE(matches("kamagon", "たまごん"));  // terminal n
+  EXPECT_TRUE(matches("kamagokamagokamagokamagokamago",
+                      "かまごかまごかまごかまごたまご"));
+  EXPECT_FALSE(matches("namako", "たまご"));
+  EXPECT_FALSE(matches("tamago", "タマゴ"));
+  EXPECT_FALSE(matches("", "あ"));
+  // A noncanonical spelling in the active table still gets a full search.
+  ASSERT_NE(table_->AddRule("qo", "ねこ", ""), nullptr);
+  EXPECT_TRUE(matches("qa", "ねこ"));
+  EXPECT_FALSE(EngineConverter::IsOneKeyReadingFix(*composer_, "ねこ",
+                                                   [] { return true; }));
+}
+
+#ifndef NDEBUG
+TEST_F(EngineConverterTest, ReadingSearchExpiresAtTwentyMilliseconds) {
+  composer_->InsertCharacter("tanago");
+  for (const int elapsed_ms : {19, 20}) {
+    SCOPED_TRACE(elapsed_ms);
+    ScopedReadingClockForTest reading_clock;
+    bool advanced = false;
+    const auto expired = [&] {
+      if (!advanced) {
+        reading_clock.Advance(std::chrono::milliseconds(elapsed_ms));
+        advanced = true;
+      }
+      return false;
+    };
+    EXPECT_EQ(EngineConverter::ReadingKeyDistance(*composer_, "たまご", expired),
+              elapsed_ms == 19 ? 1 : 0);
+    EXPECT_TRUE(advanced);
+  }
+}
+#endif  // NDEBUG
+
+TEST_F(EngineConverterTest, ReadingKeyDistanceUsesClosestActualSpelling) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
+  const auto edits = [&](const std::string& raw, const std::string& key) {
+    composer_->EditErase();
+    for (char c : raw) composer_->InsertCharacter(std::string(1, c));
+    return EngineConverter::ReadingKeyDistance(*composer_, key);
+  };
+  EXPECT_EQ(edits("tamago", "タマゴ"), 0);
+  EXPECT_EQ(edits("tanago", "たまご"), 1);
+  EXPECT_EQ(edits("kanago", "たまご"), 2);
+  EXPECT_EQ(edits("kanako", "たまご"), 3);
+  EXPECT_EQ(edits("kanaki", "たまご"), 0);
+  EXPECT_EQ(edits("sikeno", "しろの"), 2);
+  EXPECT_EQ(edits("shikeno", "しろの"), 2);
+  EXPECT_EQ(edits("atamgo", "たまご"), 2);
+  EXPECT_EQ(edits("gakuu", "がっこう"), 2);
+  EXPECT_EQ(edits("komon", "かなん"), 3);
+  EXPECT_EQ(edits("tmg", "たまご"), 3);
+  EXPECT_EQ(edits("tammaggo", "たまご"), 2);
+  ASSERT_NE(table_->AddRule("qo", "ねこ", ""), nullptr);
+  EXPECT_EQ(edits("px", "ねこ"), 2);
+  EXPECT_EQ(EngineConverter::ReadingKeyDistance(*composer_, "ねこ",
+                                                [] { return true; }), 0);
+}
+
+TEST_F(EngineConverterTest, PromoteReadingOnlyOverRestorableUnlearnedText) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  Segments segments;
+  SetKamaboko(&segments);
+  composer_->InsertCharacter("kamabokonoinbou");
+  FillT13Ns(&segments, composer_.get());
+  EXPECT_CALL(*mock, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  AiReadingPromotion fix{"たまぼこのいんぼう", "玉鉾の陰謀", "かまぼこの陰謀",
+                         composer_->GetRawString(), {"かまぼこの", "いんぼう"}};
+  EXPECT_FALSE(converter.PromoteAiReadingCorrection(fix));
+  ASSERT_TRUE(converter.InsertAiReadingCorrection(fix.key, fix.value));
+  ASSERT_EQ(converter.AiReadingPromotionDistance(*composer_, fix), 1);
+  auto old = fix;
+  old.typed_value = "かまぼこの印房";
+  EXPECT_FALSE(converter.PromoteAiReadingCorrection(old));
+  old = fix;
+  old.segment_keys[1] = "いん";
+  EXPECT_FALSE(converter.PromoteAiReadingCorrection(old));
+  Segments saved = GetSegments(converter);
+  Segments learned = saved;
+  learned.mutable_conversion_segment(1)->mutable_candidate(0)->attributes |=
+      converter::Attribute::USER_SEGMENT_HISTORY_REWRITER;
+  SetSegments(learned, &converter);
+  EXPECT_FALSE(converter.PromoteAiReadingCorrection(fix));
+  SetSegments(saved, &converter);
+  ASSERT_TRUE(converter.PromoteAiReadingCorrection(fix));
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  ASSERT_EQ(output.preedit().segment_size(), 1);
+  EXPECT_EQ(output.preedit().segment(0).value(), fix.value);
+  EXPECT_TRUE(output.typing_correction_available());
+  converter.CandidateNext(*composer_);
+  output.Clear();
+  converter.FillOutput(*composer_, &output);
+  ASSERT_EQ(output.preedit().segment_size(), 2);
+  EXPECT_EQ(output.preedit().segment(0).value() +
+                output.preedit().segment(1).value(), fix.typed_value);
+}
+
+TEST_F(EngineConverterTest, KanaPromotesOnlySurvivingOneKeyOffers) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  Segments segments;
+  SetKamaboko(&segments);
+  composer_->InsertCharacter("kamabokonoinbou");
+  FillT13Ns(&segments, composer_.get());
+  auto add = [&](const std::string& key, const std::string& value,
+                 const std::string& label) {
+    auto* c = segments.mutable_conversion_segment(0)->insert_candidate(1);
+    c->key = c->content_key = key;
+    c->value = c->content_value = value;
+    c->description = label;
+    c->converted_segment_count = 2;
+    c->attributes = converter::Attribute::TYPING_CORRECTION;
+  };
+  add("たまごのいんぼう", "卵の陰謀", "補正");  // More than one key.
+  add("たまぼこのいんぼう", "玉鉾の印房", "AI補正");
+  add("たまぼこのいんぼう", "玉鉾の陰謀", "補正");
+  EXPECT_CALL(*mock, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  SaveOriginalForPromotion(converter);
+  EXPECT_TRUE(converter.GetKanaTypoPromotions(*composer_, [] { return true; })
+                  .empty());
+  const auto fixes = converter.GetKanaTypoPromotions(*composer_, {});
+  ASSERT_EQ(fixes.size(), 1);
+  const auto& fix = fixes.front();
+  EXPECT_EQ(fix.value, "玉鉾の陰謀");
+  EXPECT_EQ(fix.typed_value, "かまぼこの陰謀");
+
+  const Segments saved = GetSegments(converter);
+  Segments changed = saved;
+  changed.mutable_conversion_segment(0)->erase_candidate(1);
+  SetSegments(changed, &converter);
+  EXPECT_FALSE(converter.PromoteKanaTypoCorrection(fix));
+  changed = saved;
+  changed.mutable_conversion_segment(1)->mutable_candidate(0)->attributes |=
+      converter::Attribute::USER_DICTIONARY;
+  SetSegments(changed, &converter);
+  EXPECT_FALSE(converter.PromoteKanaTypoCorrection(fix));
+  changed = saved;
+  changed.mutable_conversion_segment(1)->set_key("いん");
+  SetSegments(changed, &converter);
+  EXPECT_FALSE(converter.PromoteKanaTypoCorrection(fix));
+
+  // A same-reading AI candidate has moved the original behind the offer.
+  changed = saved;
+  auto* top = changed.mutable_conversion_segment(0);
+  top->move_candidate(0, 2);
+  top->move_candidate(1, 0);
+  changed.mutable_conversion_segment(1)->move_candidate(1, 0);
+  SetSegments(changed, &converter);
+  ASSERT_TRUE(converter.PromoteKanaTypoCorrection(fix));
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  ASSERT_EQ(output.preedit().segment_size(), 1);
+  EXPECT_EQ(output.preedit().segment(0).value(), fix.value);
+  EXPECT_TRUE(output.typing_correction_available());
+  converter.CandidateNext(*composer_);
+  output.Clear();
+  converter.FillOutput(*composer_, &output);
+  ASSERT_EQ(output.preedit().segment_size(), 2);
+  EXPECT_EQ(output.preedit().segment(0).value() +
+                output.preedit().segment(1).value(), fix.typed_value);
+  EXPECT_FALSE(converter.PromoteKanaTypoCorrection(fix));
+}
+
+#if MOZLUMI_CURREN_DESKTOP
+TEST_F(EngineConverterTest, KanaRestoresSegmentsAfterAutomaticAiMerge) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  composer_->InsertCharacter("kamabokonoinbou");
+  auto add_offer = [](Segments* segments) {
+    auto* c = segments->mutable_conversion_segment(0)->insert_candidate(1);
+    c->key = c->content_key = "たまぼこのいんぼう";
+    c->value = c->content_value = "玉鉾の陰謀";
+    c->description = "補正";
+    c->converted_segment_count = segments->conversion_segments_size();
+    c->attributes = converter::Attribute::TYPING_CORRECTION;
+  };
+  Segments segments;
+  SetKamaboko(&segments);
+  add_offer(&segments);
+  FillT13Ns(&segments, composer_.get());
+  EXPECT_CALL(*mock, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  SaveOriginalForPromotion(converter);
+
+  Segments merged;
+  auto* segment = merged.add_segment();
+  segment->set_key("かまぼこのいんぼう");
+  auto* ai = segment->add_candidate();
+  ai->key = ai->content_key = "かまぼこのいんぼう";
+  ai->value = ai->content_value = "蒲鉾の陰謀";
+  add_offer(&merged);
+  FillT13Ns(&merged, composer_.get());
+  static constexpr std::array<const uint8_t, 1> sizes = {9};
+  static constexpr absl::Span<const uint8_t> whole = sizes;
+  EXPECT_CALL(*mock, ResizeSegments(_, _, 0, whole))
+      .WillOnce(DoAll(SetArgPointee<0>(merged), Return(true)));
+  ASSERT_TRUE(converter.ResizeConversionSegmentsForExternal(*composer_, whole));
+  const auto fixes = converter.GetKanaTypoPromotions(*composer_, {});
+  ASSERT_EQ(fixes.size(), 1);
+  ASSERT_TRUE(converter.PromoteKanaTypoCorrection(fixes.front()));
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  ASSERT_EQ(output.preedit().segment_size(), 1);
+  EXPECT_EQ(output.preedit().segment(0).value(), "玉鉾の陰謀");
+  EXPECT_TRUE(output.typing_correction_available());
+  converter.CandidateNext(*composer_);
+  output.Clear();
+  converter.FillOutput(*composer_, &output);
+  ASSERT_EQ(output.preedit().segment_size(), 2);
+  EXPECT_EQ(output.preedit().segment(0).value(), "かまぼこの");
+  EXPECT_EQ(output.preedit().segment(1).value(), "陰謀");
+}
+#endif
+
+TEST_F(EngineConverterTest, StrayCannotDemoteUserDictionary) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PrepareStrayConversion(*mock, converter, "電h差", true);
+  bool promoted = false;
+  converter.ReplaceSentenceTypoFixes(
+      {{"でんしゃ", "電車", "", "補正", true}}, "denhsa", &promoted);
+  EXPECT_FALSE(promoted);
+}
+
+#if MOZLUMI_CURREN_DESKTOP
+TEST_F(EngineConverterTest, EarlierMergeSnapshotSurvivesAnotherMerge) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PreparePair(*mock, converter);
+  SaveOriginalForPromotion(converter);
+  Segments three = GetSegments(converter);
+  AddSegmentWithSingleCandidate(&three, "の", "の");
+  SetSegments(three, &converter);
+  SaveBeforeMerge(converter);
+  Segments pair;
+  SetKamaboko(&pair);
+  SetSegments(pair, &converter);
+  Segments merged;
+  AddSegmentWithSingleCandidate(&merged, "かまぼこのいんぼう", "蒲鉾の陰謀");
+  FillT13Ns(&merged, composer_.get());
+  EXPECT_CALL(*mock, ResizeSegments(_, _, 0, _))
+      .WillOnce(DoAll(SetArgPointee<0>(merged), Return(true)));
+  ASSERT_TRUE(converter.ResizeConversionSegmentsForExternal(*composer_, {9}));
+  EXPECT_EQ(SavedSpan(converter), 3);
+}
+
+TEST_F(EngineConverterTest, RemovedWordFixIsNotScoredAfterMerge) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  composer_->InsertCharacter("kamabokonoinbou");
+  Segments pair;
+  SetKamaboko(&pair);
+  auto* c = pair.mutable_conversion_segment(0)->insert_candidate(1);
+  c->key = "たまぼこのいんぼう";
+  c->value = "玉鉾の陰謀";
+  c->description = "補正";
+  c->attributes = converter::Attribute::TYPING_CORRECTION;
+  c->converted_segment_count = 2;
+  FillT13Ns(&pair, composer_.get());
+  EXPECT_CALL(*mock, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(pair), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  SaveOriginalForPromotion(converter);
+  Segments merged;
+  AddSegmentWithSingleCandidate(&merged, "かまぼこのいんぼう", "蒲鉾の陰謀");
+  FillT13Ns(&merged, composer_.get());
+  EXPECT_CALL(*mock, ResizeSegments(_, _, 0, _))
+      .WillOnce(DoAll(SetArgPointee<0>(merged), Return(true)));
+  ASSERT_TRUE(converter.ResizeConversionSegmentsForExternal(*composer_, {9}));
+  EXPECT_TRUE(converter.GetKanaTypoPromotions(*composer_, {}).empty());
+}
+#endif
+
+TEST_F(EngineConverterTest, TypoNeverCopiesLearningOrUserFlags) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PrepareStrayConversion(*mock, converter, "でんｈさ");
+  using A = converter::Attribute;
+  const auto flags = A::RERANKED | A::USER_SEGMENT_HISTORY_REWRITER |
+                     A::USER_HISTORY_PREDICTION | A::USER_DICTIONARY;
+  Segments clean = GetSegments(converter);
+  auto* typed = clean.mutable_conversion_segment(0)->mutable_candidate(0);
+  typed->attributes |= flags;
+  SetSegments(clean, &converter);
+  ASSERT_EQ(converter.ReplaceSentenceTypoFixes(
+                {{"でんしゃ", "電車", "t:hs", "補正"}}, "denhsa", nullptr), 1);
+  const auto& c = GetSegments(converter).conversion_segment(0).candidate(1);
+  EXPECT_EQ(c.attributes & flags, 0);
+  EXPECT_EQ(c.attributes & A::NO_LEARNING, A::NO_LEARNING);
+  EXPECT_FALSE(c.mozlumi_ai_reading_fix);
+}
+
+TEST_F(EngineConverterTest, LeftOnWholeCorrectionKeepsOneLogicalSegment) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PreparePair(*mock, converter);
+  bool promoted = false;
+  ASSERT_EQ(converter.ReplaceSentenceTypoFixes(
+                {{"たまぼこのいんぼう", "玉鉾の陰謀", "", "補正", true}},
+                "", &promoted), 1);
+  ASSERT_TRUE(promoted);
+  converter.SegmentFocusLeft();
+  ASSERT_EQ(GetSegmentIndex(converter), 0);
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  ASSERT_EQ(output.preedit().segment_size(), 1);
+  EXPECT_EQ(output.preedit().segment(0).value(), "玉鉾の陰謀");
+  size_t consumed = 0;
+  converter.CommitFirstSegment(*composer_, Context::default_instance(), &consumed);
+  EXPECT_EQ(GetResult(converter).value(), "玉鉾の陰謀");
+}
+
+TEST_F(EngineConverterTest, SpaceRestoresTrailingLetterWithSameHead) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PreparePair(*mock, converter, true);
+  bool promoted = false;
+  ASSERT_EQ(converter.ReplaceSentenceTypoFixes(
+                {{"でんしゃ", "電車", "", "補正", true}}, "denshak", &promoted), 1);
+  ASSERT_TRUE(promoted);
+  converter.CandidateNext(*composer_);
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  ASSERT_EQ(output.preedit().segment_size(), 2);
+  EXPECT_EQ(output.preedit().segment(0).value() +
+                output.preedit().segment(1).value(), "電車ｋ");
+}
+
+TEST_F(EngineConverterTest, RestoreSkipsSameSurfaceSpansAndCorrections) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PreparePair(*mock, converter, true);
+  Segments copy = GetSegments(converter);
+  auto* first = copy.mutable_conversion_segment(0);
+  auto c = first->candidate(0);
+  c.attributes |= converter::Attribute::TYPING_CORRECTION;
+  *first->insert_candidate(0) = c;
+  c.attributes = 0;
+  c.converted_segment_count = 2;
+  *first->insert_candidate(0) = c;
+  SetSegments(copy, &converter);
+  ASSERT_TRUE(RestoreOriginal(converter));
+  const auto& restored = GetSegments(converter).conversion_segment(0).candidate(0);
+  EXPECT_EQ(restored.effective_converted_segment_count(), 1);
+  EXPECT_FALSE(restored.attributes & converter::Attribute::TYPING_CORRECTION);
+}
+
+TEST_F(EngineConverterTest, LatePromotionAfterReturningToFirstSegment) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PreparePair(*mock, converter);
+  converter.SegmentFocusRight();
+  converter.CandidateNext(*composer_);
+  converter.SegmentFocusLeft();
+  EXPECT_EQ(converter.ReplaceSentenceTypoFixes(
+                {{"たまぼこのいんぼう", "玉鉾の陰謀", "", "補正", true}},
+                "", nullptr), -1);
+}
+
+TEST_F(EngineConverterTest, LateAiCannotReplaceAfterSegmentNavigation) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PreparePair(*mock, converter);
+  converter.SegmentFocusRight();
+  converter.SegmentFocusLeft();
+  EXPECT_EQ(converter.InsertExternalSegmentCandidates(
+                {{0, "かまぼこの", "蒲鉾の"}}, "AI", 0), 0);
+}
+
+TEST_F(EngineConverterTest, LateAiCannotReplaceAfterScriptSwitch) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PreparePair(*mock, converter);
+  converter.SwitchKanaType(*composer_);
+  EXPECT_EQ(converter.InsertExternalSegmentCandidates(
+                {{0, "かまぼこの", "蒲鉾の"}}, "AI", 0), 0);
+}
+
+TEST_F(EngineConverterTest, MouseSelectionIsStickyUntilNewConversion) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PreparePair(*mock, converter);
+  converter.CandidateMoveToId(1, *composer_);
+  converter.CandidateMoveToId(0, *composer_);
+  EXPECT_FALSE(converter.InsertAiReadingCorrection("たまご", "卵"));
+}
+
+TEST_F(EngineConverterTest, WholeCorrectionCannotDuplicateOriginal) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PreparePair(*mock, converter);
+  bool promoted = false;
+  converter.ReplaceSentenceTypoFixes(
+      {{"かまぼこのいんぼう", "かまぼこの陰謀", "", "補正", true}},
+      "", &promoted);
+  EXPECT_FALSE(promoted);
+}
+
+TEST_F(EngineConverterTest, ReadingCorrectionComparesEntireSurface) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PreparePair(*mock, converter);
+  AiReadingPromotion fix{"たまぼこのいんぼう", "かまぼこの陰謀",
+                         "かまぼこの陰謀", "kamabokonoinbou",
+                         {"かまぼこの", "いんぼう"}};
+  ASSERT_TRUE(converter.InsertAiReadingCorrection(fix.key, fix.value));
+  EXPECT_FALSE(converter.PromoteAiReadingCorrection(fix));
+}
+
+TEST_F(EngineConverterTest, ResizeWholeCorrectionUsesTypedLength) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PreparePair(*mock, converter);
+  bool promoted = false;
+  converter.ReplaceSentenceTypoFixes(
+      {{"たまぼこのいんぼうだ", "玉鉾の陰謀だ", "", "補正", true}},
+      "", &promoted);
+  ASSERT_TRUE(promoted);
+  EXPECT_CALL(*mock, ResizeSegment(_, _, 0, 3)).WillOnce(Return(true));
+  converter.SegmentWidthShrink(*composer_);
+  ExpectNoSavedCorrection(converter);
+}
+
+TEST_F(EngineConverterTest, PartialCommitDropsSavedCorrections) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PreparePair(*mock, converter);
+  Segments rest;
+  AddSegmentWithSingleCandidate(&rest, "いんぼう", "陰謀");
+  FillT13Ns(&rest, composer_.get());
+  EXPECT_CALL(*mock, CommitSegments(_, _))
+      .WillOnce(DoAll(SetArgPointee<0>(rest), Return(true)));
+  size_t consumed = 0;
+  converter.CommitFirstSegment(*composer_, Context::default_instance(), &consumed);
+  ExpectNoSavedCorrection(converter);
+}
+
+TEST_F(EngineConverterTest, AlreadyPromotedReadingCannotBeInsertedAgain) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PrepareStrayConversion(*mock, converter, "でんｈさ");
+  AiReadingPromotion fix{"でんしゃ", "電車", "でんｈさ", "denhsa",
+                         {composer_->GetQueryForConversion()}};
+  ASSERT_TRUE(converter.InsertAiReadingCorrection(fix.key, fix.value));
+  ASSERT_TRUE(converter.PromoteAiReadingCorrection(fix));
+  EXPECT_FALSE(converter.InsertAiReadingCorrection("でんさ", "電差"));
+  Segments copy = GetSegments(converter);
+  auto* seg = copy.mutable_conversion_segment(0);
+  while (seg->candidates_size() > 1) seg->erase_candidate(1);
+  SetSegments(copy, &converter);
+  EXPECT_EQ(converter.ReplaceSentenceTypoFixes({}, "denhsa", nullptr), -1);
+}
+
+TEST_F(EngineConverterTest, OneEditPrecedesAlternateReverseSpelling) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
+  // "wa" leaves x pending. The reverse index cannot start at this rule,
+  // so the best path it can find on its own is more than one edit.
+  table_ = std::make_shared<composer::Table>();
+  ASSERT_NE(table_->AddRule("wa", "", "x"), nullptr);
+  ASSERT_NE(table_->AddRule("xi", "け", ""), nullptr);
+  ASSERT_NE(table_->AddRule("xo", "こ", ""), nullptr);
+  ASSERT_NE(table_->AddRule("wzz", "け", ""), nullptr);
+  composer_ = std::make_unique<composer::Composer>(table_, *request_, *config_);
+  composer_->InsertCharacter("wao");
+  ASSERT_EQ(composer_->GetQueryForConversion(), "こ");
+  ASSERT_TRUE(ReplayWithoutClock("け"));
+  EXPECT_EQ(EngineConverter::ReadingKeyDistance(*composer_, "け"), 1);
+}
+
+TEST_F(EngineConverterTest, OneEditSurvivesReverseSearchStepLimit) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
+  // Indexing 400 spellings at 90 offsets exceeds the reverse search limit.
+  // The one-edit spelling "qo" is not the canonical hint for ねこ.
+  table_ = std::make_shared<composer::Table>();
+  ASSERT_NE(table_->AddRule("i", "い", ""), nullptr);
+  ASSERT_NE(table_->AddRule("qo", "ねこ", ""), nullptr);
+  ASSERT_NE(table_->AddRule("qi", "とり", ""), nullptr);
+  ASSERT_NE(table_->AddRule("xy", "ぬ", ""), nullptr);
+  for (int i = 0; i < 400; ++i) {
+    ASSERT_NE(table_->AddRule("a" + std::to_string(i), "い", ""), nullptr);
+  }
+  composer_ = std::make_unique<composer::Composer>(table_, *request_, *config_);
+  composer_->InsertCharacter(std::string(90, 'i') + "qi");
+  std::string prefix;
+  for (int i = 0; i < 90; ++i) prefix += "い";
+  ASSERT_EQ(composer_->GetQueryForConversion(), prefix + "とり");
+  ASSERT_TRUE(ReplayWithoutClock(prefix + "ねこ"));
+  EXPECT_EQ(EngineConverter::ReadingKeyDistance(*composer_, prefix + "ねこ"), 1);
+  // Two edits require the reverse search. Observe its cancellation checks
+  // as well as the result so that exhausting a huge table cannot go unnoticed.
+  size_t calls = 0;
+  EXPECT_EQ(EngineConverter::ReadingKeyDistance(
+                *composer_, prefix + "ぬ", [&] {
+                  ++calls;
+                  return false;
+                }), 0);
+  EXPECT_LT(calls, 36000);
+}
+
+TEST_F(EngineConverterTest, RepeatedKanaWindowIncludesWholeRule) {
+  table_ = std::make_shared<composer::Table>();
+  ASSERT_NE(table_->AddRule("q", "いい", ""), nullptr);
+  ASSERT_NE(table_->AddRule("i", "い", ""), nullptr);
+  composer_ = std::make_unique<composer::Composer>(table_, *request_, *config_);
+  for (const auto* keys : {"qiiii", "iiqii", "iiiiq"}) {
+    SCOPED_TRACE(keys);
+    composer_->EditErase();
+    composer_->InsertCharacter(keys);
+    ASSERT_EQ(composer_->GetQueryForConversion(), "いいいいいい");
+    EXPECT_TRUE(ReplayWithoutClock("いいいい"));
+  }
+}
+
+// A user action invalidates delayed work even after returning to index zero.
+TEST_F(EngineConverterTest, HistoryDeletionBlocksLatePromotion) {
+  for (const bool suppress : {false, true}) {
+    composer_->EditErase();
+    auto mock = std::make_shared<MockConverter>();
+    EngineConverter converter(mock, request_, config_);
+    PreparePair(*mock, converter);
+    EXPECT_CALL(*mock, DeleteCandidateFromHistory(_, 0, 0)).WillOnce(Return(true));
+    ASSERT_TRUE(suppress ? converter.DeleteOrSuppressCandidate(std::nullopt)
+                         : converter.DeleteCandidateFromHistory(std::nullopt));
+    EXPECT_FALSE(converter.InsertAiReadingCorrection("たまご", "卵"));
+  }
+}
+
+TEST_F(EngineConverterTest, PageAndShortcutBlockPromotionUntilNextConversion) {
+  config_->set_candidate_shortcut_only_after_move(false);
+  composer_->InsertCharacter("aiueo");
+  for (int move = 0; move < 3; ++move) {
+    auto mock = std::make_shared<MockConverter>();
+    EngineConverter converter(mock, request_, config_);
+    converter.set_selection_shortcut(config::Config::SHORTCUT_123456789);
+    Segments segments;
+    SetAiueo(&segments);
+    auto* top = segments.mutable_conversion_segment(0);
+    for (int i = 0; i < 12; ++i) {
+      auto* c = top->add_candidate();
+      c->key = c->content_key = "あいうえお";
+      c->value = c->content_value = "候補" + std::to_string(i);
+    }
+    FillT13Ns(&segments, composer_.get());
+    EXPECT_CALL(*mock, StartConversion(_, _))
+        .WillRepeatedly(DoAll(SetArgPointee<1>(segments), Return(true)));
+    ASSERT_TRUE(converter.Convert(*composer_));
+    converter.SetCandidateListVisible(true);
+    if (move == 0) {
+      converter.CandidateMoveToPageIndex(1);
+      converter.CandidateMoveToPageIndex(0);
+    } else if (move == 1) {
+      converter.CandidateNextPage();
+      converter.CandidatePrevPage();
+    } else {
+      ASSERT_TRUE(converter.CandidateMoveToShortcut('2'));
+      ASSERT_TRUE(converter.CandidateMoveToShortcut('1'));
+    }
+    EXPECT_TRUE(UserEdited(converter));
+    EXPECT_FALSE(converter.InsertAiReadingCorrection("あいうえの", "愛上野"));
+    converter.Cancel();
+    ASSERT_TRUE(converter.Convert(*composer_));
+    EXPECT_FALSE(UserEdited(converter));
+    ASSERT_TRUE(converter.InsertAiReadingCorrection("あいうえの", "愛上野"));
+    AiReadingPromotion fix{"あいうえの", "愛上野", "あいうえお", "aiueo",
+                           {"あいうえお"}};
+    EXPECT_TRUE(converter.PromoteAiReadingCorrection(fix));
+  }
+}
+
+TEST_F(EngineConverterTest, F6ToF10BlockLatePromotion) {
+  for (const auto type : {transliteration::HIRAGANA,
+                          transliteration::FULL_KATAKANA,
+                          transliteration::HALF_KATAKANA,
+                          transliteration::FULL_ASCII,
+                          transliteration::HALF_ASCII}) {
+    SCOPED_TRACE(static_cast<int>(type));
+    composer_->EditErase();
+    auto mock = std::make_shared<MockConverter>();
+    EngineConverter converter(mock, request_, config_);
+    PreparePair(*mock, converter);
+    ASSERT_TRUE(converter.ConvertToTransliteration(*composer_, type));
+    EXPECT_TRUE(UserEdited(converter));
+    EXPECT_FALSE(converter.InsertAiReadingCorrection("たまご", "卵"));
+  }
+}
+
+TEST_F(EngineConverterTest, StrayKanaFixDropsCopiedSelectionAndAiFlags) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PrepareStrayConversion(*mock, converter, "でんｈさ");
+  using A = converter::Attribute;
+  constexpr auto inherited = A::RERANKED | A::USER_SEGMENT_HISTORY_REWRITER |
+                             A::USER_HISTORY_PREDICTION | A::USER_DICTIONARY;
+  Segments seeded = GetSegments(converter);
+  auto* source = seeded.mutable_conversion_segment(0)->mutable_candidate(0);
+  source->attributes |= inherited;
+  source->mozlumi_ai_reading_fix = true;
+  SetSegments(seeded, &converter);
+  ASSERT_TRUE(converter.AddStrayRomajiFixes(*composer_, commands::Context()));
+  const auto& top = GetSegments(converter).conversion_segment(0);
+  const auto& candidate = top.candidate(0);
+  EXPECT_TRUE(candidate.attributes & A::TYPING_CORRECTION);
+  EXPECT_EQ(candidate.attributes & A::NO_LEARNING, A::NO_LEARNING);
+  EXPECT_EQ(candidate.attributes & inherited, 0);
+  EXPECT_FALSE(candidate.mozlumi_ai_reading_fix);
+}
+
+TEST_F(EngineConverterTest, KanaOffersShareOneSearchDeadline) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PreparePair(*mock, converter);
+  ASSERT_EQ(converter.ReplaceSentenceTypoFixes(
+      {{"たまぼこのいんぼう", "玉鉾の陰謀", "", "補正", false},
+       {"かまぼこのいんぽう", "蒲鉾の隠法", "", "補正", false}}, ""), 2);
+  ASSERT_EQ(converter.GetKanaTypoPromotions(*composer_, {}).size(), 2);
+  int calls = 0;
+  const auto expired = [&] {
+    if (++calls == 2) std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    return false;
+  };
+  // Time spent inside the first replay exhausts the whole offer list.
+  EXPECT_TRUE(converter.GetKanaTypoPromotions(*composer_, expired).empty());
+}
+
+TEST_F(EngineConverterTest, ReadingEditsAtChunkBoundaries) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
+  const auto check = [&](const std::string& typed, const std::string& fixed) {
+    SCOPED_TRACE(typed);
+    composer_->EditErase();
+    composer_->InsertCharacter(fixed);
+    const auto target = composer_->GetQueryForConversion();
+    composer_->EditErase();
+    composer_->InsertCharacter(typed);
+    ASSERT_NE(composer_->GetQueryForConversion(), target);
+    EXPECT_TRUE(EngineConverter::IsOneKeyReadingFix(*composer_, target));
+    EXPECT_EQ(EngineConverter::ReadingKeyDistance(*composer_, target), 1);
+  };
+  for (const char* raw : {"samago", "tanago", "tamagu",  // replace
+                          "amago", "taago", "tamag",    // missing
+                          "xtamago", "tamxago", "tamagox",  // extra
+                          "atmago", "taamgo", "tamaog"}) {  // transpose
+    check(raw, "tamago");
+  }
+  check("gako", "gakko");
+  check("kippu", "kipu");
+  check("sina", "sinna");
+  check("kano", "kanno");
+  check("kann", "kani");
+  check("syuko", "syoko");
+  check("takayu", "takyu");
+  check("kyuuto", "kyuuton");
+  check("sinyo", "sinnyo");
+  check("sinn", "siQnn");
+  check("shika", "s-hika");  // The long vowel mark becomes a minus.
+  check("channo", "ch-anno");
+  check("sinnkansenn", "sinngansenn");
+  check("akashi,ka", "akashi,ga");
+  check("kaze", "kaze7");
+  check("kaze", "kaze!");
+  check("kyou", "kyou.");
+
+  // A voiced half-width kana is two code points before width folding.
+  composer_->SetInputMode(transliteration::HALF_KATAKANA);
+  check("kakigakukeko", "kakigakukero");
+  EXPECT_EQ(composer_->GetConversionBoundaries().back().reading, 6);
+}
+
+TEST_F(EngineConverterTest, FixedReadingLeavesPendingKeysForNextChunk) {
+  composer_->InsertCharacter("kan");
+  size_t fixed = 0;
+  EXPECT_EQ(composer_->GetFixedConversionPrefix(&fixed), "か");
+  EXPECT_EQ(fixed, 2);
+  composer_->InsertCharacter("a");
+  EXPECT_EQ(composer_->GetFixedConversionPrefix(&fixed), "かな");
+  EXPECT_EQ(fixed, 4);
+  // A later key cannot repair an earlier, fixed difference.
+  composer_->EditErase();
+  composer_->InsertCharacter("kakikukeko");
+  EXPECT_FALSE(ReplayWithoutClock("さきくけそ"));
+}
+
+TEST_F(EngineConverterTest, ReadingEditsReachLongNoncanonicalTail) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
+  for (const size_t length : {24, 190}) {
+    std::string stem = "shia";  // The default reverse spelling starts with si.
+    for (size_t i = 6; i < length; i += 2) stem += "ka";
+    composer_->EditErase();
+    composer_->InsertCharacter(stem + "ri");
+    const auto target = composer_->GetQueryForConversion();
+    composer_->EditErase();
+    composer_->InsertCharacter(stem + "ru");
+    ASSERT_EQ(composer_->GetRawString().size(), length);
+    EXPECT_TRUE(EngineConverter::IsOneKeyReadingFix(*composer_, target));
+    EXPECT_EQ(EngineConverter::ReadingKeyDistance(*composer_, target), 1);
+  }
+}
+
+TEST_F(EngineConverterTest, DistantEditsSkipReplayButStillSearch) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
+  composer_->InsertCharacter("kakakakakakakakakakaka");
+  const std::string target = "きかかかかかかかかかき";
+  int checks = 0;
+  EXPECT_FALSE(EngineConverter::IsOneKeyReadingFix(
+      *composer_, target, [&] { return ++checks > 10; }));
+  EXPECT_LT(checks, 10);
+  EXPECT_EQ(EngineConverter::ReadingKeyDistance(*composer_, target), 2);
+}
+
+TEST_F(EngineConverterTest, LongCustomRulesCannotBeSplitAtVowels) {
+  table_ = std::make_shared<composer::Table>();
+  table_->AddRule("a", "あ", "");
+  table_->AddRule("kaaaaaaaaa", "け", "");
+  table_->AddRule("kiaaaaaaaaa", "き", "");
+  composer_ = std::make_unique<composer::Composer>(table_, *request_, *config_);
+  composer_->InsertCharacter("aaaaaaaaa");
+  EXPECT_TRUE(ReplayWithoutClock("け"));
+}
+
+TEST_F(EngineConverterTest, ReadingWindowMatchesExhaustiveReplay) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
+  // Reference: enumerate every legal single edit without using kana offsets.
+  // Reuse each exhaustive result set for multiple independent target readings.
+  std::mt19937 random(137);
+  const std::vector<std::string> pieces = {
+      "ka", "si", "shi", "su", "ttu", "n", "nn", "no", "kya",
+      "mi", "na", "i", "o", "sya", "cha", "xyu", "ri", "kka"};
+  auto word = [&]() {
+    std::string raw;
+    const int count = 2 + random() % 4;
+    for (int i = 0; i < count; ++i) raw += pieces[random() % pieces.size()];
+    return raw;
+  };
+  const auto normalize = [](const std::string& s) {
+    return japanese::KatakanaToHiragana(japanese::HalfWidthToFullWidth(s));
+  };
+  constexpr int kRandomCases = 32;
+  constexpr transliteration::TransliterationType modes[] = {
+      transliteration::HALF_ASCII, transliteration::FULL_ASCII,
+      transliteration::FULL_KATAKANA, transliteration::HALF_KATAKANA};
+  const std::vector<std::string> extra = {"abc", "abc", "ika", "ika",
+                                          "qiiii", "wao"};
+  for (size_t round = 0; round < kRandomCases + extra.size(); ++round) {
+    const std::string raw = round < kRandomCases ? word()
+                                                : extra[round - kRandomCases];
+    composer_->EditErase();
+    if (round >= kRandomCases && round < kRandomCases + std::size(modes)) {
+      composer_->SetInputMode(modes[round - kRandomCases]);
+    } else if (raw == "qiiii" || raw == "wao") {
+      table_ = std::make_shared<composer::Table>();
+      table_->AddRule("q", "いい", "");
+      table_->AddRule("i", "い", "");
+      table_->AddRule("wa", "", "x");
+      table_->AddRule("xi", "け", "");
+      table_->AddRule("xo", "こ", "");
+      composer_ = std::make_unique<composer::Composer>(table_, *request_, *config_);
+    }
+    composer_->InsertCharacter(raw);
+    ASSERT_EQ(composer_->GetRawString(), raw);
+    const auto typed = normalize(composer_->GetQueryForConversion());
+    composer::Composer trial = *composer_;
+    auto replay = [&](std::string keys) {
+      trial.EditErase();
+      trial.SetInputMode(composer_->GetInputMode());
+      trial.InsertCharacter(std::move(keys));
+      return normalize(trial.GetQueryForConversion());
+    };
+    std::set<std::string> reachable;
+    for (size_t i = 0; i <= raw.size(); ++i) {
+      if (i < raw.size()) reachable.insert(replay(std::string(raw).erase(i, 1)));
+      if (i + 1 < raw.size()) {
+        std::string swapped = raw;
+        std::swap(swapped[i], swapped[i + 1]);
+        reachable.insert(replay(swapped));
+      }
+      for (char c = ' '; c <= '~'; ++c) {
+        reachable.insert(replay(std::string(raw).insert(i, 1, c)));
+        if (i < raw.size()) {
+          reachable.insert(replay(std::string(raw).replace(i, 1, 1, c)));
+        }
+      }
+    }
+    reachable.erase(typed);
+    reachable.erase("");
+    ASSERT_FALSE(reachable.empty());
+    if (round >= kRandomCases) {
+      for (const auto& target : {replay(raw.substr(1)), replay(raw + "i"),
+                                 replay(raw.substr(0, raw.size() - 1) + "i"),
+                                 replay("iiii"), replay("kaikaikaikai")}) {
+        const bool found = reachable.contains(target);
+        EXPECT_EQ(ReplayWithoutClock(target), found) << round << " " << target;
+        EXPECT_EQ(EngineConverter::ReadingKeyDistance(*composer_, target) == 1,
+                  found) << round << " " << target;
+      }
+      continue;
+    }
+    for (int i = 0; i < 32; ++i) {
+      const auto target = i % 4 == 0
+          ? replay(word())
+          : *std::next(reachable.begin(), random() % reachable.size());
+      EXPECT_EQ(ReplayWithoutClock(target), reachable.contains(target))
+          << round << " " << raw << " " << target;
+    }
+  }
+}
+
+TEST_F(EngineConverterTest, ReadingSearchBoundsReplayWork) {
+  composer_->InsertCharacter(std::string(96, 'a'));
+  int checks = 0;
+  EXPECT_FALSE(EngineConverter::IsOneKeyReadingFix(
+      *composer_, "し", [&] { return ++checks >= 6000; }));
+  EXPECT_LT(checks, 6000);
+}
+
+TEST_F(EngineConverterTest, ReadingSearchBoundsElapsedTime) {
+  composer_->InsertCharacter("tanago");
+  bool delayed = false;
+  const auto expired = [&] {
+    if (!delayed) {
+      delayed = true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    }
+    return false;
+  };
+  EXPECT_EQ(EngineConverter::ReadingKeyDistance(*composer_, "たまご", expired), 0);
+  delayed = false;
+  EXPECT_FALSE(EngineConverter::IsOneKeyReadingFix(*composer_, "たまご", expired));
+}
+
+TEST_F(EngineConverterTest, LaterFixesCopyOnlyTheOriginalCandidate) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PrepareStrayConversion(*mock, converter, "でんｈさ");
+  AiReadingPromotion fix{"でんしゃ", "電車", "でんｈさ", "denhsa",
+                         {composer_->GetQueryForConversion()}};
+  ASSERT_TRUE(converter.InsertAiReadingCorrection(fix.key, fix.value));
+  // Force the engine transition independently of the session's Latin gate.
+  ASSERT_TRUE(converter.PromoteAiReadingCorrection(fix));
+  bool promoted = false;
+  EXPECT_EQ(converter.ReplaceSentenceTypoFixes(
+                {{"でんさ", "電差", "d:h", "補正", true},
+                 {"でんしゃ", "電車", "t:hs", "AI補正"}},
+                "denhsa", &promoted), 1);
+  EXPECT_FALSE(promoted);
+  const auto& top = GetSegments(converter).conversion_segment(0);
+  ASSERT_GE(top.candidates_size(), 3);
+  EXPECT_EQ(top.candidate(0).value, "電車");
+  EXPECT_TRUE(top.candidate(0).mozlumi_ai_reading_fix);
+  EXPECT_TRUE(top.candidate(0).attributes & converter::Attribute::NO_LEARNING);
+  EXPECT_EQ(top.candidate(1).value, fix.typed_value);
+  EXPECT_EQ(top.candidate(2).value, "電差");
+  EXPECT_FALSE(top.candidate(2).mozlumi_ai_reading_fix);
+  EXPECT_TRUE(top.candidate(2).attributes & converter::Attribute::NO_LEARNING);
+}
+
+TEST_F(EngineConverterTest, ReadingScoreAfterUserNavigationIsIgnored) {
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  PrepareStrayConversion(*mock, converter, "でんｈさ");
+  AiReadingPromotion fix{"でんしゃ", "電車", "でんｈさ", "denhsa",
+                         {composer_->GetQueryForConversion()}};
+  ASSERT_TRUE(converter.InsertAiReadingCorrection(fix.key, fix.value));
+  converter.CandidateNext(*composer_);
+  EXPECT_FALSE(converter.PromoteAiReadingCorrection(fix));
+  converter.CandidatePrev();
+  EXPECT_FALSE(converter.PromoteAiReadingCorrection(fix));
+  EXPECT_EQ(GetSegments(converter).conversion_segment(0).candidate(0).value,
+            fix.typed_value);
+}
+
+TEST_F(EngineConverterTest, WholeReadingFixKeepsTheFirstAndSkipsLearning) {
+  auto mock_converter = std::make_shared<MockConverter>();
+  EngineConverter converter(mock_converter, request_, config_);
+  Segments segments;
+  SetKamaboko(&segments);
+  composer_->InsertCharacterPreedit("かまぼこのいんぼう");
+  FillT13Ns(&segments, composer_.get());
+  EXPECT_CALL(*mock_converter, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(segments), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  for (int i = 0; i < 2; ++i) {
+    ASSERT_TRUE(converter.InsertAiReadingCorrection("たまごのいんぼう",
+                                                    "卵の陰謀"));
+  }
+  const Segment& top = GetSegments(converter).conversion_segment(0);
+  ASSERT_EQ(top.candidates_size(), 3);
+  EXPECT_EQ(top.candidate(0).value, "かまぼこの");
+  const auto& fix = top.candidate(1);
+  EXPECT_EQ(fix.value, "卵の陰謀");
+  EXPECT_EQ(fix.key, "たまごのいんぼう");
+  EXPECT_EQ(fix.description, "AI補正");
+  EXPECT_EQ(fix.effective_converted_segment_count(), 2);
+  EXPECT_TRUE(fix.attributes & converter::Attribute::NO_HISTORY_LEARNING);
+  EXPECT_TRUE(fix.attributes & converter::Attribute::NO_SUGGEST_LEARNING);
+  EXPECT_TRUE(fix.attributes & converter::Attribute::TYPING_CORRECTION);
+  converter.CandidateNext(*composer_);
+  commands::Output output;
+  converter.FillOutput(*composer_, &output);
+  ASSERT_EQ(output.preedit().segment_size(), 1);
+  EXPECT_EQ(output.preedit().segment(0).value(), "卵の陰謀");
+  EXPECT_FALSE(converter.InsertAiReadingCorrection("たまご", "卵"));
 }
 
 TEST_F(EngineConverterTest, InsertExternalSegmentCandidates) {

@@ -22,7 +22,9 @@ bash tools/linux-ai/build_runtime.sh
 cd src
 opts=(--config=oss_linux --config=release_build --jobs=3 --disk_cache="$HOME/action-cache")
 test_targets=(
-  //zenz_scorer:spec_response_test //zenz_scorer:posix_server_test
+  //gui/about_dialog:model_info_test //engine:engine_converter_test
+  //engine:stray_romaji_fix_test //session:zenz_typo_decision_test
+  //zenz_scorer:spec_response_test //zenz_scorer:posix_server_test //zenz_scorer:typo_batch_runner_test
   //zenz:zenz_unix_socket_path_test //zenz:zenz_wire_protocol_test //zenz:zenz_typo_batch_test
   //renderer:window_util_test //config:config_handler_test
   //renderer:renderer_client_test //renderer/qt:badge_test //gui/update_dialog:linux_update_test

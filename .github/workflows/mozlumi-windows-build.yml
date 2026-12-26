@@ -29,7 +29,7 @@ on:
         description: 'ビルドするブランチ・タグ・コミット'
         type: string
         required: true
-        default: main
+        default: feat/curren-v1
       reuse_msi_run:
         description: '前の実行の MSI を使い回す（その実行の番号。空ならビルドする）'
         type: string
@@ -225,10 +225,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ""
         run: |
-          bazelisk clean
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          bazelisk build --config release_build package
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ..\tools\zenz_runtime\build_windows.ps1
 
       # So that a long build is not lost when a later step fails. source.txt
       # records what it was built from, for reuse_msi_run.
@@ -302,7 +299,6 @@ jobs:
               -SummaryPath $env:GITHUB_STEP_SUMMARY
 
       - name: Verify packed runtime and firewall actions
-        if: github.ref == 'refs/heads/feat/v1.4.0' && (steps.version.outputs.build == '124' || steps.version.outputs.build == '125')
         shell: powershell
         working-directory: src
         run: |
@@ -321,6 +317,16 @@ jobs:
             $expected = if ($name -eq 'llama-server.exe') { $lock.windows.x64.sha256 } else { $lock.model.sha256 }
             if ($hash -ne $expected) { throw "Mismatch $name" }
             Write-Host "Extracted $name $hash"
+          }
+          $models = @(Get-ChildItem $target -Recurse -File -Filter '*.gguf')
+          if ($models.Count -ne 1 -or $models[0].Length -ne $lock.model.size) { throw "Unexpected GGUF payload" }
+          if (Get-ChildItem $target -Recurse -File -Filter 'zenz-v3.2-small-gguf.txt') { throw "Old notice" }
+          foreach ($name in 'curren-v2.txt','THIRD_PARTY_NOTICES.md') {
+            $files = @(Get-ChildItem $target -Recurse -File -Filter $name)
+            $expected = (Get-FileHash "src/win32/installer/zenz_runtime/licenses/$name").Hash
+            if ($files.Count -ne 1 -or (Get-FileHash $files[0].FullName).Hash -ne $expected) {
+              throw "Missing or mismatched $name"
+            }
           }
           $installer = New-Object -ComObject WindowsInstaller.Installer
           $db = $installer.GetType().InvokeMember('OpenDatabase','InvokeMethod',$null,$installer,@($file,0))
@@ -475,6 +481,8 @@ jobs:
           ANDROID_NDK_HOME: ""
         run: |
           bazelisk clean
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python ../tools/zenz_runtime/fetch_model.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           bazelisk test ... -c dbg --build_tests_only
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

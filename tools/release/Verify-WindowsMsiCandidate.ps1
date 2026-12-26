@@ -89,7 +89,12 @@ $major = [int]$versionMatch.Groups[1].Value
 $minor = [int]$versionMatch.Groups[2].Value
 $patch = [int]$versionMatch.Groups[3].Value
 Assert-Condition ($major -le 155 -and $minor -le 255 -and $patch -le 65535) 'MSI version out of range'
-$expectedMsiVersion = "$(100+$major).$minor.$patch"
+$versionSource = Get-Content -Raw -LiteralPath (Join-Path $Repo 'src\version.bzl')
+$builds = [regex]::Matches($versionSource, '(?m)^MOZLUMI_BUILD\s*=\s*(0|[1-9][0-9]*)\s*$')
+Assert-Condition ($builds.Count -eq 1) 'Missing or ambiguous build number'
+$build = $builds[0].Groups[1].Value
+Assert-Condition ([int]$build -le 65535) 'Build out of range'
+$expectedMsiVersion = "$ReleaseVersion.$build"
 
 $lockPath = Join-Path $Repo 'src\zenz_runtime\llama_runtime.lock.json'
 $lock = Get-Content -LiteralPath $lockPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -110,14 +115,14 @@ Assert-Condition ($props -is [System.Collections.IDictionary]) 'Unexpected MSI P
 foreach ($p in @('ProductName','ProductVersion','ProductCode','UpgradeCode','Manufacturer')) {
   Assert-Condition ($props.ContainsKey($p) -and -not [string]::IsNullOrEmpty($props[$p])) "Missing MSI Property: $p"
 }
-Assert-Condition ($props.ProductName -ceq 'Mozkey') 'Unexpected MSI ProductName'
-Assert-Condition ($props.Manufacturer -ceq 'koyasi777') 'Unexpected MSI Manufacturer'
+Assert-Condition ($props.ProductName -ceq 'Mozlumi') 'Unexpected MSI ProductName'
+Assert-Condition ($props.Manufacturer -ceq 'Curren Lumi Project') 'Unexpected MSI Manufacturer'
 Assert-Condition ($props.ProductVersion -ceq $expectedMsiVersion) "MSI ProductVersion mismatch: $($props.ProductVersion), expected $expectedMsiVersion"
-Assert-Condition ($props.UpgradeCode.Trim('{}') -ieq 'DD94B570-B5E2-4100-9D42-61930C611D8A') 'Unexpected UpgradeCode (upgrade compatibility risk)'
+Assert-Condition ($props.UpgradeCode.Trim('{}') -ieq '584AEC93-7347-4103-AF0D-8C17411BE02F') 'Unexpected UpgradeCode (upgrade compatibility risk)'
 Assert-Condition ([bool]($props.ProductCode -match '^\{?[A-Fa-f0-9]{8}-(?:[A-Fa-f0-9]{4}-){3}[A-Fa-f0-9]{12}\}?$')) 'Invalid ProductCode'
 Assert-Condition ($props.ProductCode -ine $props.UpgradeCode) 'ProductCode equals UpgradeCode'
 
-$mustContain = @('mozc_server.exe','mozc_tool.exe','mozc_renderer.exe','mozc_tip64.dll','mozc_zenz_scorer.exe','llama-server.exe','zenz-v3.2-small-Q5_K_M.gguf','credits_en.html','DICTIONARY_NOTICES.md','SudachiDict-LEGAL.txt','THIRD_PARTY_NOTICES.md','Apache-2.0.txt','llama.cpp-MIT.txt','zenz-v3.2-small-gguf.txt')
+$mustContain = @('mozlumi_server.exe','mozlumi_tool.exe','mozlumi_renderer.exe','mozlumi_tip64.dll','mozlumi_zenz_scorer.exe','llama-server.exe','curren-v2-small-Q5_K_M.gguf','credits_en.html','DICTIONARY_NOTICES.md','SudachiDict-LEGAL.txt','THIRD_PARTY_NOTICES.md','Apache-2.0.txt','llama.cpp-MIT.txt','curren-v2.txt')
 foreach ($name in $mustContain) {
   $n = @($metadata.Files | Where-Object { $_ -ieq $name }).Count
   Assert-Condition ($n -eq 1) "MSI File table expected one $name; found $n"
@@ -137,15 +142,18 @@ try {
   $process = Start-Process -FilePath "$env:WINDIR\System32\msiexec.exe" -ArgumentList $arguments -Wait -PassThru
   Assert-Condition ($process.ExitCode -eq 0) "Administrative MSI extraction failed: $($process.ExitCode)"
   $llama = Find-UniqueExtracted $extract 'llama-server.exe'
-  $model = Find-UniqueExtracted $extract 'zenz-v3.2-small-Q5_K_M.gguf'
-  $scorer = Find-UniqueExtracted $extract 'mozc_zenz_scorer.exe'
+  $model = Find-UniqueExtracted $extract 'curren-v2-small-Q5_K_M.gguf'
+  $scorer = Find-UniqueExtracted $extract 'mozlumi_zenz_scorer.exe'
+  Assert-Condition ((Get-Item -LiteralPath $model).Length -eq $lock.model.size) "Unexpected model size"
+  Assert-Condition (@(Get-ChildItem $extract -Recurse -File -Filter '*.gguf').Count -eq 1) "Unexpected model count"
+  Assert-Condition (@(Get-ChildItem $extract -Recurse -File -Filter 'zenz-v3.2-small-gguf.txt').Count -eq 0) "Old model notice"
   $documentSources = @{
     'DICTIONARY_NOTICES.md' = 'src\data\installer\DICTIONARY_NOTICES.md'
     'SudachiDict-LEGAL.txt' = 'src\data\installer\SudachiDict-LEGAL.txt'
     'THIRD_PARTY_NOTICES.md' = 'src\win32\installer\zenz_runtime\licenses\THIRD_PARTY_NOTICES.md'
     'Apache-2.0.txt' = 'src\win32\installer\zenz_runtime\licenses\Apache-2.0.txt'
     'llama.cpp-MIT.txt' = 'src\win32\installer\zenz_runtime\licenses\llama.cpp-MIT.txt'
-    'zenz-v3.2-small-gguf.txt' = 'src\win32\installer\zenz_runtime\licenses\zenz-v3.2-small-gguf.txt'
+    'curren-v2.txt' = 'src\win32\installer\zenz_runtime\licenses\curren-v2.txt'
   }
   foreach ($name in $documentSources.Keys) {
     $installedFile = Find-UniqueExtracted $extract $name
@@ -164,7 +172,7 @@ try {
   New-Item -ItemType Directory -Path $EvidenceDirectory -Force | Out-Null
   $nameTool = Join-Path $Repo 'tools\release\artifact_name.py'
   Assert-Condition (Test-Path -LiteralPath $nameTool -PathType Leaf) 'Missing canonical artifact namer'
-  $releaseName = @(& python $nameTool --version $ReleaseVersion --os windows --arch $Architecture --format msi)
+  $releaseName = @(& python $nameTool --version $ReleaseVersion --os windows --arch $Architecture --format msi --build $build)
   Assert-Condition ($LASTEXITCODE -eq 0 -and $releaseName.Count -eq 1) 'Canonical artifact filename resolution failed'
   $dest = Join-Path $OutputDirectory $releaseName[0]
   Assert-Condition (-not (Test-Path -LiteralPath $dest)) "Release candidate already exists: $dest"
@@ -190,7 +198,7 @@ try {
     source_sha = $SourceSha
     github_run_id = $env:GITHUB_RUN_ID
     github_run_attempt = $env:GITHUB_RUN_ATTEMPT
-    github_run_url = if ($env:GITHUB_RUN_ID) { "https://github.com/koyasi777/mozkey/actions/runs/$($env:GITHUB_RUN_ID)" } else { '' }
+    github_run_url = if ($env:GITHUB_RUN_ID) { "https://github.com/Curren-Lumi-Project/mozlumi/actions/runs/$($env:GITHUB_RUN_ID)" } else { '' }
     unsigned_msi_name = [IO.Path]::GetFileName($dest)
     unsigned_msi_sha256 = $stagedHash
     unsigned_msi_size = (Get-Item -LiteralPath $dest).Length

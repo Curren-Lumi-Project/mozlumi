@@ -2,7 +2,7 @@ name: Mozlumi Debian 13 amd64 prototype
 
 on:
   push:
-    branches: [feat/v1.4.0]
+    branches: [feat/v1.4.0, feat/typo-first, feat/curren-v1]
 
 permissions:
   contents: read
@@ -64,6 +64,9 @@ jobs:
           docker run --rm --platform linux/amd64 \
             --init -v "$GITHUB_WORKSPACE/out:/out:ro" \
             -v "$GITHUB_WORKSPACE/tools/linux:/work/tools/linux:ro" \
+            -v "$GITHUB_WORKSPACE/tools/zenz_runtime:/work/tools/zenz_runtime:ro" \
+            -v "$GITHUB_WORKSPACE/src/zenz_runtime/llama_runtime.lock.json:/work/src/zenz_runtime/llama_runtime.lock.json:ro" \
+            -v "$GITHUB_WORKSPACE/src/mac/installer/zenz_runtime/licenses:/work/src/mac/installer/zenz_runtime/licenses:ro" \
             -v "$GITHUB_WORKSPACE/src/version.bzl:/work/src/version.bzl:ro" \
             debian:13 bash /work/tools/linux/verify_deb.sh
       - id: version

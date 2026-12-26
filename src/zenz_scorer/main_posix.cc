@@ -22,7 +22,7 @@
 
 namespace {
 
-constexpr int kDefaultContextSize = 256;
+constexpr int kDefaultContextSize = 512;
 #if defined(__linux__)
 int PhysicalThreads() {
   cpu_set_t cpus;
@@ -40,8 +40,8 @@ int PhysicalThreads() {
 #else
 constexpr int kDefaultThreads = 4;
 #endif
-constexpr int kDefaultNPredict = 64;
-constexpr char kModelFileName[] = "zenz-v3.2-small-Q5_K_M.gguf";
+constexpr int kDefaultNPredict = 128;
+constexpr char kModelFileName[] = "curren-v2-small-Q5_K_M.gguf";
 
 volatile std::sig_atomic_t g_shutdown_requested = 0;
 

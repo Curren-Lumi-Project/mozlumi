@@ -13,7 +13,12 @@ config_setting(
 )
 
 exports_files(
-    ["llama-server"],
+    [
+        "llama-server",
+        "models/curren-v2-small-Q5_K_M.gguf",
+        "BUILD-CONTRACT.txt",
+        "licenses/THIRD_PARTY_NOTICES.md",
+    ],
     visibility = ["//mac/installer/zenz_runtime/checked:__pkg__"],
 )
 
@@ -34,7 +39,7 @@ filegroup(
 filegroup(
     name = "model",
     srcs = select({
-        ":macos_with_runtime": ["models/zenz-v3.2-small-Q5_K_M.gguf"],
+        ":macos_with_runtime": ["//mac/installer/zenz_runtime/checked:models/curren-v2-small-Q5_K_M.gguf"],
         "//conditions:default": [],
     }),
     target_compatible_with = [
@@ -126,6 +131,6 @@ filegroup(
 
 filegroup(
     name = "zenz_model_notice",
-    srcs = ["licenses/zenz-v3.2-small-gguf.txt"],
+    srcs = ["licenses/curren-v2.txt"],
     visibility = ["//mac:__pkg__"],
 )

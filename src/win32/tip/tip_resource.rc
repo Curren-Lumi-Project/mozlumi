@@ -164,7 +164,7 @@ BEGIN
 #if defined(GOOGLE_JAPANESE_INPUT_BUILD)
     IDS_ABOUT               "Google 日本語入力について"
 #else
-    IDS_ABOUT               "Mozlumi について"
+    IDS_ABOUT               "もずるみについて"
 #endif
     IDS_UPDATE_CHECK        "アップデートを確認"
     IDS_FULL_KATAKANA       "全角カタカナ"

@@ -37,9 +37,9 @@ class ReleaseContractTests(unittest.TestCase):
                 c.load_release_parts(f)
 
     def test_origin_restriction(self):
-        for ok in ("https://github.com/koyasi777/mozkey.git", "git@github.com:koyasi777/mozkey.git"):
+        for ok in ("https://github.com/Curren-Lumi-Project/mozlumi.git", "git@github.com:Curren-Lumi-Project/mozlumi.git"):
             self.assertTrue(c.EXPECTED_ORIGIN.fullmatch(ok))
-        for no in ("https://github.com/other/mozkey", "https://evil.test/koyasi777/mozkey", "https://github.com/koyasi777/mozkey.evil"):
+        for no in ("https://github.com/other/mozkey", "https://evil.test/Curren-Lumi-Project/mozlumi", "https://github.com/Curren-Lumi-Project/mozlumi.evil"):
             self.assertFalse(c.EXPECTED_ORIGIN.fullmatch(no))
 
     def test_contract_with_synthetic_source(self):
@@ -47,17 +47,17 @@ class ReleaseContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             repo = pathlib.Path(d)
             fake = {
-                'src/version.bzl': '\n'.join(f'{key} = {num}' for key, num in zip(c.VERSION_KEYS, (1, 0, 0))),
+                'src/version.bzl': '\n'.join(f'{key} = {num}' for key, num in zip(c.VERSION_KEYS, (1, 0, 0))) + '\nMOZLUMI_BUILD = 137\n',
                 'src/config.bzl': 'BRANDING = "Mozc"\n',
                 'src/win32/installer/BUILD.bazel': (
-                    '_MSI_FILE = "Mozc64.msi" if BRANDING == "Mozc"\n'
+                    '_MSI_FILE = "Mozlumi64.msi" if BRANDING == "Mozc"\n'
                     '"//win32/installer/zenz_runtime:llama-server.exe"\n'
-                    '"//win32/installer/zenz_runtime:models/zenz-v3.2-small-Q5_K_M.gguf"\n'),
-                'src/win32/installer/installer_oss_64bit.wxs': '<Package Name="Mozkey" Manufacturer="koyasi777" />\n',
-                'src/win32/installer/build_installer.py': f'{c.EXPECTED_UPGRADE_CODE}\nversion.GetMozkeyMsiVersion()\n',
+                    '"//win32/installer/zenz_runtime:models/curren-v2-small-Q5_K_M.gguf"\n'),
+                'src/win32/installer/installer_oss_64bit.wxs': '<Package Name="Mozlumi" Manufacturer="Curren Lumi Project"><File Name="curren-v2-small-Q5_K_M.gguf"/><File Name="curren-v2.txt"/></Package>\n',
+                'src/win32/installer/build_installer.py': f'{c.EXPECTED_UPGRADE_CODE}\nversion.GetMozlumiWindowsVersion()\n',
                 'src/zenz_runtime/llama_runtime.lock.json': json.dumps({
-                    'model': {'sha256': 'a'*64,
-                              'windows_file': 'src/win32/installer/zenz_runtime/models/zenz-v3.2-small-Q5_K_M.gguf'},
+                    'model': {'sha256': 'a'*64, 'file': 'curren-v2-small-Q5_K_M.gguf', 'size': 72461856,
+                              'windows_file': 'src/win32/installer/zenz_runtime/models/curren-v2-small-Q5_K_M.gguf'},
                     'windows': {
                         'x64': {'pe_machine': '0x8664', 'sha256': 'b'*64,
                                 'path': 'src/win32/installer/zenz_runtime/x64/llama-server.exe'},
@@ -70,12 +70,12 @@ class ReleaseContractTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(contents, encoding='utf-8')
             info = c.check_contract(repo, '1.0.0')
-            self.assertEqual('101.0.0', info['expected_msi_product_version'])
-            self.assertEqual('Mozkey_v1.0.0_windows_x64.msi',
+            self.assertEqual('1.0.0.137', info['expected_msi_product_version'])
+            self.assertEqual('Mozlumi_v1.0.0_build137_windows_x64.msi',
                              info['expected_release_filenames']['windows_x64'])
-            self.assertEqual('Mozkey_v1.0.0_windows_arm64.msi',
+            self.assertEqual('Mozlumi_v1.0.0_build137_windows_arm64.msi',
                              info['expected_release_filenames']['windows_arm64'])
-            self.assertEqual('Mozkey_v1.0.0_macos_universal.pkg',
+            self.assertEqual('Mozlumi_v1.0.0_build137_macos_universal.pkg',
                              info['expected_release_filenames']['macos_universal'])
             self.assertEqual('C' * 64, info['llama_arm64_sha256'])
             with self.assertRaises(ValueError):

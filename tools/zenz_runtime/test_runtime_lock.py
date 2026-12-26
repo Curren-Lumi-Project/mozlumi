@@ -177,6 +177,7 @@ class RuntimeLockTests(unittest.TestCase):
             model = root / data["model"]["windows_file"]
             model.parent.mkdir(parents=True, exist_ok=True)
             model.write_bytes(b"GGUF test fixture")
+            data["model"]["size"] = model.stat().st_size
             data["model"]["sha256"] = rl.sha256_file(model)
             for arch, machine in (("x64", 0x8664), ("arm64", 0xAA64)):
                 path = root / data["windows"][arch]["path"]
@@ -195,6 +196,9 @@ class RuntimeLockTests(unittest.TestCase):
                 rl.validate_assets(root, data)
             spec.write_bytes(b"test fixture")
             model.write_bytes(b"altered")
+            with self.assertRaisesRegex(rl.LockError, "model size mismatch"):
+                rl.validate_assets(root, data)
+            model.write_bytes(b"x" * data["model"]["size"])
             with self.assertRaisesRegex(rl.LockError, 'model SHA256 mismatch'):
                 rl.validate_assets(root, data)
 

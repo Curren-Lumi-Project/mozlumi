@@ -28,12 +28,13 @@
 #include "zenz/zenz_cpu.h"
 #include "zenz_scorer/llama_backend.h"
 #include "zenz_scorer/llama_http_client.h"
-#include "zenz_scorer/spec_response.h"
 #endif
+#include "zenz_scorer/spec_response.h"
 #include "zenz/zenz_typo_batch.h"
 #include "zenz/zenz_wire_protocol.h"
 #include "zenz_scorer/synchronous_io_deadline.h"
 #include "zenz_scorer/typo_batch_runner.h"
+#include "zenz_scorer/windows_request.h"
 
 #pragma comment(lib, "Advapi32.lib")
 #pragma comment(lib, "Bcrypt.lib")
@@ -51,6 +52,8 @@ using ::mozc::zenz::kZenzWireStatusTimeout;
 using ::mozc::zenz::kZenzWireVersion;
 using ::mozc::zenz::ZenzWireRequestHeader;
 using ::mozc::zenz::ZenzWireResponseHeader;
+using ::mozc::zenz_scorer::WindowsHttpFailure;
+static_assert(WindowsHttpFailure::kTimeout == ERROR_WINHTTP_TIMEOUT);
 
 std::atomic<bool> g_llama_launch_started{false};
 std::atomic<bool> g_llama_server_ready{false};
@@ -70,28 +73,23 @@ constexpr wchar_t kSingleInstanceMutexName[] =
 
 constexpr wchar_t kDefaultHost[] = L"127.0.0.1";
 constexpr int kApiKeyBytes = 32;
-constexpr int kDefaultCtx = 256;
+constexpr int kDefaultCtx = 512;
 constexpr int kDefaultThreads = 4;
-constexpr int kDefaultNPredict = 64;
+constexpr int kDefaultNPredict = 128;
 constexpr int kMaxLlamaLaunchAttempts = 3;
 constexpr int kLlamaReadyProbeAttempts = 120;
 constexpr int kLlamaReadyProbeIntervalMsec = 500;
 constexpr int kLlamaReadyProbeHttpTimeoutMsec = 1500;
 
-// Minimum wait budget used only while llama-server is still loading.
-// The actual completion request still uses the request timeout from Mozc.
-constexpr uint32_t kMinLlamaReadyWaitMsec = 1500;
-
 // Hard caps for the named-pipe protocol.  The pipe is restricted to the current
 // user, but the scorer still must not trust client-provided lengths/timeouts.
-constexpr uint32_t kMaxPromptBytes = 8192;
 constexpr uint32_t kMaxOutputChars = 256;
 constexpr uint32_t kMaxRequestTimeoutMsec = 5000;
 constexpr uint32_t kPipeConnectSafetyTimeoutMsec = 1000;
 constexpr uint32_t kPipeIoSafetyTimeoutMsec =
-    kMinLlamaReadyWaitMsec + kMaxRequestTimeoutMsec + 1500;
+    kMaxRequestTimeoutMsec + 1500;
 constexpr uint32_t kPipeFlushSafetyTimeoutMsec = 1000;
-constexpr size_t kMaxHttpResponseBytes = 65536;
+constexpr size_t kMaxHttpResponseBytes = 256 * 1024;
 
 // Hard caps for environment-controlled runtime knobs.
 constexpr int kMaxCtx = 1024;
@@ -336,7 +334,7 @@ Options LoadOptions() {
 
   if (options.model_path.empty()) {
     options.model_path =
-        JoinPath(JoinPath(exe_dir, L"models"), L"zenz-v3.2-small-Q5_K_M.gguf");
+        JoinPath(JoinPath(exe_dir, L"models"), L"curren-v2-small-Q5_K_M.gguf");
   }
 
   options.api_key = GenerateApiKey();
@@ -1199,7 +1197,8 @@ bool HttpPostLlamaCompletionBody(
     const std::string& body,
     uint32_t timeout_msec,
     std::string* response_body_out,
-    std::string* debug, const wchar_t* endpoint = L"/completion") {
+    std::string* debug, WindowsHttpFailure& failure,
+    const wchar_t* endpoint = L"/completion") {
   response_body_out->clear();
   debug->clear();
 
@@ -1211,12 +1210,18 @@ bool HttpPostLlamaCompletionBody(
       0);
 
   if (!session) {
+    failure.RecordWinHttp(GetLastError());
     *debug = "winhttp_open_failed";
     return false;
   }
 
-  const int timeout = static_cast<int>(std::max<uint32_t>(timeout_msec, 50));
-  WinHttpSetTimeouts(session, timeout, timeout, timeout, timeout);
+  const int timeout = static_cast<int>(std::max<uint32_t>(timeout_msec, 1));
+  if (!WinHttpSetTimeouts(session, timeout, timeout, timeout, timeout)) {
+    failure.RecordWinHttp(GetLastError());
+    WinHttpCloseHandle(session);
+    *debug = "winhttp_set_timeout_failed";
+    return false;
+  }
 
   HINTERNET connect = WinHttpConnect(
       session,
@@ -1225,6 +1230,7 @@ bool HttpPostLlamaCompletionBody(
       0);
 
   if (!connect) {
+    failure.RecordWinHttp(GetLastError());
     WinHttpCloseHandle(session);
     *debug = "winhttp_connect_failed";
     return false;
@@ -1240,6 +1246,7 @@ bool HttpPostLlamaCompletionBody(
       0);
 
   if (!request) {
+    failure.RecordWinHttp(GetLastError());
     WinHttpCloseHandle(connect);
     WinHttpCloseHandle(session);
     *debug = "winhttp_open_request_failed";
@@ -1252,6 +1259,7 @@ bool HttpPostLlamaCompletionBody(
   DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
   if (!WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY,
                         &redirect_policy, sizeof(redirect_policy))) {
+    failure.RecordWinHttp(GetLastError());
     WinHttpCloseHandle(request);
     WinHttpCloseHandle(connect);
     WinHttpCloseHandle(session);
@@ -1276,6 +1284,7 @@ bool HttpPostLlamaCompletionBody(
 
   if (!ok) {
     const DWORD err = GetLastError();
+    failure.RecordWinHttp(err);
     WinHttpCloseHandle(request);
     WinHttpCloseHandle(connect);
     WinHttpCloseHandle(session);
@@ -1286,6 +1295,7 @@ bool HttpPostLlamaCompletionBody(
   ok = WinHttpReceiveResponse(request, nullptr);
   if (!ok) {
     const DWORD err = GetLastError();
+    failure.RecordWinHttp(err);
     WinHttpCloseHandle(request);
     WinHttpCloseHandle(connect);
     WinHttpCloseHandle(session);
@@ -1293,24 +1303,30 @@ bool HttpPostLlamaCompletionBody(
     return false;
   }
 
-#if defined(_M_X64) && !defined(_M_ARM64EC)
   DWORD status = 0;
   DWORD status_size = sizeof(status);
-  if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                           nullptr, &status, &status_size, nullptr) || status != 200) {
+  const BOOL queried = WinHttpQueryHeaders(
+      request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+      nullptr, &status, &status_size, nullptr);
+  if (!queried || status != 200) {
+    if (queried) {
+      failure.RecordHttpStatus(status);
+    } else {
+      failure.RecordWinHttp(GetLastError());
+    }
     WinHttpCloseHandle(request);
     WinHttpCloseHandle(connect);
     WinHttpCloseHandle(session);
     *debug = "http_status_" + std::to_string(status);
     return false;
   }
-#endif
   std::string response_body;
 
   while (true) {
     DWORD available = 0;
     if (!WinHttpQueryDataAvailable(request, &available)) {
       const DWORD err = GetLastError();
+      failure.RecordWinHttp(err);
       WinHttpCloseHandle(request);
       WinHttpCloseHandle(connect);
       WinHttpCloseHandle(session);
@@ -1326,6 +1342,7 @@ bool HttpPostLlamaCompletionBody(
     DWORD read = 0;
     if (!WinHttpReadData(request, buffer.data(), available, &read)) {
       const DWORD err = GetLastError();
+      failure.RecordWinHttp(err);
       WinHttpCloseHandle(request);
       WinHttpCloseHandle(connect);
       WinHttpCloseHandle(session);
@@ -1361,7 +1378,8 @@ bool HttpPostCompletion(
     uint32_t timeout_msec,
     uint32_t max_output_chars,
     std::string* value,
-    std::string* debug) {
+    std::string* debug,
+    WindowsHttpFailure& failure, bool readiness_probe = false) {
   value->clear();
   debug->clear();
 
@@ -1408,11 +1426,17 @@ bool HttpPostCompletion(
 
   std::string response_body;
   if (!HttpPostLlamaCompletionBody(options, port, body, timeout_msec,
-                                   &response_body, debug)) {
+                                   &response_body, debug, failure)) {
     return false;
   }
 
   std::string content;
+  if (!readiness_probe &&
+      !::mozc::zenz_scorer::IsCompleteLlamaResponseCpp(response_body,
+                                                       n_predict)) {
+    *debug = "incomplete_completion";
+    return false;
+  }
   if (!ExtractJsonStringField(response_body, "content", &content)) {
     *debug = "content_field_not_found";
     return false;
@@ -1434,7 +1458,8 @@ bool HttpPostCompletion(
 // request as the macOS scorer (llama_http_client.cc BuildJsonBody).
 ::mozc::zenz_scorer::ZenzBatchCompletionResult HttpPostScoringCompletion(
     const Options& options, int port,
-    const ::mozc::zenz_scorer::ZenzBatchCompletionRequest& job) {
+    const ::mozc::zenz_scorer::ZenzBatchCompletionRequest& job,
+    WindowsHttpFailure& failure) {
   ::mozc::zenz_scorer::ZenzBatchCompletionResult result;
   std::string body;
   body += "{";
@@ -1442,7 +1467,9 @@ bool HttpPostCompletion(
   body += JsonEscapeUtf8(job.prompt);
   body += "\",";
   body += "\"n_predict\":";
-  body += std::to_string(std::clamp(job.n_predict, 1, kMaxNPredict));
+  if (job.n_predict <= 0 ||
+      job.n_predict > ::mozc::zenz_scorer::kLlamaContextTokens) return result;
+  body += std::to_string(job.n_predict);
   body += ",";
   body += "\"temperature\":0.0,";
   body += "\"top_k\":1,";
@@ -1460,10 +1487,12 @@ bool HttpPostCompletion(
   std::string response_body;
   std::string debug;
   if (!HttpPostLlamaCompletionBody(options, port, body, job.timeout_msec,
-                                   &response_body, &debug)) {
+                                   &response_body, &debug, failure)) {
     return result;
   }
-  if (!ExtractJsonStringField(response_body, "content", &result.content) ||
+  if (!::mozc::zenz_scorer::IsCompleteLlamaResponseCpp(response_body,
+                                                      job.n_predict) ||
+      !ExtractJsonStringField(response_body, "content", &result.content) ||
       !::mozc::zenz_scorer::ParseZenzCompletionTokenLogprobs(response_body,
                                                              &result.tokens)) {
     result.content.clear();
@@ -1484,29 +1513,49 @@ LlamaHttpCompletionResponse PostLlamaHttpCompletion(
   options.api_key = req.api_key;
   options.n_predict = req.n_predict;
   LlamaHttpCompletionResponse result;
+  WindowsHttpFailure failure;
+  const auto failed = [&]() {
+    if (failure.timed_out()) {
+      result.status = LlamaHttpCompletionStatus::kTimeout;
+      result.debug = "http_timeout";
+    } else if (result.debug.empty()) {
+      result.debug = "http_completion_failed";
+    }
+    return std::move(result);
+  };
   if (!req.draft.empty() || !req.score_jobs.empty()) {
     const bool generate = !req.draft.empty();
     std::string json;
-    if (!HttpPostLlamaCompletionBody(options, req.port,
-            BuildSpecBody(req, JsonEscapeUtf8), req.timeout_msec, &json, &result.debug,
-            generate ? L"/mozlumi/v1/generate" : L"/mozlumi/v1/score") ||
-        !ParseSpecResponseCpp(json, req.score_jobs.size(), &result.value,
-                              &result.scores)) return result;
+    if (!HttpPostLlamaCompletionBody(
+            options, req.port, BuildSpecBody(req, JsonEscapeUtf8),
+            req.timeout_msec, &json, &result.debug, failure,
+            generate ? L"/mozlumi/v1/generate" : L"/mozlumi/v1/score")) {
+      return failed();
+    }
+    if (!ParseSpecResponseCpp(json, req.score_jobs.size(), &result.value,
+                              &result.scores)) {
+      result.debug = "invalid_spec_response";
+      return failed();
+    }
     if (generate) {
       result.value = CleanGeneratedText(result.value, req.max_output_chars);
-      if (result.value.empty()) return result;
+      if (result.value.empty()) {
+        result.debug = "empty_spec_content";
+        return failed();
+      }
     }
     result.debug = generate ? "spec_generate" : "spec_score";
   } else if (!req.grammar.empty()) {
     auto reply = HttpPostScoringCompletion(options, req.port,
-        {req.prompt, req.grammar, req.n_predict, req.timeout_msec});
-    if (!reply.ok) return result;
+        {req.prompt, req.grammar, req.n_predict, req.timeout_msec}, failure);
+    if (!reply.ok) return failed();
     result.value = std::move(reply.content);
     for (const auto& token : reply.tokens)
       result.token_logprobs.push_back({token.bytes, token.logprob});
   } else if (!HttpPostCompletion(options, req.port, req.prompt, req.timeout_msec,
-                                  req.max_output_chars, &result.value, &result.debug)) {
-    return result;
+                                  req.max_output_chars, &result.value, &result.debug,
+                                  failure)) {
+    return failed();
   }
   result.status = LlamaHttpCompletionStatus::kOk;
   return result;
@@ -1619,6 +1668,7 @@ void StartLlamaServerInBackground(const Options& options) {
 
         std::string value;
         std::string local_debug;
+        WindowsHttpFailure failure;
 
         if (HttpPostCompletion(
                 options,
@@ -1627,7 +1677,7 @@ void StartLlamaServerInBackground(const Options& options) {
                 kLlamaReadyProbeHttpTimeoutMsec,
                 8,
                 &value,
-                &local_debug)) {
+                &local_debug, failure, /*readiness_probe=*/true)) {
           const LlamaProcessSnapshot ready_snapshot =
               GetLlamaProcessSnapshot();
           if (ready_snapshot.has_process &&
@@ -1713,16 +1763,12 @@ bool EnsureLlamaServerReadyWithinTimeout(const Options& options,
 
   StartLlamaServerInBackground(options);
 
-  const uint32_t wait_budget_msec =
-      std::max<uint32_t>(
-          std::max<uint32_t>(timeout_msec, 50),
-          kMinLlamaReadyWaitMsec);
-
-  constexpr uint32_t kReadyWaitStepMsec = 25;
-
+  const auto ready_deadline = Clock::now() +
+                              std::chrono::milliseconds(timeout_msec);
+  constexpr auto kReadyWaitStep = std::chrono::milliseconds(25);
   const DWORD start = GetTickCount();
 
-  while (::GetTickCount() - start < wait_budget_msec) {
+  while (Clock::now() < ready_deadline) {
     if (g_llama_server_ready.load()) {
       const int active_port = g_llama_port.load();
       if (active_port > 0) {
@@ -1742,13 +1788,13 @@ bool EnsureLlamaServerReadyWithinTimeout(const Options& options,
       return false;
     }
 
-    std::this_thread::sleep_for(
-        std::chrono::milliseconds(kReadyWaitStepMsec));
+    std::this_thread::sleep_until(
+        std::min(ready_deadline, Clock::now() + kReadyWaitStep));
   }
 
   *debug = "server_loading";
   Debug(L"server ready wait timeout budget_msec=" +
-        std::to_wstring(wait_budget_msec));
+        std::to_wstring(timeout_msec));
   return false;
 }
 
@@ -1778,8 +1824,10 @@ void SendResponse(
     uint32_t status,
     uint32_t latency_msec,
     const std::string& value,
-    const std::string& debug,
-    PipeDeadline deadline) {
+    const std::string& debug) {
+  // A timeout still needs a chance to reach the client. Do not extend the
+  // inference deadline or renew this write budget between header and body.
+  const auto deadline = mozc::zenz_scorer::ResponseDeadline(Clock::now());
   ZenzWireResponseHeader header = {};
   header.magic = kZenzWireMagic;
   header.version = kZenzWireVersion;
@@ -1790,10 +1838,11 @@ void SendResponse(
   header.value_size = static_cast<uint32_t>(value.size());
   header.debug_size = static_cast<uint32_t>(debug.size());
 
-  WriteAll(pipe, &header, sizeof(header), deadline);
+  if (!WriteAll(pipe, &header, sizeof(header), deadline)) return;
 
   if (!value.empty()) {
-    WriteAll(pipe, value.data(), static_cast<uint32_t>(value.size()), deadline);
+    if (!WriteAll(pipe, value.data(), static_cast<uint32_t>(value.size()),
+                  deadline)) return;
   }
 
   if (!debug.empty()) {
@@ -1819,19 +1868,19 @@ void HandleClient(HANDLE pipe, const Options& options, PipeDeadline deadline) {
       request_header.kind != kZenzWireKindRequest) {
 #endif
     SendResponse(pipe, request_header.generation, kZenzWireStatusError, 0, "",
-                 "bad_request_header", deadline);
+                 "bad_request_header");
     return;
   }
 
   if (request_header.prompt_size == 0) {
     SendResponse(pipe, request_header.generation, kZenzWireStatusError, 0, "",
-                 "empty_prompt", deadline);
+                 "empty_prompt");
     return;
   }
 
-  if (request_header.prompt_size > kMaxPromptBytes) {
+  if (request_header.prompt_size > ::mozc::zenz::kZenzMaxPromptBytes) {
     SendResponse(pipe, request_header.generation, kZenzWireStatusError, 0, "",
-                 "prompt_too_large", deadline);
+                 "prompt_too_large");
     return;
   }
 
@@ -1839,7 +1888,7 @@ void HandleClient(HANDLE pipe, const Options& options, PipeDeadline deadline) {
       request_header.timeout_msec == 0
           ? kMaxRequestTimeoutMsec
           : request_header.timeout_msec,
-      50,
+      1,
       kMaxRequestTimeoutMsec);
 
   const uint32_t max_output_chars = std::clamp<uint32_t>(
@@ -1849,19 +1898,19 @@ void HandleClient(HANDLE pipe, const Options& options, PipeDeadline deadline) {
       1,
       kMaxOutputChars);
 
+  deadline = std::min(deadline, Clock::now() +
+                                    std::chrono::milliseconds(timeout_msec));
   std::string prompt(request_header.prompt_size, '\0');
 #if defined(_M_X64) && !defined(_M_ARM64EC)
   mozc::zenz_scorer::PosixZenzRequest extended;
   if (request_header.kind != kZenzWireKindRequest) {
     uint32_t extra = 0;
     extended.spec_score = request_header.kind == mozc::zenz::kZenzWireKindScore;
-    deadline = std::min(deadline, PipeDeadline::clock::now() +
-                                  std::chrono::milliseconds(timeout_msec));
     if (!ReadAll(pipe, &extra, sizeof(extra), deadline) ||
         (extended.spec_score ? extra > mozc::zenz::kZenzMaxRankThreshold
                              : extra == 0 || extra > mozc::zenz::kZenzMaxDraftBytes)) {
       SendResponse(pipe, request_header.generation, kZenzWireStatusError, 0, "",
-                   "bad_extension", deadline);
+                   "bad_extension");
       return;
     }
     if (extended.spec_score) extended.rank_threshold_1e4 = extra;
@@ -1874,7 +1923,7 @@ void HandleClient(HANDLE pipe, const Options& options, PipeDeadline deadline) {
   if (!ReadAll(pipe, prompt.data(), request_header.prompt_size, deadline)) {
 #endif
     SendResponse(pipe, request_header.generation, kZenzWireStatusError, 0, "",
-                 "failed_to_read_prompt", deadline);
+                 "failed_to_read_prompt");
     return;
   }
 
@@ -1883,43 +1932,74 @@ void HandleClient(HANDLE pipe, const Options& options, PipeDeadline deadline) {
 
   std::string debug;
   int port = 0;
-  if (!EnsureLlamaServerReadyWithinTimeout(
-          options, timeout_msec, &port, &debug)) {
-    const DWORD latency = GetTickCount() - start;
+  const auto timeout = [&] {
     SendResponse(pipe, request_header.generation, kZenzWireStatusTimeout,
-                 latency, "", debug, deadline);
+                 GetTickCount() - start, "", "request_timeout");
+  };
+  const uint32_t wait = RemainingMsec(deadline);
+  if (wait == 0 ||
+      !EnsureLlamaServerReadyWithinTimeout(options, wait, &port, &debug)) {
+    timeout();
     return;
   }
+  const uint32_t remaining = RemainingMsec(deadline);
+  if (remaining == 0) {
+    timeout();
+    return;
+  }
+  const auto restart_if_exited = [&] {
+    const auto snapshot = GetLlamaProcessSnapshot();
+    if (snapshot.has_process && snapshot.running) return;
+    LogLlamaProcessExit(L"llama-server exited during completion", 0, port,
+                        snapshot, GetTickCount() - start);
+    CleanupLlamaProcess(snapshot.wait_error != ERROR_SUCCESS);
+    ResetLlamaReadyState();
+    StartLlamaServerInBackground(options);
+  };
 
 #if defined(_M_X64) && !defined(_M_ARM64EC)
   if (request_header.kind != kZenzWireKindRequest) {
     extended.prompt = std::move(prompt);
     extended.generation = request_header.generation;
     extended.max_output_chars = max_output_chars;
-    extended.timeout_msec = RemainingMsec(deadline);
+    extended.timeout_msec = remaining;
     auto backend = mozc::zenz_scorer::CreateLlamaHttpBackend(
         {port, options.api_key, options.n_predict});
     auto result = backend(extended);
+    // Failed jobs can also arrive in a successful, partially scored batch.
+    if (extended.spec_score || result.status != kZenzWireStatusOk) {
+      restart_if_exited();
+    }
+    if (Clock::now() >= deadline) {
+      timeout();
+      return;
+    }
     SendResponse(pipe, extended.generation, result.status, GetTickCount() - start,
-                 result.value, result.debug, deadline);
+                 result.value, result.debug);
     return;
   }
 #endif
 
   // Mozlumi: a typo batch (the AI rank, its checks and the Zenz typo choice)
   // is scored job by job, as on macOS (llama_backend.cc RunTypoBatch).
+  WindowsHttpFailure failure;
   std::string batch_prefix;
   std::vector<std::string> batch_jobs;
   if (::mozc::zenz::DecodeZenzTypoBatchPrompt(prompt, &batch_prefix,
                                               &batch_jobs)) {
     size_t succeeded = 0;
     const std::string batch_value = ::mozc::zenz_scorer::RunZenzTypoBatch(
-        batch_prefix, batch_jobs, timeout_msec, options.n_predict,
+        batch_prefix, batch_jobs, remaining, options.n_predict,
         [&](const ::mozc::zenz_scorer::ZenzBatchCompletionRequest& job) {
-          return HttpPostScoringCompletion(options, port, job);
+          return HttpPostScoringCompletion(options, port, job, failure);
         },
         &succeeded);
     const DWORD latency = GetTickCount() - start;
+    if (succeeded < batch_jobs.size()) restart_if_exited();
+    if ((!succeeded && failure.timed_out()) || Clock::now() >= deadline) {
+      timeout();
+      return;
+    }
     const std::string batch_debug = "typo_batch_" +
                                     std::to_string(succeeded) + "_of_" +
                                     std::to_string(batch_jobs.size());
@@ -1929,38 +2009,24 @@ void HandleClient(HANDLE pipe, const Options& options, PipeDeadline deadline) {
           std::to_wstring(batch_jobs.size()) + L" ok=" +
           std::to_wstring(succeeded));
     SendResponse(pipe, request_header.generation, kZenzWireStatusOk, latency,
-                 batch_value, batch_debug, deadline);
+                 batch_value, batch_debug);
     return;
   }
 
   std::string value;
-  if (!HttpPostCompletion(
-          options,
-          port,
-          prompt,
-          timeout_msec,
-          max_output_chars,
-          &value,
-          &debug)) {
-    const LlamaProcessSnapshot snapshot = GetLlamaProcessSnapshot();
-    if (!snapshot.has_process || !snapshot.running) {
-      LogLlamaProcessExit(
-          L"llama-server exited during completion",
-          /*attempt=*/0,
-          port,
-          snapshot,
-          ::GetTickCount() - start);
-      CleanupLlamaProcess(
-          /*terminate_running_process=*/
-          snapshot.wait_error != ERROR_SUCCESS);
-      ResetLlamaReadyState();
-      StartLlamaServerInBackground(options);
-      debug = "server_exited";
+  if (!HttpPostCompletion(options, port, prompt, remaining, max_output_chars,
+                          &value, &debug, failure)) {
+    restart_if_exited();
+    if (failure.timed_out() || Clock::now() >= deadline) {
+      timeout();
+      return;
     }
-
-    const DWORD latency = GetTickCount() - start;
-    SendResponse(pipe, request_header.generation, kZenzWireStatusError, latency,
-                 "", debug, deadline);
+    SendResponse(pipe, request_header.generation, kZenzWireStatusError,
+                 GetTickCount() - start, "", debug);
+    return;
+  }
+  if (Clock::now() >= deadline) {
+    timeout();
     return;
   }
 
@@ -1971,7 +2037,7 @@ void HandleClient(HANDLE pipe, const Options& options, PipeDeadline deadline) {
         L" " + RedactedUtf8Bytes(L"value", value));
 
   SendResponse(pipe, request_header.generation, kZenzWireStatusOk, latency,
-               value, debug, deadline);
+               value, debug);
 }
 
 int RunServer(const Options& options) {
@@ -2046,7 +2112,7 @@ int RunServer(const Options& options) {
       continue;
     }
 
-    // Connect/read/write are overlapped and use an absolute deadline.  Keep the
+    // Connect/read/write use separate absolute deadlines. Keep the
     // watchdog only around FlushFileBuffers, the remaining synchronous pipe
     // operation, so it cannot accidentally cancel unrelated backend I/O.
     const PipeDeadline io_deadline =

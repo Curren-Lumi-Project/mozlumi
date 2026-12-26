@@ -1,6 +1,7 @@
 #include "session/zenz_typo_decision.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <utility>
@@ -38,6 +39,8 @@ std::vector<ZenzTypoChoice> DecideZenzTypoChoices(
 
   struct Ranked {
     double rank;
+    double gain;
+    size_t trace_end;
     ZenzTypoChoice choice;
   };
   std::vector<Ranked> ranked;
@@ -62,8 +65,9 @@ std::vector<ZenzTypoChoice> DecideZenzTypoChoices(
     const double rank = gain - fix.typo_cost;
     if (fix.offered) {
       if (gain > options.keep_margin) {
-        ranked.push_back({rank, {fix.key, fix.mozc_value, fix.edit, false}});
         note(fix, gain, 'K');
+        ranked.push_back({rank, gain, trace ? trace->size() : 0,
+                          {fix.key, fix.mozc_value, fix.edit, false}});
       } else {
         note(fix, gain, 'D');
       }
@@ -73,8 +77,9 @@ std::vector<ZenzTypoChoice> DecideZenzTypoChoices(
       const std::string& value =
           fix.zenz_value.empty() ? fix.mozc_value : fix.zenz_value;
       if (!value.empty()) {
-        ranked.push_back({rank, {fix.key, value, fix.edit, true}});
         note(fix, gain, 'A');
+        ranked.push_back({rank, gain, trace ? trace->size() : 0,
+                          {fix.key, value, fix.edit, true}});
         continue;
       }
     }
@@ -86,6 +91,12 @@ std::vector<ZenzTypoChoice> DecideZenzTypoChoices(
                    });
   for (Ranked& r : ranked) {
     if (choices.size() >= options.max_choices) break;
+    // Rank includes the typo cost. The promotion threshold uses raw gain.
+    if (choices.empty() && options.can_promote && std::isfinite(r.gain) &&
+        r.gain > options.promote_margin) {
+      r.choice.promote = true;
+      if (trace) trace->insert(r.trace_end, 1, '!');
+    }
     choices.push_back(std::move(r.choice));
   }
   for (ZenzTypoChoice& c : unscored_offers) {

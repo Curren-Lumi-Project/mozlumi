@@ -96,8 +96,7 @@ ZenzTypoBatchResult ScoreByGrammar(const LlamaBackendOptions& options,
   LlamaHttpCompletionRequest completion_request;
   completion_request.port = options.port;
   completion_request.api_key = options.api_key;
-  completion_request.n_predict =
-      std::min(256, options.n_predict + Utf8Chars(f));
+  completion_request.n_predict = options.n_predict + Utf8Chars(f);
   completion_request.timeout_msec = remaining;
   completion_request.max_output_chars = 256;
   completion_request.prompt = job.prompt;
@@ -160,7 +159,7 @@ PosixZenzResponse RunTypoBatch(const LlamaBackendOptions& options,
   }
   std::vector<ZenzTypoBatchResult> results;
   bool rechecked = false;
-  while (request.spec_score && options.n_predict == 64 &&
+  while (request.spec_score && options.n_predict == 128 &&
          results.size() < jobs.size()) {
     LlamaHttpCompletionRequest http;
     http.timeout_msec = SpecBudget(RemainingMsec(deadline));
@@ -229,8 +228,8 @@ PosixZenzBackend CreateLlamaHttpBackend(LlamaBackendOptions options) {
       return error;
     }
     const uint32_t attempt = SpecBudget(request.timeout_msec);
-    if (attempt && !request.draft.empty() && options.n_predict == 64 &&
-        request.max_output_chars >= 64) {
+    if (attempt && !request.draft.empty() && options.n_predict == 128 &&
+        request.max_output_chars >= 128) {
       const auto deadline =
           Clock::now() + std::chrono::milliseconds(request.timeout_msec);
       completion_request.draft = request.draft;

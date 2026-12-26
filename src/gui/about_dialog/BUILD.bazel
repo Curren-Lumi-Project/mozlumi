@@ -27,7 +27,7 @@
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-load("//:build_defs.bzl", "mozc_select")
+load("//:build_defs.bzl", "mozc_cc_library", "mozc_cc_test", "mozc_select")
 load(
     "//bazel:qt.bzl",
     "mozc_cc_qt_binary",
@@ -66,6 +66,29 @@ mozc_qt_rcc(
     qrc_name = "qrc_about_dialog",
 )
 
+mozc_cc_library(
+    name = "model_info",
+    srcs = ["model_info.cc"],
+    hdrs = ["model_info.h"],
+    deps = [
+        "//base:file_util",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_test(
+    name = "model_info_test",
+    size = "small",
+    srcs = ["model_info_test.cc"],
+    deps = [
+        ":model_info",
+        "//base:file_util",
+        "//base/file:temp_dir",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+    ],
+)
+
 mozc_cc_qt_library(
     name = "about_dialog",
     srcs = [
@@ -79,6 +102,7 @@ mozc_cc_qt_library(
         ":uic_about_dialog",
     ],
     deps = [
+        ":model_info",
         "//base:file_util",
         "//base:process",
         "//base:run_level",
@@ -113,5 +137,11 @@ mozc_cc_qt_binary(
 mozc_macos_qt_application(
     name = "about_dialog_macos",
     bundle_name = "AboutDialog",
+    # Otherwise the bundle advertises only its Japanese development region
+    # and Qt selects Japanese even when macOS requests English.
+    strings = [
+        "en.lproj/InfoPlist.strings",
+        "ja.lproj/InfoPlist.strings",
+    ],
     deps = [":about_dialog_main_lib"],
 )

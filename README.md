@@ -129,7 +129,7 @@ Mozc・Mozkey と同じく 3-Clause BSD License です（サードパーティ�
 
 - [Mozc](https://github.com/google/mozc) — Google
 - [Mozkey](https://github.com/koyasi777/mozkey) — koyasi777
-- AI のモデル [zenz-v3.2-small-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf) — Miwa-Keita（CC BY-SA 4.0）
+- AI のモデル [Curren v2 small](https://huggingface.co/Curren-Lumi-Project/curren-v2-small-gguf) — Miwa-Keita の [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small) を Curren Lumi Project が再学習（CC BY-SA 4.0）
 
 ---
 
@@ -254,4 +254,4 @@ The deb is built in a Debian 13 container and checked in another one. See [tools
 
 - [Mozc](https://github.com/google/mozc) — Google
 - [Mozkey](https://github.com/koyasi777/mozkey) — koyasi777
-- AI model [zenz-v3.2-small-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf) — Miwa-Keita (CC BY-SA 4.0)
+- AI model [Curren v2 small](https://huggingface.co/Curren-Lumi-Project/curren-v2-small-gguf) — fine-tuned by Curren Lumi Project from Miwa-Keita’s [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small) (CC BY-SA 4.0)

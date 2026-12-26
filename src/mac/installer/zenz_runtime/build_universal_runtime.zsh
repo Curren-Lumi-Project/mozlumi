@@ -12,16 +12,15 @@ PATCH_SHA256="6db5c11b2da8415d6b37200ec6aa4f3fdcdde8efb1e7a71375fe331a7b0e829a"
 PATCHED_SOURCE_SHA256="3a65249edbcaf4a21742e44f89a2be810a75e53c892bb5905e1a5dc71227184d"
 DUAL_LIVENESS_PATCH_SHA256="3267e978f61456c32dfb83b15bf0f3a75393c5f98c946ee7a2846f7121b36dda"
 DUAL_LIVENESS_MAIN_SHA256="2197ffc83775b865b97b35528a99f1daa692cf25eb4e952509e46e2cfebbf976"
-SPEC_PATCH_SHA256="3b730c0b3780b9bd30dcd2a4d1a21e7a27086981c18bfa0f2ee956ad6072e134"
+SPEC_PATCH_SHA256="ac3d19ce788238c440583a1c415443612489d8d4c0d8198a78f40d334462c340"
 SPEC_SERVER_SHA256="28c166813ca2f5becc4f60da2da4bd556bcb1c732c0eed0b707e5c20f91d0f53"
-SPEC_HEADER_SHA256="09ec969982240d0d2d1c03887b9c1452a461c4ca09f7428efdb8f332d4aca7b9"
+SPEC_HEADER_SHA256="1e29232715d2526568129f4ed3ec348d347baab870605bd64b3060a29d050a65"
 
-MODEL_REPOSITORY="Miwa-Keita/zenz-v3.2-small-gguf"
-MODEL_REVISION="c67e03e07d215c869f591b274c1631170d3e11fe"
-MODEL_REMOTE_FILE="ggml-model-Q5_K_M.gguf"
-MODEL_OUTPUT_FILE="zenz-v3.2-small-Q5_K_M.gguf"
-MODEL_SHA256="29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673"
-MODEL_URL="https://huggingface.co/${MODEL_REPOSITORY}/resolve/${MODEL_REVISION}/${MODEL_REMOTE_FILE}?download=true"
+MODEL_REPOSITORY="Curren-Lumi-Project/curren-v2-small-gguf"
+MODEL_REVISION="62e0800b3dedc1ae994aadb732485cf2139a3005"
+MODEL_REMOTE_FILE="curren-v2-small-Q5_K_M.gguf"
+MODEL_OUTPUT_FILE="curren-v2-small-Q5_K_M.gguf"
+MODEL_SHA256="6623907a50ffabeae15d48da73dbbc2919c0cdb0ebc537b0f02298195c13f5e7"
 
 MINIMUM_MACOS="12.0"
 CONTRACT_FORMAT="mozkey-macos-zenz-runtime-v1"
@@ -114,7 +113,6 @@ if [[ -z "$output_root" ]]; then
   print -u2 -- "  $0 /path/to/output-runtime"
   print -u2 -- ""
   print -u2 -- "Optional:"
-  print -u2 -- "  MOZKEY_ZENZ_MODEL_SOURCE=/path/to/zenz-v3.2-small-Q5_K_M.gguf"
   exit 2
 fi
 
@@ -450,29 +448,8 @@ echo "Universal unsigned SHA256 = $universal_sha"
 echo
 echo "===== ACQUIRE PINNED MODEL ====="
 
-if [[ -n "${MOZKEY_ZENZ_MODEL_SOURCE:-}" ]]; then
-  model_source="${MOZKEY_ZENZ_MODEL_SOURCE:A}"
-
-  [[ -f "$model_source" ]] ||
-    die "MOZKEY_ZENZ_MODEL_SOURCE does not exist: $model_source"
-
-  /usr/bin/install \
-    -m 0644 \
-    "$model_source" \
-    "$output_model"
-
-  echo "Model source = local verified source"
-else
-  /usr/bin/curl \
-    --fail \
-    --location \
-    --retry 3 \
-    --retry-delay 2 \
-    --output "$output_model" \
-    "$MODEL_URL"
-
-  echo "Model source = pinned remote revision"
-fi
+python3 "$script_dir/../../../../tools/zenz_runtime/fetch_model.py" --directory "$models" ||
+  die "Failed to acquire locked Curren model"
 
 actual_model_sha="$(sha256_file "$output_model")"
 

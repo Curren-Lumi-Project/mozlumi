@@ -66,7 +66,7 @@ new file mode 100644
 +namespace mozlumi_v1 {
 +using clock_type = std::chrono::steady_clock;
 +using tokens = std::vector<llama_token>;
-+constexpr int capacity = 256;
++constexpr int capacity = 512;
 +struct failure {
 +    int status;
 +    const char * reason;
@@ -228,7 +228,7 @@ new file mode 100644
 +        const int nd = (int)draft.size();
 +        const int chars = (int)std::count_if(in.text.begin(), in.text.end(),
 +            [](unsigned char c) { return (c & 0xc0) != 0x80; });
-+        const int max_out = 64 + (in.score ? chars : 0);
++        const int max_out = 128 + (in.score ? chars : 0);
 +        fits(nd <= max_out && np+std::max(nd, max_out) <= capacity);
 +
 +        std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> grammar(nullptr, llama_sampler_free);
@@ -340,7 +340,7 @@ new file mode 100644
 +            std::unique_lock<std::mutex> lock(gate, std::try_to_lock);
 +            if (!lock.owns_lock()) throw failure{429, "busy"};
 +            if (!ctx || closing.load()) throw failure{503, "unavailable"};
-+            fits(req.body.size() <= 32768);
++            fits(req.body.size() <= 65536);
 +            // Requests are flat or an object with a single array of objects.
 +            bool quoted = false, escaped = false;
 +            int depth = 0;

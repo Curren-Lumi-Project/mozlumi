@@ -38,12 +38,12 @@ constexpr uint32_t kMinTimeoutMsec = 50;
 constexpr uint32_t kMaxTimeoutMsec = 30000;
 constexpr uint32_t kDefaultMaxOutputChars = 256;
 constexpr uint32_t kMaxOutputChars = 256;
-constexpr int kDefaultNPredict = 64;
+constexpr int kDefaultNPredict = 128;
 constexpr int kMaxNPredict = 256;
 constexpr size_t kMaxPromptBytes = 8192;
 constexpr size_t kMaxApiKeyBytes = 256;
 constexpr size_t kMaxHttpHeaderBytes = 16 * 1024;
-constexpr size_t kMaxHttpResponseBytes = 64 * 1024;
+constexpr size_t kMaxHttpResponseBytes = 256 * 1024;
 
 using Clock = std::chrono::steady_clock;
 using Deadline = Clock::time_point;
@@ -795,9 +795,16 @@ LlamaHttpCompletionResponse PostLlamaHttpCompletion(
   const int configured_n_predict = std::clamp(
       request.n_predict <= 0 ? kDefaultNPredict : request.n_predict, 4,
       kMaxNPredict);
-  const int n_predict = std::max(
-      4, std::min(configured_n_predict,
-                  static_cast<int>(max_output_chars)));
+  // The forced prefix is additional to the continuation budget. It does
+  // not count against the character limit for a generated conversion.
+  const int n_predict =
+      request.grammar.empty()
+          ? std::min(configured_n_predict,
+                     std::max(4, static_cast<int>(max_output_chars)))
+          : request.n_predict;
+  if (n_predict <= 0 || n_predict > kLlamaContextTokens) {
+    return Error("invalid_output_budget");
+  }
 
   const Deadline deadline =
       Clock::now() + std::chrono::milliseconds(timeout_msec);
@@ -961,6 +968,9 @@ LlamaHttpCompletionResponse PostLlamaHttpCompletion(
       response.debug = "spec_score";
       return response;
     }
+  } else if (!request.readiness_probe &&
+             !IsCompleteLlamaResponse(response_body, n_predict)) {
+    return Error("incomplete_completion");
   } else if (!ExtractJsonStringField(response_body, "content", &content)) {
     return Error("content_field_not_found");
   }

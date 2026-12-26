@@ -1,10 +1,13 @@
 name: Mozlumi Windows x64 spec runtime
 on:
+  workflow_dispatch:
   push:
-    branches: [feat/v1.4.0]
+    branches: [feat/v1.4.0, feat/curren-v1]
     paths:
       - .github/workflows/mozlumi-windows-runtime.yml
       - tools/zenz_runtime/build_x64.py
+      - tools/zenz_runtime/fetch_model.py
+      - tools/zenz_runtime/runtime_lock.py
       - src/mac/installer/zenz_runtime/patches/*.patch
       - src/zenz_runtime/llama_runtime.lock.json
 permissions:

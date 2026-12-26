@@ -172,6 +172,37 @@ std::string StrayRomajiLetters(absl::string_view preedit) {
   return letters;
 }
 
+bool HasExpandedLatinWord(absl::string_view key, absl::string_view value) {
+  if (!HasLatinAfterAlphabetWords(key)) return false;
+  // A letter left in the reading can be full width. Only an ASCII word in
+  // the conversion is evidence of dictionary expansion.
+  size_t longest = 0;
+  size_t run = 0;
+  const auto reading = DecodeUtf8(key);
+  const size_t prefix = AlphabetWordPrefixLength(key);
+  for (size_t i = prefix; i < reading.size(); ++i) {
+    run = IsLatin(reading[i]) ? run + 1 : 0;
+    longest = std::max(longest, run);
+  }
+  run = 0;
+  const auto surface = DecodeUtf8(value);
+  // Ignore an intentional alphabet prefix only if it was actually preserved.
+  const auto fold = [](char32_t cp) {
+    return IsLatin(cp) && cp >= U'Ａ' ? cp - (U'Ａ' - U'A') : cp;
+  };
+  const bool kept =
+      prefix <= surface.size() &&
+      std::equal(reading.begin(), reading.begin() + prefix, surface.begin(),
+                 [&](char32_t a, char32_t b) { return fold(a) == fold(b); });
+  for (size_t i = kept ? prefix : 0; i < surface.size(); ++i) {
+    const char32_t c = surface[i];
+    const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    run = letter ? run + 1 : 0;
+    if (run > longest) return true;
+  }
+  return false;
+}
+
 bool HasStrayRomaji(absl::string_view preedit) {
   // Mozlumi (Build 94): only what follows the last word typed in the
   // alphabet on purpose ("まあChiFiしじょう…もあrだろう"). Until Build 93, a

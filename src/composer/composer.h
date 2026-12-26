@@ -203,6 +203,7 @@ class Composer final {
   // Check the preedit string is empty or not.
   bool Empty() const;
 
+  const Table& GetTable() const { return *table_; }
   void SetTable(std::shared_ptr<const Table> table);
 
   void SetRequest(std::shared_ptr<const commands::Request> request);
@@ -335,6 +336,19 @@ class Composer final {
   // composed string.  For example, when [さ|sa][し|shi][み|mi] is the
   // composition, GetRawSubString(0, 2) returns "sashi".
   std::string GetRawSubString(size_t position, size_t size) const;
+
+  // Boundaries between composition chunks, including the start and end.
+  // Count voiced half-width kana as one character and fix the final
+  // pending input as on Space.
+  struct ConversionBoundary {
+    size_t reading;
+    size_t raw;
+  };
+  std::vector<ConversionBoundary> GetConversionBoundaries() const;
+
+  // The part that cannot be changed by appending more romaji. Exclude
+  // pending chunks, e.g. an n that a following vowel may change.
+  std::string GetFixedConversionPrefix(size_t* raw_length = nullptr) const;
 
   // Generate transliterations.
   void GetTransliterations(transliteration::Transliterations* t13ns) const;

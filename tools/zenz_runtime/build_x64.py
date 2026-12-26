@@ -10,7 +10,10 @@ import socket
 import subprocess as sp
 import time
 
-lock = json.loads(Path("src/zenz_runtime/llama_runtime.lock.json").read_text())
+from fetch_model import fetch
+from runtime_lock import ROOT, read_lock
+
+lock = read_lock(ROOT)
 w = lock["windows"]
 up = w["upstream"]
 root = Path(os.environ["RUNNER_TEMP"]) / "llama"
@@ -47,6 +50,7 @@ for name, key in [("src/llama-vocab.cpp", "patched_vocab_sha256"),
                   ("tools/server/server-mozlumi.h", "spec_header_sha256")]:
     pin((root / name).read_bytes(), lock["macos"][key])
 model = Path(lock["model"]["windows_file"]).resolve()
+fetch(lock["model"], model)
 pin(model.read_bytes(), lock["model"]["sha256"])
 old = Path(w["x64"]["path"]).resolve()
 pin(old.read_bytes(), w["x64"]["sha256"])

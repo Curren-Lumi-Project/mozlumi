@@ -23,3 +23,14 @@ genrule(
     target_compatible_with = ["@platforms//os:macos"],
     visibility = ["//mac/installer/zenz_runtime:__pkg__"],
 )
+
+# Verify even when a previously staged file is used to build the app.
+genrule(
+    name = "model_checked",
+    srcs = ["//mac/installer/zenz_runtime:models/curren-v2-small-Q5_K_M.gguf"],
+    outs = ["models/curren-v2-small-Q5_K_M.gguf"],
+    cmd = "echo '6623907a50ffabeae15d48da73dbbc2919c0cdb0ebc537b0f02298195c13f5e7  $<' | /usr/bin/shasum -a 256 -c - && /bin/cp $< $@",
+    tags = ["manual", "no-remote"],
+    target_compatible_with = ["@platforms//os:macos"],
+    visibility = ["//mac/installer/zenz_runtime:__pkg__"],
+)

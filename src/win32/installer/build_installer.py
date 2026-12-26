@@ -31,6 +31,8 @@
 """Runs wix.exe to build the installer."""
 
 import argparse
+import hashlib
+import json
 import os
 import pathlib
 import subprocess
@@ -152,6 +154,13 @@ def run_wix4(args) -> None:
   mozlumi_update_script = pathlib.Path(args.mozlumi_update_script).resolve()
   zenz_llama_server = pathlib.Path(args.zenz_llama_server).resolve()
   zenz_model = pathlib.Path(args.zenz_model).resolve()
+  # Also verify direct Bazel invocations, including changes after staging.
+  pin = json.loads(pathlib.Path(args.runtime_lock).read_text(
+      encoding='utf-8-sig'))['model']
+  if (zenz_model.name != pin['file'] or
+      zenz_model.stat().st_size != pin['size'] or
+      hashlib.sha256(zenz_model.read_bytes()).hexdigest() != pin['sha256'].lower()):
+    raise ValueError('Bundled model does not match llama_runtime.lock.json')
 
   wix_path = pathlib.Path(args.wix_path).resolve()
 
@@ -243,6 +252,7 @@ def main():
   parser.add_argument('--zenz_scorer', type=str)
   parser.add_argument('--zenz_llama_server', type=str)
   parser.add_argument('--zenz_model', type=str)
+  parser.add_argument('--runtime_lock', type=str, required=True)
   parser.add_argument('--icon_path', type=str)
   parser.add_argument('--credit_file', type=str)
   parser.add_argument('--qt_core_dll', type=str)

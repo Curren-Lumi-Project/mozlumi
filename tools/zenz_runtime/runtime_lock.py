@@ -60,8 +60,15 @@ def read_lock(root: pathlib.Path) -> dict:
                 "patch path outside allowlist")
     model = data["model"]
     require(bool(SHA.fullmatch(model["sha256"])), "model hash invalid")
-    require(model["windows_file"].startswith("src/win32/installer/zenz_runtime/models/"),
+    require(bool(re.fullmatch(r"[\w-]+/[\w.-]+", model["repository"], re.ASCII))
+            and model["repository"].split("/")[1] not in (".", ".."),
+            "invalid model repository")
+    for field in ("remote_file", "file"):
+        require(bool(re.fullmatch(r"[\w-][\w.-]*\.gguf", model[field], re.ASCII)),
+                "invalid model filename")
+    require(model["windows_file"] == "src/win32/installer/zenz_runtime/models/" + model["file"],
             "model path outside allowlist")
+    require(type(model["size"]) is int and model["size"] > 0, "invalid model size")
     require(bool(COMMIT.fullmatch(model["revision"])), "model revision invalid")
     for arch, machine in (("x64", "0x8664"), ("arm64", "0xAA64")):
         asset = data["windows"][arch]
@@ -102,16 +109,28 @@ def pe_machine(path: pathlib.Path) -> str:
         return f"0x{struct.unpack('<H', f.read(2))[0]:04X}"
 
 
+def verify_model(path: pathlib.Path, model: dict) -> None:
+    require(path.is_file() and not path.is_symlink(), "missing or linked model file")
+    require(path.stat().st_size == model["size"], "model size mismatch")
+    require(sha256_file(path).upper() == model["sha256"].upper(), "model SHA256 mismatch")
+
+
 def validate_assets(root: pathlib.Path, data: dict) -> list[str]:
     out = []
     for key, asset in (("tokenizer", data["patches"]["tokenizer"]),
                        ("dual_liveness", data["patches"]["dual_liveness"]),
-                       ("spec_v1", data["patches"]["spec_v1"]),
-                       ("model", {"file": data["model"]["windows_file"],
-                                  "sha256": data["model"]["sha256"]})):
+                       ("spec_v1", data["patches"]["spec_v1"])):
         h = sha256_file(root / asset["file"])
         require(h == asset["sha256"].upper(), f"{key} SHA256 mismatch: {h}")
         out.append(f"{key}: {h}")
+    # GGUFs are build inputs downloaded on demand, not Git assets.
+    model = data["model"]
+    staged = root / model["windows_file"]
+    if staged.exists() or staged.is_symlink():
+        verify_model(staged, model)
+        out.append("model: " + model["sha256"])
+    else:
+        out.append("model pin only (download required before packaging)")
     for arch in ("x64", "arm64"):
         a = data["windows"][arch]
         path = root / a["path"]

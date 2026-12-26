@@ -80,7 +80,7 @@ jobs:
 
           test -f "$RUNTIME/llama-server"
           test -f "$RUNTIME/BUILD-CONTRACT.txt"
-          test -f "$RUNTIME/models/zenz-v3.2-small-Q5_K_M.gguf"
+          test -f "$RUNTIME/models/curren-v2-small-Q5_K_M.gguf"
 
           python3 - "$RUNTIME/BUILD-CONTRACT.txt" <<'PYTHON'
           import json, pathlib, sys
@@ -102,7 +102,7 @@ jobs:
           /usr/bin/shasum -a 256 \
             "$RUNTIME/llama-server" \
             "$RUNTIME/BUILD-CONTRACT.txt" \
-            "$RUNTIME/models/zenz-v3.2-small-Q5_K_M.gguf"
+            "$RUNTIME/models/curren-v2-small-Q5_K_M.gguf"
 
       - name: Stage formal runtime
         shell: /bin/zsh {0}
@@ -117,7 +117,7 @@ jobs:
           test -f src/mac/installer/zenz_runtime/llama-server
           test -f src/mac/installer/zenz_runtime/BUILD-CONTRACT.txt
           test -f \
-            src/mac/installer/zenz_runtime/models/zenz-v3.2-small-Q5_K_M.gguf
+            src/mac/installer/zenz_runtime/models/curren-v2-small-Q5_K_M.gguf
 
       - name: Build exact formal Universal Zenz PKG
         working-directory: ./src

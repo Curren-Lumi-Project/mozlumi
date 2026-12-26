@@ -222,6 +222,9 @@ TEST(ZenzNamedPipeClientTest, ImmediateFullResponseSucceeds) {
 #if defined(_M_X64) && !defined(_M_ARM64EC)
 TEST(ZenzNamedPipeClientTest, ExtensionsAndAuthenticatedLegacyRetry) {
   for (bool score : {false, true}) {
+    // A scoring batch can exceed the old 8 KiB limit. Preserve it also
+    // when retrying over the original protocol.
+    const std::string payload = score ? std::string(9000, 'x') : "prompt-data";
     const TestPipeName name = MakeTestPipeName();
     HANDLE server = CreateServerPipe(name.wide);
     ASSERT_NE(server, INVALID_HANDLE_VALUE);
@@ -239,7 +242,7 @@ TEST(ZenzNamedPipeClientTest, ExtensionsAndAuthenticatedLegacyRetry) {
         }
         std::string prompt(header.prompt_size, '\0');
         ASSERT_TRUE(ReadExact(server, prompt.data(), header.prompt_size));
-        EXPECT_EQ(prompt, "prompt-data");
+        EXPECT_EQ(prompt, payload);
         if (!pass && !score) {
           std::string draft(5, '\0');
           ASSERT_TRUE(ReadExact(server, draft.data(), 5));
@@ -260,6 +263,7 @@ TEST(ZenzNamedPipeClientTest, ExtensionsAndAuthenticatedLegacyRetry) {
       }
     });
     auto request = MakeRequest(name, 124);
+    request.prompt = payload;
     request.use_spec_score = score;
     request.use_spec_draft = !score;
     request.rank_threshold_1e4 = 15000;
@@ -523,7 +527,7 @@ TEST(ZenzNamedPipeClientTest, ExternalProcessSpoofRejectedBeforeAnyBytes) {
 
 TEST(ZenzNamedPipeClientTest, OversizedPromptIsRejectedBeforePipeOpen) {
   ZenzLiveRequest request = MakeRequest(MakeTestPipeName(), 77);
-  request.prompt.assign(8193, 'x');
+  request.prompt.assign(zenz::kZenzMaxPromptBytes + 1, 'x');
 
   ZenzNamedPipeClient client(500);
   const ZenzLiveResponse response = client.Convert(request);

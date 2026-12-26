@@ -151,6 +151,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ""
         run: |
+          python ../tools/zenz_runtime/fetch_model.py || exit /b 1
           bazelisk build --config release_build package
 
       - name: upload Mozc64_x64.msi
@@ -266,6 +267,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ""
         run: |
+          python ../tools/zenz_runtime/fetch_model.py || exit /b 1
           bazelisk build --config release_build --config win_universal_installer package
 
       - name: upload Mozc64_universal.msi
@@ -381,6 +383,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ""
         run: |
+          python ../tools/zenz_runtime/fetch_model.py || exit /b 1
           bazelisk build package --config release_build
 
       - name: upload Mozc64_arm64.msi
@@ -499,6 +502,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ""
         run: |
+          python ../tools/zenz_runtime/fetch_model.py || exit /b 1
           bazelisk build package --config release_build --platforms=//:windows-arm64
 
       - name: Verify x64-host current ARM64 parity MSI before baseline checkout
@@ -698,7 +702,7 @@ jobs:
         shell: pwsh
         env:
           EXPECTED_LLAMA_SHA256: 6BDE0FAF466261C8233298ECB2BDF01A78AAEBE9729C03BA4EA95F045F772737
-          EXPECTED_MODEL_SHA256: 29C223D4C23327B80FD13EBB5AB2555057A46317997D5DA391584FFBEF0DB673
+          EXPECTED_MODEL_SHA256: 6623907A50FFABEAE15D48DA73DBBC2919C0CDB0EBC537B0F02298195C13F5E7
         run: |
           Set-StrictMode -Version Latest
           $ErrorActionPreference = "Stop"
@@ -1063,7 +1067,7 @@ jobs:
             foreach ($candidate in $installCandidates) {
               $llamaCandidate = Join-Path $candidate "llama-server.exe"
               $scorerCandidate = Join-Path $candidate "mozc_zenz_scorer.exe"
-              $modelCandidate = Join-Path $candidate "models\zenz-v3.2-small-Q5_K_M.gguf"
+              $modelCandidate = Join-Path $candidate "models\curren-v2-small-Q5_K_M.gguf"
 
               $row = [pscustomobject]@{
                 Directory = $candidate
@@ -1112,7 +1116,7 @@ jobs:
 
             $llama = Join-Path $installDir "llama-server.exe"
             $scorer = Join-Path $installDir "mozc_zenz_scorer.exe"
-            $model = Join-Path $installDir "models\zenz-v3.2-small-Q5_K_M.gguf"
+            $model = Join-Path $installDir "models\curren-v2-small-Q5_K_M.gguf"
 
             foreach ($path in @($llama, $scorer, $model)) {
               if (-not (Test-Path $path -PathType Leaf)) {
@@ -1640,7 +1644,7 @@ jobs:
                 foreach ($zenzPath in @(
                   (Join-Path $installDir "llama-server.exe"),
                   (Join-Path $installDir "mozc_zenz_scorer.exe"),
-                  (Join-Path $installDir "models\zenz-v3.2-small-Q5_K_M.gguf")
+                  (Join-Path $installDir "models\curren-v2-small-Q5_K_M.gguf")
                 )) {
                   if (Test-Path $zenzPath) {
                     Write-Error "Installed Zenz payload remains after uninstall: $zenzPath"

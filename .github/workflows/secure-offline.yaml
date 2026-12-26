@@ -196,6 +196,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ""
         run: |
+          python ../tools/zenz_runtime/fetch_model.py || exit /b 1
           bazelisk build --config oss_windows --config release_build package
 
       - name: Check Bazel output network DLL imports

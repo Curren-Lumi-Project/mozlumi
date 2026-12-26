@@ -10,7 +10,7 @@ ZenzRuntime/
 ├── llama-server
 ├── BUILD-CONTRACT.txt
 ├── models/
-│   └── zenz-v3.2-small-Q5_K_M.gguf
+│   └── curren-v2-small-Q5_K_M.gguf
 └── licenses/
 ```
 
@@ -24,7 +24,7 @@ are intentionally excluded from Git:
 ```text
 llama-server
 BUILD-CONTRACT.txt
-models/zenz-v3.2-small-Q5_K_M.gguf
+models/curren-v2-small-Q5_K_M.gguf
 ```
 
 ## Source contract
@@ -63,19 +63,19 @@ The pinned model source is:
 
 ```text
 Repository:
-Miwa-Keita/zenz-v3.2-small-gguf
+Curren-Lumi-Project/curren-v2-small-gguf
 
 Revision:
-c67e03e07d215c869f591b274c1631170d3e11fe
+62e0800b3dedc1ae994aadb732485cf2139a3005
 
 Remote filename:
-ggml-model-Q5_K_M.gguf
+curren-v2-small-Q5_K_M.gguf
 
 Packaged filename:
-zenz-v3.2-small-Q5_K_M.gguf
+curren-v2-small-Q5_K_M.gguf
 
 SHA-256:
-29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673
+6623907a50ffabeae15d48da73dbbc2919c0cdb0ebc537b0f02298195c13f5e7
 ```
 
 ## Formal Universal runtime builder
@@ -93,7 +93,7 @@ SHA-256:
    thin binary.
 6. combines the generated thin binaries with `lipo`;
 7. verifies that the Universal slices preserve the generated thin binaries;
-8. acquires or accepts the exact pinned GGUF model and verifies its hash;
+8. fetches the pinned Curren v2 small GGUF and verifies its size and SHA-256;
 9. tests model loading, completion, spec generation and spec scoring on a
    temporary ad-hoc-signed copy on Apple Silicon.
 10. writes `BUILD-CONTRACT.txt` containing the exact generated binary hashes,
@@ -145,13 +145,9 @@ src/mac/installer/zenz_runtime/build_universal_runtime.zsh \
   "$HOME/Downloads/mozkey-macos-zenz-runtime"
 ```
 
-If the exact pinned model already exists locally, avoid downloading it again:
-
-```bash
-MOZKEY_ZENZ_MODEL_SOURCE="$HOME/path/to/zenz-v3.2-small-Q5_K_M.gguf" \
-  src/mac/installer/zenz_runtime/build_universal_runtime.zsh \
-  "$HOME/Downloads/mozkey-macos-zenz-runtime"
-```
+The builder runs tools/zenz_runtime/fetch_model.py from the repository.
+It downloads the lock's Hugging Face revision into the output tree and checks
+the exact size and SHA-256 before staging. There is no local model override.
 
 The output is:
 
@@ -161,7 +157,7 @@ mozkey-macos-zenz-runtime/
 ├── BUILD-CONTRACT.txt
 ├── logs/
 └── models/
-    └── zenz-v3.2-small-Q5_K_M.gguf
+    └── curren-v2-small-Q5_K_M.gguf
 ```
 
 The release output `llama-server` is intentionally left unsigned. Signing is
@@ -240,7 +236,7 @@ It then stages all three generated release inputs:
 
 ```text
 llama-server
-models/zenz-v3.2-small-Q5_K_M.gguf
+models/curren-v2-small-Q5_K_M.gguf
 BUILD-CONTRACT.txt
 ```
 

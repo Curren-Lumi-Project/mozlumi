@@ -39,7 +39,6 @@ using ::mozc::zenz::kZenzWireVersion;
 using ::mozc::zenz::ZenzWireRequestHeader;
 using ::mozc::zenz::ZenzWireResponseHeader;
 
-constexpr uint32_t kMaxPromptBytes = 8192;
 constexpr uint32_t kMaxOutputChars = 256;
 // Production live-conversion requests normally carry their own much shorter
 // deadline. This is only the defensive upper ceiling accepted by the local
@@ -465,7 +464,8 @@ bool PosixZenzScorerServer::HandleClient(int client_fd,
                  ErrorResponse("bad_request_header"));
     return true;
   }
-  if (header.prompt_size == 0 || header.prompt_size > kMaxPromptBytes) {
+  if (header.prompt_size == 0 ||
+      header.prompt_size > zenz::kZenzMaxPromptBytes) {
     SendResponse(client_fd, header.generation,
                  ErrorResponse(header.prompt_size == 0
                                    ? "empty_prompt"

@@ -400,7 +400,11 @@ mozc_cc_library(
 
 mozc_cc_library(
     name = "engine_converter_interface",
-    hdrs = ["engine_converter_interface.h"],
+    hdrs = [
+        "curren_platform.h",
+        "engine_converter_interface.h",
+        "reading_clock.h",
+    ],
     visibility = ["//session:__pkg__"],
     deps = [
         "//composer",
@@ -443,6 +447,7 @@ mozc_cc_library(
         ":sentence_typo_corrector",
         ":stray_romaji_fix",
         ":typing_correction_hint",
+        "//composer:table",
         "//base:text_normalizer",
         "//base:util",
         "//base:vlog",
@@ -491,6 +496,7 @@ mozc_cc_test(
         ":engine_converter",
         ":engine_converter_interface",
         "//base:util",
+        "//base/strings:japanese",
         "//composer",
         "//composer:table",
         "//converter:attribute",
@@ -499,6 +505,7 @@ mozc_cc_test(
         "//converter:segments",
         "//converter:segments_matchers",
         "//data_manager/testing:mock_data_manager",
+        "//prediction:typo_habit_store",
         "//protocol:candidate_window_cc_proto",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",

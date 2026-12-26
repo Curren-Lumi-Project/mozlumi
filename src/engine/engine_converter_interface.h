@@ -34,6 +34,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -50,6 +51,17 @@
 
 namespace mozc {
 namespace engine {
+
+// A whole-sentence reading correction and the Space conversion it must
+// leave available. Recheck both after the asynchronous score arrives.
+struct AiReadingPromotion {
+  std::string key;
+  std::string value;
+  std::string typed_value;
+  std::string raw;
+  std::vector<std::string> segment_keys;
+  int key_edits = 1;
+};
 
 struct ConversionPreferences {
   bool use_history;
@@ -100,6 +112,7 @@ struct SentenceTypoChoiceToApply {
   std::string value;
   std::string edit;
   std::string description;
+  bool promote = false;
 };
 
 // Class handling ConverterInterface with a session state.  This class
@@ -342,6 +355,45 @@ class EngineConverterInterface {
   virtual void AddTypingCorrectionCandidates(
       const composer::Composer& composer, const commands::Context& context) {}
 
+  // Return a corrected reading only if the surface cannot be formed by
+  // the original candidates in this span and its reverse reading differs.
+  virtual std::string ChangedAiReading(size_t start, size_t count,
+                                       absl::string_view value) {
+    return {};
+  }
+  virtual bool InsertAiReadingCorrection(absl::string_view reading,
+                                         absl::string_view value) {
+    return false;
+  }
+
+  // Whole-sentence corrections actually offered by Mozlumi, excluding
+  // generated AI surfaces. A later score may only move a surviving offer.
+  virtual std::vector<AiReadingPromotion> GetKanaTypoPromotions(
+      const composer::Composer& composer,
+      const std::function<bool()>& expired) const {
+    return {};
+  }
+  virtual bool PromoteKanaTypoCorrection(const AiReadingPromotion& fix) {
+    return false;
+  }
+
+  virtual int AiReadingPromotionDistance(
+      const composer::Composer& composer, const AiReadingPromotion& fix,
+      const std::function<bool()>& expired = {}) const {
+    return 0;
+  }
+  // Whole-sentence AI corrections still on offer after the other rankers.
+  virtual std::vector<AiReadingPromotion> GetAiCorrectionOffers(
+      absl::string_view raw, absl::string_view original) const {
+    return {};
+  }
+  virtual bool PromoteAiCorrectionOffer(const AiReadingPromotion& fix) {
+    return false;
+  }
+  virtual bool PromoteAiReadingCorrection(const AiReadingPromotion& fix) {
+    return false;
+  }
+
   // Mozlumi: inserts external (AI) candidates into the current conversion
   // segments at |position|, labeled with |description|.  The visible
   // selection is kept.  Returns the number of segments that were changed.
@@ -566,13 +618,15 @@ class EngineConverterInterface {
   }
 
   // Mozlumi: replaces the sentence typo fixes in the candidate list with
-  // |choices| (best first, after the top candidate). Nothing changes after
+  // |choices|. Only the first may precede the typed conversion. |promoted|
+  // reports whether this actually happened. Nothing changes after
   // the user has moved to another candidate or segment. |raw| is the typed
   // romaji, for learning the typing habits. Returns the number of fixes
   // shown, or -1 when the list was left as it is.
   virtual int ReplaceSentenceTypoFixes(
       absl::Span<const SentenceTypoChoiceToApply> choices,
-      absl::string_view raw) {
+      absl::string_view raw, bool* promoted = nullptr) {
+    if (promoted) *promoted = false;
     return -1;
   }
 

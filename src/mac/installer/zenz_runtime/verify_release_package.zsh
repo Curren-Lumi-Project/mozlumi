@@ -14,12 +14,12 @@ EXPECTED_PATCH_SHA="6db5c11b2da8415d6b37200ec6aa4f3fdcdde8efb1e7a71375fe331a7b0e
 EXPECTED_PATCHED_SOURCE_SHA="3a65249edbcaf4a21742e44f89a2be810a75e53c892bb5905e1a5dc71227184d"
 EXPECTED_DUAL_LIVENESS_PATCH_SHA="3267e978f61456c32dfb83b15bf0f3a75393c5f98c946ee7a2846f7121b36dda"
 EXPECTED_PATCHED_LLAMA_MAIN_SHA="2197ffc83775b865b97b35528a99f1daa692cf25eb4e952509e46e2cfebbf976"
-SPEC_PATCH_SHA256="3b730c0b3780b9bd30dcd2a4d1a21e7a27086981c18bfa0f2ee956ad6072e134"
+SPEC_PATCH_SHA256="ac3d19ce788238c440583a1c415443612489d8d4c0d8198a78f40d334462c340"
 SPEC_SERVER_SHA256="28c166813ca2f5becc4f60da2da4bd556bcb1c732c0eed0b707e5c20f91d0f53"
-SPEC_HEADER_SHA256="09ec969982240d0d2d1c03887b9c1452a461c4ca09f7428efdb8f332d4aca7b9"
-EXPECTED_MODEL_REPOSITORY="Miwa-Keita/zenz-v3.2-small-gguf"
-EXPECTED_MODEL_REVISION="c67e03e07d215c869f591b274c1631170d3e11fe"
-EXPECTED_MODEL_SHA="29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673"
+SPEC_HEADER_SHA256="1e29232715d2526568129f4ed3ec348d347baab870605bd64b3060a29d050a65"
+EXPECTED_MODEL_REPOSITORY="Curren-Lumi-Project/curren-v2-small-gguf"
+EXPECTED_MODEL_REVISION="62e0800b3dedc1ae994aadb732485cf2139a3005"
+EXPECTED_MODEL_SHA="6623907a50ffabeae15d48da73dbbc2919c0cdb0ebc537b0f02298195c13f5e7"
 EXPECTED_MINIMUM_MACOS="12.0"
 EXPECTED_ARCHITECTURES="x86_64,arm64"
 
@@ -211,7 +211,7 @@ runtime="$app/Contents/Resources/ZenzRuntime"
 llama="$runtime/llama-server"
 scorer="$runtime/mozc_zenz_scorer"
 guard="$runtime/mozc_zenz_guard"
-model="$runtime/models/zenz-v3.2-small-Q5_K_M.gguf"
+model="$runtime/models/curren-v2-small-Q5_K_M.gguf"
 contract="$runtime/BUILD-CONTRACT.txt"
 license_dir="$runtime/licenses"
 
@@ -288,7 +288,7 @@ required_payload=(
   "$license_dir/Apache-2.0.txt"
   "$license_dir/llama.cpp-MIT.txt"
   "$license_dir/THIRD_PARTY_NOTICES.md"
-  "$license_dir/zenz-v3.2-small-gguf.txt"
+  "$license_dir/curren-v2.txt"
 )
 
 for payload_file in "${required_payload[@]}"; do
@@ -397,17 +397,9 @@ signing="$(contract_value "$contract" signing)"
 [[ "$signing" == "downstream_after_lipo" ]] ||
   die "Unexpected signing contract"
 
-if [[ -n "${MOZKEY_ZENZ_EXPECTED_CONTRACT:-}" ]]; then
-  expected_contract="${MOZKEY_ZENZ_EXPECTED_CONTRACT:A}"
-
-  [[ -f "$expected_contract" ]] ||
-    die "Expected contract file missing: $expected_contract"
-
-  [[ "$(sha256_file "$expected_contract")" == "$(sha256_file "$contract")" ]] ||
-    die "Embedded BUILD-CONTRACT differs from expected build input"
-
-  echo "Expected BUILD-CONTRACT identity = EXACT"
-fi
+# Compare the complete contract, including the unmodified model pin.
+base_contract="${MOZKEY_ZENZ_EXPECTED_CONTRACT:-$script_dir/BUILD-CONTRACT.txt}"
+[[ -f "$base_contract" ]] || die "Expected contract file missing: $base_contract"
 
 echo "Builder SHA256            = $builder_sha"
 echo "Unsigned runtime SHA256   = $unsigned_universal_sha"
@@ -420,14 +412,22 @@ actual_model_sha="$(sha256_file "$model")"
 
 echo "Model SHA256 = $actual_model_sha"
 
-[[ "$actual_model_sha" == "$EXPECTED_MODEL_SHA" ]] ||
+/usr/bin/cmp -s "$contract" "$base_contract" || die "Embedded contract mismatch"
+[[ "$(contract_value "$contract" model_output_file)" == "curren-v2-small-Q5_K_M.gguf" &&
+   "$(contract_value "$contract" model_remote_file)" == "curren-v2-small-Q5_K_M.gguf" ]] ||
+  die "Model filename mismatch"
+ggufs=("$runtime"/**/*.gguf(N))
+(( $#ggufs == 1 )) || die "Expected exactly one GGUF"
+/usr/bin/cmp -s "$src_root/data/installer/credits_en.html" "$runtime/../credits_en.html" ||
+  die "Packaged credits mismatch"
+[[ "$actual_model_sha" == "$(contract_value "$contract" model_sha256)" ]] ||
   die "Final model identity mismatch"
 
 for license_name in \
   Apache-2.0.txt \
-  llama.cpp-MIT.txt \
+  curren-v2.txt \
   THIRD_PARTY_NOTICES.md \
-  zenz-v3.2-small-gguf.txt; do
+  llama.cpp-MIT.txt; do
 
   source_license="$script_dir/licenses/$license_name"
   payload_license="$license_dir/$license_name"
