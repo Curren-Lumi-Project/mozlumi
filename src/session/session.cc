@@ -9745,8 +9745,18 @@ void Session::MaybeScheduleTypoZenz(
     reading_fix.reset();
   }
   const bool force_pairs = reading_fix || !kana_fixes.empty();
-  if (finishing_ai_before_commit_ && !force_pairs && !has_ai_offer &&
-      !CanPromoteTypoFix()) {
+  // A kana batch can add an AI correction even without a one-edit
+  // offer. Use the same eligibility when Enter arrives before or after
+  // submission. Intentional Latin input cannot win the typed comparison.
+  const bool stray = CanPromoteTypoFix();
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+  const bool can_compare_typed =
+      !rank_applied && CanScoreAiReadingFix(/*allow_latin=*/stray);
+#else
+  constexpr bool can_compare_typed = false;
+#endif
+  if (finishing_ai_before_commit_ && !force_pairs && !stray &&
+      !(can_compare_typed && (has_ai_offer || !fixes.empty()))) {
     return;
   }
   if (fixes.empty() && (force_pairs || has_ai_offer)) {
@@ -9802,7 +9812,7 @@ void Session::MaybeScheduleTypoZenz(
     return absl::StrCat(prompt_builder.HiraganaToKatakana(key), kOutputBegin);
   };
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
-  if (!rank_applied && CanScoreAiReadingFix(/*allow_latin=*/true)) {
+  if (can_compare_typed) {
     std::string unused;
     ExtractPreeditKeyAndValue(command->output().preedit(), &unused,
                               &pending_typo_zenz_.original);

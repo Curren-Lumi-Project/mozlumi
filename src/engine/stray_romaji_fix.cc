@@ -187,8 +187,13 @@ bool HasExpandedLatinWord(absl::string_view key, absl::string_view value) {
   run = 0;
   const auto surface = DecodeUtf8(value);
   // Ignore an intentional alphabet prefix only if it was actually preserved.
-  const bool kept = prefix <= surface.size() &&
-      std::equal(reading.begin(), reading.begin() + prefix, surface.begin());
+  const auto fold = [](char32_t cp) {
+    return IsLatin(cp) && cp >= U'Ａ' ? cp - (U'Ａ' - U'A') : cp;
+  };
+  const bool kept =
+      prefix <= surface.size() &&
+      std::equal(reading.begin(), reading.begin() + prefix, surface.begin(),
+                 [&](char32_t a, char32_t b) { return fold(a) == fold(b); });
   for (size_t i = kept ? prefix : 0; i < surface.size(); ++i) {
     const char32_t c = surface[i];
     const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');

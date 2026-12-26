@@ -1767,12 +1767,9 @@ bool EngineConverter::AddStrayRomajiFixes(const composer::Composer& composer,
     candidate->converted_segment_count = span;
     candidate->inner_segment_boundary = converter::InnerSegmentBoundary();
     candidate->proper_noun_spans.clear();
-    candidate->attributes &= ~(converter::Attribute::BEST_CANDIDATE |
-                               converter::Attribute::SPELLING_CORRECTION |
-                               converter::Attribute::TYPING_CORRECTION);
-    candidate->attributes |= converter::Attribute::NO_LEARNING;
-    if (fix) {
-      candidate->attributes |= converter::Attribute::TYPING_CORRECTION;
+    MarkTypingCorrection(candidate.get());
+    if (!fix) {
+      candidate->attributes &= ~converter::Attribute::TYPING_CORRECTION;
     }
     candidate->description = fix ? "補正" : "入力のまま";
     candidate->a11y_description.clear();
@@ -2318,6 +2315,22 @@ EditWindow FindEditWindow(const composer::Composer& composer,
          from[from.size() - 1 - suffix] == to[to.size() - 1 - suffix]) {
     ++suffix;
   }
+  // When a single rule can emit several kana, the common prefix may
+  // consume the very rule that was deleted (e.g. q -> いい in qiiii).
+  // Keep both ends of a repeated run eligible, including insertions.
+  if (std::adjacent_find(bounds.begin(), bounds.end(),
+                         [](const auto& a, const auto& b) {
+                           return b.reading > a.reading + 1;
+                         }) != bounds.end()) {
+    const auto in_run = [](const auto& text, size_t i) {
+      return i > 0 && i < text.size() && text[i - 1] == text[i];
+    };
+    while (in_run(from, prefix) || in_run(to, prefix)) --prefix;
+    while (in_run(from, from.size() - suffix) ||
+           in_run(to, to.size() - suffix)) {
+      --suffix;
+    }
+  }
   // A width fold (e.g. half-width kana followed by a voicing mark) can
   // merge characters across chunks. Anchor each end independently and
   // include the uncertainty in the padding instead of dropping both anchors.
@@ -2644,30 +2657,14 @@ int EngineConverter::ReadingKeyDistance(const composer::Composer& composer,
   const std::string typed = NormalizeReading(composer.GetQueryForConversion());
   const std::string target = NormalizeReading(reading);
   if (typed == target) return 0;
-  // Try a verified local edit first, even when a long prefix admits many
-  // alternative spellings. For multiple edits, spelling choices and pending
-  // keys can cross either edge. Keep the full banded search (all distances)
-  // ahead of exhaustive replay so it shares the budget fairly.
-  const auto window = FindEditWindow(composer, raw, typed, target);
-  const std::string edit_keys = ReadingEditKeys(composer, target);
-  if (TryReadingHint(raw, window, edit_keys, [&](std::string keys) {
-        if (stop()) return false;
-        composer::Composer trial = composer;
-        trial.EditErase();
-        trial.SetInputMode(composer.GetInputMode());
-        if (!keys.empty()) trial.InsertCharacter(std::move(keys));
-        return NormalizeReading(trial.GetQueryForConversion()) == target &&
-               !stop();
-      })) {
-    return 1;
-  }
+  // CanReplayOneEdit tries the spelling hint first, then replays the
+  // remaining edits with the actual table. Reverse lookup can miss pending
+  // rules or exhaust its step limit. Share the single deadline above.
+  if (CanReplayOneEdit(composer, reading, stop)) return 1;
   if (stop()) return 0;
   ReadingKeySearch search(composer, raw, target, stop);
   const int distance = search.Run();
-  if (search.exhausted() || stop()) return 0;
-  if (distance) return distance;
-  // Some custom sequences cannot be enumerated backwards from their output.
-  return IsOneKeyReadingFix(composer, reading, stop) ? 1 : 0;
+  return search.exhausted() || stop() ? 0 : distance;
 }
 
 namespace {
@@ -3731,6 +3728,7 @@ bool EngineConverter::DeleteCandidateFromHistory(std::optional<int> id) {
   if (!segment.is_valid_index(*id)) {
     return false;
   }
+  user_edited_conversion_ = true;
   return converter_->DeleteCandidateFromHistory(
       segments_, segments_.history_segments_size() + segment_index_, *id);
 }
@@ -3754,6 +3752,7 @@ bool EngineConverter::DeleteOrSuppressCandidate(std::optional<int> id) {
   if (!segment.is_valid_index(*id)) {
     return false;
   }
+  user_edited_conversion_ = true;
 
   // Preserve the existing meaning first: if this exact candidate has any
   // deletable predictor/segment history, Ctrl+Del removes that history only.

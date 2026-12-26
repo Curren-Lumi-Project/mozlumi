@@ -69,6 +69,10 @@ TEST(SpecResponseTest, CompletionReservesTheWholeBudget) {
     EXPECT_EQ(IsCompleteLlamaResponse(json, output), ok);
 #endif
   };
+  check(R"({"tokens_evaluated":12})", 128, true);
+  check(R"({"tokens_evaluated":12.0})", 128, false);
+  check(R"({"tokens_evaluated":1.2e1})", 128, false);
+  check(R"({"tokens_evaluated":false})", 128, false);
   check(R"({"tokens_evaluated":384,"stop_type":"eos"})", 128, true);
   check(R"({"tokens_evaluated":385,"stop_type":"eos"})", 128, false);
   check(R"({"tokens_evaluated":255,"stop_type":"word"})", 257, true);

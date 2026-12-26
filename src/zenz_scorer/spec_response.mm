@@ -48,11 +48,12 @@ bool IsCompleteLlamaResponse(const std::string& json, int reserved) {
     id count = root[@"tokens_evaluated"];
     if (!count) return true;
     if (![count isKindOfClass:[NSNumber class]] ||
-        CFGetTypeID((__bridge CFTypeRef)count) == CFBooleanGetTypeID()) {
+        CFGetTypeID((__bridge CFTypeRef)count) == CFBooleanGetTypeID() ||
+        CFNumberIsFloatType((__bridge CFNumberRef)count)) {
       return false;
     }
-    const double n = [count doubleValue];
-    return n >= 0 && n == std::floor(n) && n <= kLlamaContextTokens - reserved;
+    const long long n = [count longLongValue];
+    return n >= 0 && n <= kLlamaContextTokens - reserved;
   }
 }
 

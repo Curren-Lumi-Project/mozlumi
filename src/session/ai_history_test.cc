@@ -65,6 +65,15 @@ class SessionTestPeer {
     }
   }
 
+  static void OfferCorrectionUnderTypedKey(Session& s) {
+    // Exercise the history boundary even for an offer retaining the input
+    // key. Real spelling fixes normally carry their corrected key.
+    const auto& composer = s.context_->composer();
+    ASSERT_EQ(s.context_->mutable_converter()->ReplaceSentenceTypoFixes(
+                  {{composer.GetQueryForConversion(), "卵", "", "補正", false}},
+                  composer.GetRawString()), 1);
+  }
+
   static bool CanPromote(Session& s, const std::string& preedit) {
     auto* composer = s.context_->mutable_composer();
     composer->Reset();
@@ -78,6 +87,45 @@ class SessionTestPeer {
   }
 
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
+  static void PrepareEnterStage(Session& s, const std::string& typed,
+                                bool rank) {
+    const auto& c = s.context_->composer();
+    const auto& converter = s.context_->converter();
+    std::string key;
+    ASSERT_TRUE(s.pending_ai_candidates_.pending);
+    const auto fixes = converter.GetSentenceTypoFixesForZenz(&key);
+    ASSERT_FALSE(fixes.empty());
+    ASSERT_TRUE(converter.GetKanaTypoPromotions(c, {}).empty());
+    ASSERT_TRUE(s.CanScoreAiReadingFix());
+    ASSERT_FALSE(s.CanPromoteTypoFix());
+    if (!rank) return;
+    // Enter between submitting a same-reading comparison and consuming it.
+    s.ClearAiCandidates();
+    auto& prepared = s.pending_ai_rank_;
+    prepared.prepared = true;
+    prepared.key = key;
+    prepared.mozc_value = typed;
+    prepared.ai_value = "田名子";
+    prepared.changed.push_back({0, key, prepared.ai_value});
+    commands::Command poll;
+    s.MaybeScheduleAiRank(&poll);
+    ASSERT_TRUE(s.pending_ai_rank_.pending);
+  }
+
+  static void CheckNoLatinWait(Session& s, commands::Command* initial) {
+    ASSERT_FALSE(s.CanScoreAiReadingFix());
+    ASSERT_TRUE(s.CanScoreAiReadingFix(/*allow_latin=*/true));
+    ASSERT_FALSE(s.CanPromoteTypoFix());
+    s.ClearAiCandidates();
+    initial->mutable_output()->clear_callback();
+    s.MaybeScheduleTypoZenz(initial);
+    ASSERT_TRUE(s.pending_typo_zenz_.pending);
+    ASSERT_FALSE(s.pending_typo_zenz_.has_forced_scores());
+    s.FinishAiWorkBeforeCommit();
+    // Waiting would consume the callback even if the reply is already ready.
+    EXPECT_TRUE(s.pending_typo_zenz_.pending);
+  }
+
   // Make both sources available at once, independently of dictionary costs.
   static void CompareBothOffers(Session& s, const std::string& original,
                                 commands::Command* cmd) {
@@ -113,7 +161,7 @@ class SessionTestPeer {
 
   // Start the clock at the scheduling boundary. In a debug build the
   // preceding conversion can use the whole Enter budget before this point.
-  static void SubmitDuringEnter(Session& s, bool rank) {
+  static void SubmitDuringEnter(Session& s, bool rank, bool expired = false) {
     s.ClearAiCandidates();
     if (rank) {
       auto& prepared = s.pending_ai_rank_;
@@ -125,13 +173,15 @@ class SessionTestPeer {
     }
     commands::Command poll;
     s.finishing_ai_before_commit_ = true;
-    s.ai_commit_deadline_ = absl::Now() + absl::Milliseconds(200);
+    s.ai_commit_deadline_ = expired ? absl::InfinitePast()
+                                    : absl::Now() + absl::Milliseconds(200);
     if (rank) {
       s.MaybeScheduleAiRank(&poll);
     } else {
       s.MaybeScheduleTypoZenz(&poll);
     }
-    EXPECT_TRUE(poll.output().has_callback());
+    EXPECT_EQ(poll.output().has_callback(), !expired);
+    if (rank) EXPECT_EQ(s.pending_ai_rank_.pending, !expired);
   }
 
   static void CheckExpiredSubmission(Session& s) {
@@ -484,6 +534,43 @@ class ObservedScoreReply : public ZenzClient {
   const bool multi_;
 };
 
+// The first batch adds a previously unoffered correction. Only the
+// subsequent comparison with the typed reading can promote it.
+class EnterBatchReply : public ZenzClient {
+ public:
+  bool IsAvailable() const override { return true; }
+  ZenzLiveResponse Convert(const ZenzLiveRequest& req) override {
+    ZenzLiveResponse response;
+    response.generation = req.generation;
+    response.key = req.key;
+    response.ok = true;
+    std::string prefix;
+    std::vector<std::string> jobs;
+    if (!zenz::DecodeZenzTypoBatchPrompt(req.prompt, &prefix, &jobs)) {
+      response.value = req.mozc_value;
+      return response;
+    }
+    EXPECT_GT(req.timeout_msec, 0);
+    const bool batch = jobs.front().ends_with("\uEE01");
+    const bool rank = jobs.size() == 2 && jobs.back().ends_with("\uEE01田名子");
+    if (!rank) EXPECT_LE(req.timeout_msec, 300);
+    if (batch) {
+      ++batches;
+    } else if (!rank) {
+      ++checks;
+    }
+    std::vector<zenz::ZenzTypoBatchResult> scores;
+    for (size_t i = 0; i < jobs.size(); ++i) {
+      scores.push_back({true, i && !rank ? -1.0 : -100.0, 0, ""});
+    }
+    response.value = zenz::EncodeZenzTypoBatchResponse(scores);
+    return response;
+  }
+
+  std::atomic<int> batches{0};
+  std::atomic<int> checks{0};
+};
+
 class TypedReadingReply : public ZenzClient {
  public:
   TypedReadingReply(std::string answer, double gain, bool prior = false)
@@ -773,11 +860,15 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
     engine_->Wait();
   }
 
-  // In this private test profile, remove prediction history first. A successful
-  // deletion then witnesses a conversion-history entry, independent of rank.
+  // Clear the other store before checking for an actual entry.
   bool RemoveLearning(const std::string& value,
-                      const std::string& key = "はんえい") {
-    engine_->ClearUserPrediction();
+                      const std::string& key = "はんえい",
+                      bool prediction = false) {
+    if (prediction) {
+      engine_->ClearUserHistory();
+    } else {
+      engine_->ClearUserPrediction();
+    }
     engine_->Wait();
     Segments segments;
     Segment* segment = segments.add_segment();
@@ -786,6 +877,32 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
     c->key = c->content_key = key;
     c->value = c->content_value = value;
     return engine_->GetConverter()->DeleteCandidateFromHistory(segments, 0, 0);
+  }
+
+  // Isolate the two learning stores before checking for an actual entry.
+  // An ordinary user choice is a positive control for each store.
+  void CheckCorrectionHistory(bool prediction) {
+    ASSERT_NO_FATAL_FAILURE(Convert("", "反映"));
+    ASSERT_NO_FATAL_FAILURE(Commit("繁栄", true));
+    ASSERT_TRUE(RemoveLearning("繁栄", "はんえい", prediction));
+    ASSERT_FALSE(RemoveLearning("繁栄", "はんえい", prediction));
+
+    ASSERT_NO_FATAL_FAILURE(StartTypo(false, TypoReply::Mode::kSmall));
+    ASSERT_NO_FATAL_FAILURE(Poll(std::move(pending_)));
+    const auto typed = session_->context().composer().GetQueryForConversion();
+    ASSERT_NE(typed, "でんしゃ");
+    ASSERT_NO_FATAL_FAILURE(Commit("電車", true));
+    EXPECT_FALSE(RemoveLearning("電車", typed, prediction));
+    EXPECT_FALSE(RemoveLearning("電車", "でんしゃ", prediction));
+
+    ASSERT_NO_FATAL_FAILURE(
+        StartTypo(false, TypoReply::Mode::kSmall, false, "tanago"));
+    ASSERT_NO_FATAL_FAILURE(Poll(std::move(pending_)));
+    ASSERT_EQ(session_->context().composer().GetQueryForConversion(), "たなご");
+    ASSERT_NO_FATAL_FAILURE(
+        SessionTestPeer::OfferCorrectionUnderTypedKey(*session_));
+    ASSERT_NO_FATAL_FAILURE(Commit("卵", true));
+    EXPECT_FALSE(RemoveLearning("卵", "たなご", prediction));
   }
 
   std::unique_ptr<Engine> engine_;
@@ -1176,6 +1293,33 @@ TEST_F(AiHistoryTest, EnterWaitsForKanaBeforeTypedReadingCheck) {
   SessionTestPeer::WaitForKanaScore(*session_);
 }
 
+TEST_F(AiHistoryTest, EnterDuringGenerationOrRankWaitsForTypedReading) {
+  for (bool rank : {false, true}) {
+    SCOPED_TRACE(rank);
+    auto reply = std::make_unique<EnterBatchReply>();
+    auto* observed = reply.get();
+    StartTypo(false, TypoReply::Mode::kStrong, false, "tanago", std::move(reply));
+    ASSERT_NO_FATAL_FAILURE(
+        SessionTestPeer::PrepareEnterStage(*session_, typed_, rank));
+    EXPECT_NE(Enter(), typed_);
+    EXPECT_EQ(observed->batches.load(), 1);
+    EXPECT_EQ(observed->checks.load(), 1);
+  }
+}
+
+TEST_F(AiHistoryTest, EnterSkipsUnpromotableLatinScoring) {
+  StartTypo(false, TypoReply::Mode::kStrong, false, "ChiFitamago",
+            std::make_unique<ObservedScoreReply>(""));
+  SessionTestPeer::CheckNoLatinWait(*session_, &pending_);
+  EXPECT_EQ(Enter(), typed_);
+}
+
+TEST_F(AiHistoryTest, ExpiredEnterCannotScheduleRank) {
+  StartTypo(false, TypoReply::Mode::kStrong, false, "hanei",
+            std::make_unique<ObservedScoreReply>("繁栄"));
+  SessionTestPeer::SubmitDuringEnter(*session_, true, /*expired=*/true);
+}
+
 TEST_F(AiHistoryTest, ExpiredEnterCannotStartNewWork) {
   StartTypo(false);
   SessionTestPeer::CheckExpiredSubmission(*session_);
@@ -1199,6 +1343,14 @@ TEST_F(AiHistoryTest, WorkerTimeoutWithinEnterBudget) {
 TEST_F(AiHistoryTest, UndoClearsAllConversionWork) {
   StartTypo(false);
   SessionTestPeer::UndoWithPendingConversion(*session_);
+}
+
+TEST_F(AiHistoryTest, CommittedFixLeavesNoConversionHistory) {
+  CheckCorrectionHistory(false);
+}
+
+TEST_F(AiHistoryTest, CommittedFixLeavesNoSuggestionHistory) {
+  CheckCorrectionHistory(true);
 }
 
 TEST_F(AiHistoryTest, ReadingCorrectionUsesTypedKeyAndContinuation) {
