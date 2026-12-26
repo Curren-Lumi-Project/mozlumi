@@ -91,7 +91,10 @@ std::string UpdateVersion(int diff) {
 
 struct IPCClientParams {
   int counter = 0;
+  int failures = 0;
+  std::vector<bool> visible;
   bool connected = false;
+  IPCErrorType error = IPC_NO_ERROR;
   uint32_t server_protocol_version = IPC_PROTOCOL_VERSION;
   std::string server_product_version = Version::GetMozcVersion();
 };
@@ -112,14 +115,22 @@ class TestIPCClient : public IPCClientInterface {
 
   uint32_t GetServerProcessId() const override { return 0; }
 
-  // just count up how many times Call is called.
   bool Call(absl::string_view request, std::string* response,
             absl::Duration timeout) override {
     ++params_.counter;
+    commands::RendererCommand command;
+    if (!command.ParseFromString(request)) {
+      return false;
+    }
+    params_.visible.push_back(command.visible());
+    if (params_.failures > 0) {
+      --params_.failures;
+      return false;
+    }
     return true;
   }
 
-  IPCErrorType GetLastIPCError() const override { return IPC_NO_ERROR; }
+  IPCErrorType GetLastIPCError() const override { return params_.error; }
 
  protected:
   IPCClientParams& params_;
@@ -229,6 +240,131 @@ class RendererClientTest : public ::testing::Test {
   TestIPCClientFactory factory_;
   TestRendererLauncher launcher_;
 };
+
+commands::RendererCommand Update(bool visible) {
+  commands::RendererCommand command;
+  command.set_type(commands::RendererCommand::UPDATE);
+  command.set_visible(visible);
+  if (visible) {
+    command.mutable_output()->set_id(1);
+  }
+  return command;
+}
+
+TEST_F(RendererClientTest, HideSupersedesShowDuringLaunch) {
+  auto client = RendererClient::CreateForTesting(
+      kTestServiceName, &factory_, nullptr,
+      RendererClient::RendererPathCheckMode::DISABLED);
+  client->SetLaunchingForTesting(true);
+  EXPECT_TRUE(client->ExecCommand(Update(true)));
+  EXPECT_TRUE(client->ExecCommand(Update(false)));
+  EXPECT_EQ(client_params_.counter, 0);
+  client_params_.connected = true;
+  client->SetLaunchingForTesting(false);
+  EXPECT_EQ(client_params_.visible, std::vector<bool>({false}));
+}
+
+TEST_F(RendererClientTest, DisconnectedHideReplacesPendingUpdate) {
+  auto client = NewClient();
+  launcher_.set_can_connect(true);
+  EXPECT_TRUE(client->ExecCommand(Update(false)));
+  EXPECT_TRUE(launcher_.is_set_pending_command_called());
+  EXPECT_FALSE(launcher_.is_start_renderer_called());
+}
+
+TEST_F(RendererClientTest, SenderRetriesHideAfterConnectionFailure) {
+  for (const auto error : {IPC_NO_ERROR, IPC_TIMEOUT_ERROR}) {
+    auto client = NewClient();
+    launcher_.set_can_connect(true);
+    client_params_.connected = false;
+    client_params_.error = error;
+    client_params_.visible.clear();
+    int waits = 0;
+    EXPECT_TRUE(client->ExecCommandForSender(Update(false), [&] {
+      ++waits;
+      client_params_.connected = true;
+      client_params_.error = IPC_NO_ERROR;
+      return true;
+    }));
+    EXPECT_EQ(waits, 1);
+    EXPECT_EQ(client_params_.visible, std::vector<bool>({false}));
+    EXPECT_FALSE(launcher_.is_start_renderer_called());
+  }
+}
+
+TEST_F(RendererClientTest, SenderRetriesFailedHide) {
+  auto client = NewClient();
+  launcher_.set_can_connect(true);
+  client_params_.connected = true;
+  client_params_.failures = 1;
+  EXPECT_TRUE(client->ExecCommandForSender(Update(false), [] { return true; }));
+  EXPECT_EQ(client_params_.visible, std::vector<bool>({false, false}));
+}
+
+TEST_F(RendererClientTest, NewShowInterruptsHideRetry) {
+  auto client = NewClient();
+  launcher_.set_can_connect(true);
+  client_params_.connected = true;
+  client_params_.failures = 1;
+  bool new_show = false;
+  client->ExecCommandForSender(Update(false), [&] {
+    new_show = true;
+    return false;
+  });
+  ASSERT_TRUE(new_show);
+  EXPECT_TRUE(client->ExecCommandForSender(Update(true), [] { return true; }));
+  EXPECT_EQ(client_params_.visible, std::vector<bool>({false, true}));
+}
+
+TEST_F(RendererClientTest, SenderStopsAfterTwoHideRetries) {
+  auto client = NewClient();
+  launcher_.set_can_connect(true);
+  client_params_.connected = true;
+  client_params_.failures = 5;
+  EXPECT_FALSE(client->ExecCommandForSender(Update(false), [] { return true; }));
+  EXPECT_EQ(client_params_.counter, 3);
+}
+
+TEST_F(RendererClientTest, QuitInterruptsHideRetry) {
+  auto client = NewClient();
+  launcher_.set_can_connect(true);
+  client_params_.connected = true;
+  client_params_.failures = 1;
+  int waits = 0;
+  client->ExecCommandForSender(Update(false), [&] {
+    ++waits;
+    return false;
+  });
+  EXPECT_EQ(waits, 1);
+  EXPECT_EQ(client_params_.counter, 1);
+}
+
+TEST_F(RendererClientTest, RegularCallerDoesNotRetryOnSendFailure) {
+  auto client = NewClient();
+  launcher_.set_can_connect(true);
+  client_params_.connected = true;
+  client_params_.failures = 1;
+  EXPECT_TRUE(client->ExecCommand(Update(false)));
+  EXPECT_EQ(client_params_.counter, 1);
+}
+
+TEST_F(RendererClientTest, NoRetryForShowOrNonUpdate) {
+  auto client = NewClient();
+  launcher_.set_can_connect(true);
+  client_params_.connected = true;
+  client_params_.failures = 2;
+  int waits = 0;
+  auto wait = [&] {
+    ++waits;
+    return true;
+  };
+  client->ExecCommandForSender(Update(true), wait);
+  commands::RendererCommand noop;
+  noop.set_type(commands::RendererCommand::NOOP);
+  client->ExecCommandForSender(noop, wait);
+  EXPECT_EQ(waits, 0);
+  EXPECT_EQ(client_params_.counter, 2);
+}
 
 TEST_F(RendererClientTest, InitialState) {
   std::unique_ptr<RendererClient> client = NewClient();

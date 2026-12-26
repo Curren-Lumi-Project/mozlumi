@@ -159,6 +159,24 @@ AboutDialog::AboutDialog(QWidget *parent)
 #endif  // __APPLE__
 
   label->setFont(font);
+#ifdef __APPLE__
+  // One point is one pixel on macOS, so the sizes in the .ui file look
+  // smaller here than on Windows and Linux.
+  const auto set_point_size = [](QLabel *target, int point_size) {
+    QFont target_font = target->font();
+    target_font.setPointSize(point_size);
+    target->setFont(target_font);
+  };
+  set_point_size(version_label, 14);
+  set_point_size(label_6, 12);
+  set_point_size(model_label, 12);
+  set_point_size(label_credits, 13);
+  set_point_size(label_terms, 13);
+  // Hiragino descenders reach below the line height that QLabel reserves.
+  label_6->setContentsMargins(0, 0, 0, 4);
+  model_label->setContentsMargins(0, 0, 0, 4);
+  gridLayout_3->setVerticalSpacing(6);
+#endif  // __APPLE__
 
   SetLabelText(label_terms);
   SetLabelText(label_credits);

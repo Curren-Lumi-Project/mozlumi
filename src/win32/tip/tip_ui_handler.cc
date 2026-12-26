@@ -111,6 +111,14 @@ void TipUiHandler::OnDocumentMgrChanged(TipTextService* text_service,
   UpdateLanguageBarOnFocusChange(text_service, document_manager);
 }
 
+void TipUiHandler::OnDocumentSwitch(TipTextService* text_service,
+                                    ITfDocumentMgr* focused_document_manager) {
+  // Hide immediately even if the new context cannot grant a read lock.
+  // Only update the renderer here. The language bar already has the new focus.
+  TipUiHandlerConventional::OnFocusChange(text_service, nullptr);
+  TipUiHandlerConventional::OnFocusChange(text_service, focused_document_manager);
+}
+
 void TipUiHandler::OnFocusChange(TipTextService* text_service,
                                  ITfDocumentMgr* focused_document_manager) {
   TipUiHandlerConventional::OnFocusChange(text_service,

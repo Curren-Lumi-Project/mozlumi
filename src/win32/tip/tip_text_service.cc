@@ -60,6 +60,7 @@
 #include "base/win32/win_util.h"
 #include "protocol/commands.pb.h"
 #include "win32/base/win32_window_util.h"
+#include "win32/tip/tip_context_focus.h"
 #include "win32/tip/tip_display_attributes.h"
 #include "win32/tip/tip_dll_module.h"
 #include "win32/tip/tip_edit_session.h"
@@ -774,6 +775,11 @@ class TipTextServiceImpl
       return E_INVALIDARG;
     }
 
+    // The document stack may already be empty by the time TSF notifies us.
+    auto identity = ContextIdentity(document);
+    if (identity) {
+      CancelDelayedCommands(nullptr, identity.get());
+    }
     wil::com_ptr_nothrow<IEnumTfContexts> enum_context;
     RETURN_IF_FAILED_HRESULT(document->EnumContexts(&enum_context));
     while (true) {
@@ -795,6 +801,10 @@ class TipTextServiceImpl
                           ITfDocumentMgr* previous) override {
     GetThreadContext()->IncrementFocusRevision();
     OnDocumentMgrChanged(focused);
+    if (previous && focused && previous != focused) {
+      // An unchanged input mode does not otherwise trigger a UI refresh.
+      TipUiHandler::OnDocumentSwitch(this, focused);
+    }
     return S_OK;
   }
   STDMETHODIMP OnPushContext(ITfContext* context) override {
@@ -1096,6 +1106,10 @@ class TipTextServiceImpl
     }
     PendingDelayedSessionCommand pending;
     pending.context = context;
+    wil::com_ptr_nothrow<ITfDocumentMgr> document;
+    if (SUCCEEDED(context->GetDocumentMgr(&document))) {
+      pending.document_identity = ContextIdentity(document.get());
+    }
     pending.command = command;
     delayed_session_commands_.emplace(id, std::move(pending));
 
@@ -1197,7 +1211,22 @@ class TipTextServiceImpl
                      }));
   }
 
+  void CancelDelayedCommands(ITfContext* context, IUnknown* document) {
+    for (auto it = delayed_session_commands_.begin();
+         it != delayed_session_commands_.end();) {
+      const auto& pending = it->second;
+      if ((context && pending.context.get() == context) ||
+          (document && pending.document_identity.get() == document)) {
+        ::KillTimer(task_window_handle_, it->first);
+        it = delayed_session_commands_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+
   void RemovePrivateContextIfExists(ITfContext* context) {
+    CancelDelayedCommands(context, nullptr);
     private_context_map_.erase(context);
   }
 
@@ -1561,7 +1590,8 @@ class TipTextServiceImpl
     ::KillTimer(task_window_handle_, id);
     PendingDelayedSessionCommand pending = std::move(it->second);
     delayed_session_commands_.erase(it);
-    if (pending.context) {
+    if (pending.context &&
+        MayRunDelayedCommand(thread_mgr_.get(), pending.context.get())) {
       TipEditSession::SendSessionCommandAsync(
           this, pending.context.get(), pending.command);
     }
@@ -1709,6 +1739,7 @@ class TipTextServiceImpl
   struct PendingDelayedSessionCommand {
     commands::SessionCommand command;
     wil::com_ptr_nothrow<ITfContext> context;
+    wil::com_ptr_nothrow<IUnknown> document_identity;
   };
   UINT_PTR next_delayed_session_timer_id_ = kDelayedSessionCommandTimerId + 1;
   std::map<UINT_PTR, PendingDelayedSessionCommand> delayed_session_commands_;

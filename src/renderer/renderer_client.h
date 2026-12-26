@@ -30,6 +30,7 @@
 #ifndef MOZC_RENDERER_RENDERER_CLIENT_H_
 #define MOZC_RENDERER_RENDERER_CLIENT_H_
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -99,6 +100,14 @@ class RendererClient final : public RendererInterface {
 
   ~RendererClient() override;
 
+  // Exercise the normal startup queue without starting a renderer process.
+  void SetLaunchingForTesting(bool launching);
+
+  // For the Windows sender thread only. The wait must be interruptible by
+  // both a newer command and the quit event.
+  bool ExecCommandForSender(const commands::RendererCommand& command,
+                            const std::function<bool()>& wait_to_retry);
+
   // activate renderer server
   bool Activate() override;
 
@@ -117,6 +126,9 @@ class RendererClient final : public RendererInterface {
   void set_suppress_error_dialog(bool suppress);
 
  private:
+  bool ExecCommandInternal(const commands::RendererCommand& command,
+                           bool report_send_failure);
+
   RendererClient(
       absl::string_view name,
       IPCClientFactoryInterface* absl_nullable ipc_client_factory_for_testing,
