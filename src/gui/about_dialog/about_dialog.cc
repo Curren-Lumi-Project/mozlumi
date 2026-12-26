@@ -172,6 +172,9 @@ AboutDialog::AboutDialog(QWidget *parent)
   set_point_size(model_label, 12);
   set_point_size(label_credits, 13);
   set_point_size(label_terms, 13);
+  // Hiragino descenders reach below the line height that QLabel reserves.
+  label_6->setContentsMargins(0, 0, 0, 4);
+  model_label->setContentsMargins(0, 0, 0, 4);
   gridLayout_3->setVerticalSpacing(6);
 #endif  // __APPLE__
 
