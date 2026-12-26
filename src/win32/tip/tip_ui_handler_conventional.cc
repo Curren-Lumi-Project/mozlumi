@@ -48,6 +48,7 @@
 #include "renderer/win32/win32_renderer_client.h"
 #include "win32/base/input_state.h"
 #include "win32/tip/tip_composition_util.h"
+#include "win32/tip/tip_context_focus.h"
 #include "win32/tip/tip_dll_module.h"
 #include "win32/tip/tip_input_mode_manager.h"
 #include "win32/tip/tip_inprocess_renderer.h"
@@ -636,6 +637,11 @@ class UpdateUiEditSessionImpl final : public TipComImplements<ITfEditSession> {
   // This function is called back by the TSF thread manager when an edit
   // request is granted.
   STDMETHODIMP DoEditSession(TfEditCookie edit_cookie) override {
+    // A stale update must neither show its old window nor hide the new one.
+    if (!MayUpdateFocusedContext(text_service_->GetThreadManager(),
+                                 context_.get())) {
+      return S_OK;
+    }
     RendererCommand command;
     bool no_layout = false;
     UpdateCommand(text_service_.get(), context_.get(), edit_cookie, &command,
@@ -709,6 +715,9 @@ void TipUiHandlerConventional::OnFocusChange(
 bool TipUiHandlerConventional::Update(TipTextService* text_service,
                                       ITfContext* context,
                                       TfEditCookie read_cookie) {
+  if (!MayUpdateFocusedContext(text_service->GetThreadManager(), context)) {
+    return true;
+  }
   RendererCommand command;
   bool no_layout = false;
   UpdateCommand(text_service, context, read_cookie, &command, &no_layout);

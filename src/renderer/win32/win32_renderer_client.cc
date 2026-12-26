@@ -131,8 +131,16 @@ class SenderThread {
         command.Swap(&renderer_command_);
         command_event_.ResetEvent();
       }
-      if (!renderer_client->ExecCommand(command)) {
-        DLOG(ERROR) << "RendererClient::ExecCommand failed.";
+      // Both events are manual-reset. Leave a newer command signaled for
+      // the next iteration, and never hold mutex_ across IPC or this wait.
+      const auto wait_to_retry = [&handles] {
+        constexpr DWORD kHideRetryDelayMs = 20;
+        const DWORD result = ::WaitForMultipleObjects(
+            std::size(handles), handles, FALSE, kHideRetryDelayMs);
+        return result == WAIT_TIMEOUT && !g_module_unloaded;
+      };
+      if (!renderer_client->ExecCommandForSender(command, wait_to_retry)) {
+        DLOG(ERROR) << "RendererClient::ExecCommandForSender failed.";
       }
     }
   }

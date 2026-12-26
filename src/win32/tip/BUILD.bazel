@@ -242,6 +242,25 @@ mozc_cc_library(
 )
 
 mozc_cc_library(
+    name = "tip_context_focus",
+    hdrs = ["tip_context_focus.h"],
+    deps = select({
+        "@platforms//os:windows": ["@com_microsoft_wil//:wil"],
+        "//conditions:default": [],
+    }),
+)
+
+mozc_cc_test(
+    name = "tip_context_focus_test",
+    size = "small",
+    srcs = ["tip_context_focus_test.cc"],
+    deps = [
+        ":tip_context_focus",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_library(
     name = "tip_text_service",
     hdrs = ["tip_text_service.h"],
     tags = MOZC_TAGS.WIN_ONLY,
@@ -255,6 +274,7 @@ mozc_cc_library(
     tags = MOZC_TAGS.WIN_ONLY,
     target_compatible_with = ["@platforms//os:windows"],
     deps = [
+        ":tip_context_focus",
         ":tip_display_attributes",
         ":tip_dll_module",
         ":tip_edit_session",
@@ -773,6 +793,7 @@ mozc_cc_library(
     target_compatible_with = ["@platforms//os:windows"],
     deps = [
         ":tip_composition_util",
+        ":tip_context_focus",
         ":tip_dll_module",
         ":tip_inprocess_renderer",
         ":tip_input_mode_manager",
@@ -832,6 +853,7 @@ mozc_cc_library(
     target_compatible_with = ["@platforms//os:windows"],
     deps = [
         ":tip_composition_util",
+        ":tip_context_focus",
         ":tip_display_attributes",
         ":tip_dll_module",
         ":tip_input_mode_manager",

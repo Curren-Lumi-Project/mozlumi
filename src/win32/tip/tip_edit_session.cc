@@ -50,6 +50,7 @@
 #include "win32/base/deleter.h"
 #include "win32/base/input_state.h"
 #include "win32/tip/tip_composition_util.h"
+#include "win32/tip/tip_context_focus.h"
 #include "win32/tip/tip_dll_module.h"
 #include "win32/tip/tip_edit_session_impl.h"
 #include "win32/tip/tip_input_mode_manager.h"
@@ -284,15 +285,21 @@ class AsyncSessionCommandEditSessionImpl final
   AsyncSessionCommandEditSessionImpl(
       wil::com_ptr_nothrow<TipTextService> text_service,
       wil::com_ptr_nothrow<ITfContext> context,
-      const SessionCommand& session_command)
+      const SessionCommand& session_command, bool delayed)
       : text_service_(std::move(text_service)),
         context_(std::move(context)),
-        session_command_(session_command) {}
+        session_command_(session_command),
+        delayed_(delayed) {}
 
   // The ITfEditSession interface method.
   // This function is called back by the TSF thread manager when an edit
   // request is granted.
   STDMETHODIMP DoEditSession(TfEditCookie write_cookie) override {
+    // TSF can defer the write lock past a focus change after the timer fired.
+    if (delayed_ && !MayRunDelayedCommand(text_service_->GetThreadManager(),
+                                          context_.get())) {
+      return S_OK;
+    }
     Output output;
     TipPrivateContext* private_context =
         text_service_->GetPrivateContext(context_.get());
@@ -333,12 +340,14 @@ class AsyncSessionCommandEditSessionImpl final
   wil::com_ptr_nothrow<TipTextService> text_service_;
   wil::com_ptr_nothrow<ITfContext> context_;
   SessionCommand session_command_;
+  const bool delayed_;
 };
 
 bool OnSessionCommandAsync(TipTextService* text_service, ITfContext* context,
-                           const SessionCommand& session_command) {
+                           const SessionCommand& session_command,
+                           bool delayed = false) {
   auto edit_session = MakeComPtr<AsyncSessionCommandEditSessionImpl>(
-      text_service, context, session_command);
+      text_service, context, session_command, delayed);
 
   HRESULT edit_session_result = S_OK;
   const HRESULT hr = context->RequestEditSession(
@@ -958,7 +967,8 @@ bool TipEditSession::SendSessionCommandAsync(
     TipTextService* text_service,
     ITfContext* context,
     const commands::SessionCommand& session_command) {
-  return OnSessionCommandAsync(text_service, context, session_command);
+  return OnSessionCommandAsync(text_service, context, session_command,
+                               /*delayed=*/true);
 }
 
 bool TipEditSession::SubmitAsync(TipTextService* text_service,

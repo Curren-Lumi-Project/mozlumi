@@ -40,6 +40,7 @@
 
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
@@ -81,12 +82,12 @@ constexpr size_t kMaxErrorTimes = 5;
 constexpr absl::Duration kRetryIntervalTime = absl::Seconds(30);
 constexpr char kServiceName[] = "renderer";
 
-inline void CallCommand(IPCClientInterface* client,
-                        const commands::RendererCommand& command) {
+bool CallCommand(IPCClientInterface* client,
+                 const commands::RendererCommand& command) {
   std::string buf;
   if (!command.SerializeToString(&buf)) {
     LOG(ERROR) << "SerializeToString failed";
-    return;
+    return false;
   }
 
   // basically, we don't need to get the result
@@ -94,7 +95,9 @@ inline void CallCommand(IPCClientInterface* client,
 
   if (!client->Call(buf, &result, kIpcTimeout)) {
     LOG(ERROR) << "Cannot send the request: ";
+    return false;
   }
+  return true;
 }
 }  // namespace
 
@@ -223,14 +226,8 @@ class RendererLauncher : public RendererLauncherInterface {
     // ignore NOOP|SHUTDOWN
     if (command.type() == commands::RendererCommand::UPDATE) {
       absl::MutexLock l(mu_);
-#if defined(__linux__) && !defined(__ANDROID__)
-      // The latest update supersedes even a queued show/hide transition.
+      // A hide must supersede a show queued while the renderer was starting.
       pending_command_ = command;
-#else
-      if (!pending_command_.has_value()) {
-        pending_command_ = command;
-      }
-#endif
     }
   }
 
@@ -239,6 +236,8 @@ class RendererLauncher : public RendererLauncherInterface {
   }
 
  private:
+  friend class RendererClient;
+
   enum class RendererStatus {
     RENDERER_UNKNOWN = 0,
     RENDERER_LAUNCHING = 1,
@@ -454,6 +453,39 @@ RendererClient::~RendererClient() {
   ExecCommand(command);
 }
 
+void RendererClient::SetLaunchingForTesting(bool launching) {
+  CHECK(ipc_client_factory_for_testing_ != nullptr);
+  CHECK(renderer_launcher_for_testing_ == nullptr);
+  auto* launcher =
+      static_cast<RendererLauncher*>(default_renderer_launcher_.get());
+  if (launching) {
+    launcher->ipc_client_factory_interface_ = ipc_client_factory_for_testing_;
+    launcher->SetStatus(RendererLauncher::RendererStatus::RENDERER_LAUNCHING);
+  } else {
+    launcher->FlushPendingCommand();
+  }
+}
+
+bool RendererClient::ExecCommandForSender(
+    const commands::RendererCommand& command,
+    const std::function<bool()>& wait_to_retry) {
+  constexpr int kMaxHideRetries = 2;
+  const bool hide = command.type() == commands::RendererCommand::UPDATE &&
+                    !command.visible();
+  for (int retry = 0;; ++retry) {
+    if (ExecCommandInternal(command, /*report_send_failure=*/true)) {
+      return true;
+    }
+    if (!hide || retry == kMaxHideRetries) {
+      return false;
+    }
+    if (!wait_to_retry()) {
+      // The failed update has been superseded, or the sender is stopping.
+      return true;
+    }
+  }
+}
+
 bool RendererClient::Activate() {
   if (IsAvailable()) {  // already running
     return true;
@@ -499,6 +531,11 @@ void RendererClient::set_suppress_error_dialog(bool suppress) {
 }
 
 bool RendererClient::ExecCommand(const commands::RendererCommand& command) {
+  return ExecCommandInternal(command, /*report_send_failure=*/false);
+}
+
+bool RendererClient::ExecCommandInternal(
+    const commands::RendererCommand& command, bool report_send_failure) {
   RendererLauncherInterface* absl_nonnull renderer_launcher =
       GetRendererLauncher();
 
@@ -526,6 +563,12 @@ bool RendererClient::ExecCommand(const commands::RendererCommand& command) {
   // checked here.  See also b/3264926.
   // TODO(yukawa): Check any other error.
   if (client->GetLastIPCError() == IPC_TIMEOUT_ERROR) {
+#if defined(_WIN32) || defined(__APPLE__)
+    if (command.type() == commands::RendererCommand::UPDATE &&
+        !command.visible()) {
+      renderer_launcher->SetPendingCommand(command);
+    }
+#endif
     return false;
   }
 
@@ -535,13 +578,11 @@ bool RendererClient::ExecCommand(const commands::RendererCommand& command) {
     // We don't need to send HIDE if the renderer is not running
     if (command.type() == commands::RendererCommand::UPDATE &&
         (!is_window_visible_ || !command.has_output())) {
-#if defined(__linux__) && !defined(__ANDROID__)
-      // Supersede an earlier show queued during a restart cooldown.
+      // Invalidate a pending show without launching a renderer just to hide it.
       renderer_launcher->SetPendingCommand(command);
-#endif
-      LOG(WARNING) << "Discards a HIDE command since the "
-                   << "renderer is not running";
-      return true;
+      // A transient disconnect can also leave an existing window visible.
+      // Only the Windows sender retries, without starting a new renderer.
+      return !report_send_failure || is_window_visible_;
     }
 #if defined(__linux__) && !defined(__ANDROID__)
     if (client->GetLastIPCError() == IPC_INVALID_SERVER) return false;
@@ -588,9 +629,8 @@ bool RendererClient::ExecCommand(const commands::RendererCommand& command) {
 #if defined(__linux__) && !defined(__ANDROID__)
   renderer_launcher->OnConnected(client->GetServerProcessId());
 #endif
-  CallCommand(client.get(), command);
-
-  return true;
+  const bool sent = CallCommand(client.get(), command);
+  return sent || !report_send_failure;
 }
 
 IPCClientFactoryInterface* absl_nonnull RendererClient::GetIPCClientFactory()

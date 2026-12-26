@@ -49,6 +49,8 @@ class TipUiHandler {
   static void OnDeactivate(TipTextService* text_service);
   static void OnDocumentMgrChanged(TipTextService* text_service,
                                    ITfDocumentMgr* document_manager);
+  static void OnDocumentSwitch(TipTextService* text_service,
+                               ITfDocumentMgr* focused_document_manager);
   static void OnFocusChange(TipTextService* text_service,
                             ITfDocumentMgr* focused_document_manager);
   static bool Update(TipTextService* text_service, ITfContext* context,
