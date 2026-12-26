@@ -28,7 +28,7 @@ On upgrade, WiX removes only the obsolete Zenz GGUF and its notice.
 
 - source-tree file: `x64/llama-server.exe`
 - PE: x64 / 0x8664
-- SHA256: `CFACBC6B6793721DB9BB02DD8446A6E81A56766C5F53D0F5A9B4CC374D5038DF`
+- SHA256: `257FC64AA7EF8247A3E5C318FDA376C27944FEADE46F35DB6B21782E5D1711C4`
 
 ### ARM64
 
@@ -38,7 +38,7 @@ On upgrade, WiX removes only the obsolete Zenz GGUF and its notice.
 
 ## Build provenance and compatibility
 
-- Windows x64 **rebuilt** isolated MSVC candidate SHA256: `CFACBC6B6793721DB9BB02DD8446A6E81A56766C5F53D0F5A9B4CC374D5038DF`. This is not a claim of binary identity with earlier unavailable experimental builds.
+- Windows x64 **rebuilt** isolated MSVC candidate SHA256: `257FC64AA7EF8247A3E5C318FDA376C27944FEADE46F35DB6B21782E5D1711C4`. This is not a claim of binary identity with earlier unavailable experimental builds.
 - Windows x64 applies the tracked tokenizer, dual-liveness and spec_v1 patches. The x64 build uses LF sources. Its four patched file hashes in windows.x64 match macos. The shared Windows vocabulary hash above records the original ARM64 input.
 - Portable ARM64 candidate SHA256: `6BDE0FAF466261C8233298ECB2BDF01A78AAEBE9729C03BA4EA95F045F772737`.
 - Windows ARM64 applies the tracked tokenizer patch, but not the dual-liveness patch. Build on native ARM64 with ClangCL, `GGML_NATIVE=OFF`, and `GGML_CPU_ARM_ARCH=armv8-a`; audit normal and delay-load PE imports for OS/UCRT/VC runtime dependencies.

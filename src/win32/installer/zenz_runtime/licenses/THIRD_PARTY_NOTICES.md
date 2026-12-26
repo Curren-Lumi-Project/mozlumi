@@ -20,7 +20,7 @@ This product includes third-party software and model files.
   - x64/llama-server.exe
   - arm64/llama-server.exe
 - Installed file name: llama-server.exe
-- Runtime policy: CPU-only; ggml/llama are statically linked into llama-server.exe. Windows x64 is an isolated MSVC Release build with the tracked tokenizer, dual-liveness and spec_v1 patches (SHA256 CFACBC6B6793721DB9BB02DD8446A6E81A56766C5F53D0F5A9B4CC374D5038DF). Windows ARM64 is a ClangCL build with the tokenizer patch, GGML_NATIVE=OFF, GGML_CPU_ARM_ARCH=armv8-a (SHA256 6BDE0FAF466261C8233298ECB2BDF01A78AAEBE9729C03BA4EA95F045F772737). Source is pinned to upstream v0.7.0; MSI installed-lifecycle validation remains pending.
+- Runtime policy: CPU-only; ggml/llama are statically linked into llama-server.exe. Windows x64 is an isolated MSVC Release build with the tracked tokenizer, dual-liveness and spec_v1 patches (SHA256 257FC64AA7EF8247A3E5C318FDA376C27944FEADE46F35DB6B21782E5D1711C4). Windows ARM64 is a ClangCL build with the tokenizer patch, GGML_NATIVE=OFF, GGML_CPU_ARM_ARCH=armv8-a (SHA256 6BDE0FAF466261C8233298ECB2BDF01A78AAEBE9729C03BA4EA95F045F772737). Source is pinned to upstream v0.7.0; MSI installed-lifecycle validation remains pending.
 - Microsoft Visual C++ runtime DLLs remain external dependencies and are supplied by the architecture-specific MSI runtime payload.
 - License: MIT License
 
