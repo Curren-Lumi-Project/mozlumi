@@ -3,6 +3,7 @@
 #include <chrono>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -781,6 +782,16 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
     auto config = config::ConfigHandler::GetProductDefaultConfig();
     config.set_use_ai_conversion(true);
     config.set_ai_candidate_first(false);
+#ifndef NDEBUG
+    // These scripted replies test ranking, not how fast a debug build can
+    // replay a reading. Keep the search clock stable through Poll and Enter.
+    // The real Enter deadline and the worker timeouts are independent.
+    if (reading) {
+      reading_clock_.emplace();
+    } else {
+      reading_clock_.reset();
+    }
+#endif
     config.set_ai_candidate_auto_first(reading != nullptr);
     config.set_enter_commit_candidate(commit_shown
         ? config::Config::ENTER_COMMIT_SHOWN
@@ -903,6 +914,9 @@ class AiHistoryTest : public testing::TestWithTempUserProfile {
     EXPECT_FALSE(RemoveLearning("卵", "たなご", prediction));
   }
 
+#ifndef NDEBUG
+  std::optional<engine::ScopedReadingClockForTest> reading_clock_;
+#endif
   std::unique_ptr<Engine> engine_;
   std::unique_ptr<Session> session_;
   commands::Command pending_;
@@ -1515,9 +1529,6 @@ TEST_F(AiHistoryTest, MultiKeyReadingUsesStrictForcedGain) {
 }
 
 TEST_F(AiHistoryTest, MultiKeyReadingCompetesWithStrayRomaji) {
-#ifndef NDEBUG
-  engine::ScopedReadingClockForTest reading_clock;
-#endif
   for (double ordinary : {55.0, 70.0}) {
     StartTypo(false, TypoReply::Mode::kStrong, false, "denhsa",
               std::make_unique<MultiKeyReply>(61.0, ordinary));

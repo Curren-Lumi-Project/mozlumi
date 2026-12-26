@@ -1743,6 +1743,9 @@ TEST_F(EngineConverterTest, AiReadingUsesOriginalCandidatesBeforeReverse) {
 }
 
 TEST_F(EngineConverterTest, OneKeyReadingUsesTheActiveComposer) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
   auto matches = [&](const std::string& raw, const std::string& reading) {
     composer_->EditErase();
     for (char c : raw) composer_->InsertCharacter(std::string(1, c));
@@ -1814,6 +1817,9 @@ TEST_F(EngineConverterTest, ReadingKeyDistanceUsesClosestActualSpelling) {
 }
 
 TEST_F(EngineConverterTest, PromoteReadingOnlyOverRestorableUnlearnedText) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
   auto mock = std::make_shared<MockConverter>();
   EngineConverter converter(mock, request_, config_);
   Segments segments;
@@ -1856,6 +1862,9 @@ TEST_F(EngineConverterTest, PromoteReadingOnlyOverRestorableUnlearnedText) {
 }
 
 TEST_F(EngineConverterTest, KanaPromotesOnlySurvivingOneKeyOffers) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
   auto mock = std::make_shared<MockConverter>();
   EngineConverter converter(mock, request_, config_);
   Segments segments;
@@ -1925,6 +1934,9 @@ TEST_F(EngineConverterTest, KanaPromotesOnlySurvivingOneKeyOffers) {
 
 #if MOZLUMI_CURREN_DESKTOP
 TEST_F(EngineConverterTest, KanaRestoresSegmentsAfterAutomaticAiMerge) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
   auto mock = std::make_shared<MockConverter>();
   EngineConverter converter(mock, request_, config_);
   composer_->InsertCharacter("kamabokonoinbou");
@@ -2215,6 +2227,9 @@ TEST_F(EngineConverterTest, AlreadyPromotedReadingCannotBeInsertedAgain) {
 }
 
 TEST_F(EngineConverterTest, OneEditPrecedesAlternateReverseSpelling) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
   // "wa" leaves x pending. The reverse index cannot start at this rule,
   // so the best path it can find on its own is more than one edit.
   table_ = std::make_shared<composer::Table>();
@@ -2446,6 +2461,9 @@ TEST_F(EngineConverterTest, FixedReadingLeavesPendingKeysForNextChunk) {
 }
 
 TEST_F(EngineConverterTest, ReadingEditsReachLongNoncanonicalTail) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
   for (const size_t length : {24, 190}) {
     std::string stem = "shia";  // The default reverse spelling starts with si.
     for (size_t i = 6; i < length; i += 2) stem += "ka";
@@ -2461,6 +2479,9 @@ TEST_F(EngineConverterTest, ReadingEditsReachLongNoncanonicalTail) {
 }
 
 TEST_F(EngineConverterTest, DistantEditsSkipReplayButStillSearch) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
   composer_->InsertCharacter("kakakakakakakakakakaka");
   const std::string target = "きかかかかかかかかかき";
   int checks = 0;
@@ -2481,6 +2502,9 @@ TEST_F(EngineConverterTest, LongCustomRulesCannotBeSplitAtVowels) {
 }
 
 TEST_F(EngineConverterTest, ReadingWindowMatchesExhaustiveReplay) {
+#ifndef NDEBUG
+  ScopedReadingClockForTest reading_clock;
+#endif
   // Reference: enumerate every legal single edit without using kana offsets.
   // Reuse each exhaustive result set for multiple independent target readings.
   std::mt19937 random(137);
