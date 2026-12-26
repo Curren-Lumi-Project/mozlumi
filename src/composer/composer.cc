@@ -33,6 +33,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <utility>
@@ -1100,6 +1101,68 @@ std::string Composer::GetTransliteratedText(
 
 std::string Composer::GetRawString() const {
   return common::GetRawString(composition_);
+}
+
+std::vector<Composer::ConversionBoundary> Composer::GetConversionBoundaries()
+    const {
+  const auto& chunks = composition_.GetCharChunkList();
+  std::vector<ConversionBoundary> result;
+  result.reserve(chunks.size() + 1);
+  result.push_back({0, 0});
+  for (const auto& chunk : chunks) {
+    size_t length;
+    const bool last = &chunk == &chunks.back();
+    if (last || chunk.GetTransliterator(Transliterators::LOCAL) ==
+                    Transliterators::HALF_KATAKANA) {
+      // Count a half-width kana and its voicing mark as one character,
+      // just as the normalized reading does when locating the edit.
+      std::string text;
+      if (last) {
+        chunk.AppendFixedResult(Transliterators::LOCAL, &text);
+      } else {
+        chunk.AppendResult(Transliterators::LOCAL, &text);
+      }
+      length = Util::CharsLen(japanese_util::HalfWidthToFullWidth(text));
+    } else {
+      length = chunk.GetLength(Transliterators::LOCAL);
+    }
+    result.push_back({result.back().reading + length,
+                      result.back().raw +
+                          chunk.GetLength(Transliterators::RAW_STRING)});
+  }
+  return result;
+}
+
+std::string Composer::GetFixedConversionPrefix(size_t* raw_length) const {
+  const auto& chunks = composition_.GetCharChunkList();
+  auto end = chunks.end();
+  while (end != chunks.begin() && !std::prev(end)->IsFixed()) --end;
+  std::string result;
+  if (raw_length != nullptr) *raw_length = 0;
+  for (auto it = chunks.begin(); it != end; ++it) {
+    const size_t start = result.size();
+    it->AppendResult(Transliterators::LOCAL, &result);
+    // TransformCharactersForNumbers can change punctuation next to digits
+    // or letters. A half-width kana may still combine with a voicing mark.
+    const auto part = absl::string_view(result).substr(start);
+    bool stable = true;
+    for (ConstChar32Iterator c(part); !c.Done(); c.Next()) {
+      const char32_t cp = c.Get();
+      if (cp == U'ー' || cp == U'、' || cp == U'。' ||
+          (cp >= 0xff66 && cp <= 0xff9f)) {
+        stable = false;
+        break;
+      }
+    }
+    if (!stable) {
+      result.resize(start);
+      break;
+    }
+    if (raw_length != nullptr) {
+      *raw_length += it->GetLength(Transliterators::RAW_STRING);
+    }
+  }
+  return result;
 }
 
 std::string Composer::GetRawSubString(const size_t position,

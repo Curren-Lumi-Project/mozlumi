@@ -26,6 +26,11 @@ size_t IndexOf(const std::vector<StrayRomajiEdit>& edits,
   return edits.size();
 }
 
+TEST(StrayRomajiFixTest, ExpandedLatinWordIgnoresIntentionalPrefix) {
+  EXPECT_TRUE(HasExpandedLatinWord("LongNameのごおｇぇ", "LongNameのgoogle"));
+  EXPECT_FALSE(HasExpandedLatinWord("LongNameのだｋら", "LongNameのだkら"));
+}
+
 TEST(StrayRomajiFixTest, ExpandedLatinWordRequiresStrayLettersInThisSegment) {
   EXPECT_TRUE(HasExpandedLatinWord("ごおgぇで", "googleで"));
   EXPECT_TRUE(HasExpandedLatinWord("あんｄろいｄの", "Androidの"));

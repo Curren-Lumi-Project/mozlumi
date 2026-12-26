@@ -398,17 +398,10 @@ signing="$(contract_value "$contract" signing)"
 [[ "$signing" == "downstream_after_lipo" ]] ||
   die "Unexpected signing contract"
 
-if [[ -n "${MOZKEY_ZENZ_EXPECTED_CONTRACT:-}" ]]; then
-  expected_contract="${MOZKEY_ZENZ_EXPECTED_CONTRACT:A}"
-
-  [[ -f "$expected_contract" ]] ||
-    die "Expected contract file missing: $expected_contract"
-
-  [[ "$(sha256_file "$expected_contract")" == "$(sha256_file "$contract")" ]] ||
-    die "Embedded BUILD-CONTRACT differs from expected build input"
-
-  echo "Expected BUILD-CONTRACT identity = EXACT"
-fi
+# The packaged contract includes the model substitution. Verify the entire
+# generated contract against the supplied base (also on a clean checkout).
+base_contract="${MOZKEY_ZENZ_EXPECTED_CONTRACT:-$script_dir/BUILD-CONTRACT.txt}"
+[[ -f "$base_contract" ]] || die "Expected contract file missing: $base_contract"
 
 echo "Builder SHA256            = $builder_sha"
 echo "Unsigned runtime SHA256   = $unsigned_universal_sha"
@@ -424,7 +417,7 @@ echo "Model SHA256 = $actual_model_sha"
 # Check the exact private GGUF, its contract and the generated notices
 # independently of the platform-shared upstream runtime assets.
 /usr/bin/python3 "$script_dir/checked/curren_assets.py" verify \
-  "$model" "$script_dir/BUILD-CONTRACT.txt" \
+  "$model" "$base_contract" \
   "$script_dir/licenses/THIRD_PARTY_NOTICES.md" \
   "$src_root/data/installer/credits_en.html" "$runtime"
 [[ "$actual_model_sha" == "$(contract_value "$contract" model_sha256)" ]] ||

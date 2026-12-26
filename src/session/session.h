@@ -984,7 +984,9 @@ class Session {
   // Mozlumi: AI candidates.
   void MaybeScheduleAiCandidates(commands::Command* command);
   bool ApplyAiCandidates(commands::Command* command);
-  bool ApplyAiCandidatesInternal(commands::Command* command);
+  bool ApplyAiCandidatesInternal(
+      commands::Command* command,
+      std::optional<engine::AiReadingPromotion>* reading_fix);
   void AttachAiCandidatesPollCallback(commands::Command* command) const;
   void ClearAiCandidates();
   void ClearConversionAiState();

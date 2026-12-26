@@ -4394,6 +4394,7 @@ bool Session::Undo(commands::Command* command) {
   RecentCommitClear();
   recent_commit_snapshot_.clear();
   self_fix_converted_raws_.clear();
+  ClearConversionAiState();
   PopUndoContext();
 
   if (result_size > 0) {
@@ -8300,7 +8301,8 @@ bool Session::ApplyAiCandidates(commands::Command* command) {
     return result;
   }
   const bool was_pending = pending_ai_candidates_.pending;
-  const bool result = ApplyAiCandidatesInternal(command);
+  std::optional<engine::AiReadingPromotion> reading_fix;
+  const bool result = ApplyAiCandidatesInternal(command, &reading_fix);
   // The AI candidate is done (applied, rejected or timed out): the AI rank
   // (when the AI conversion differs) and the typo scoring go next on the same
   // Zenz worker.
@@ -8312,9 +8314,9 @@ bool Session::ApplyAiCandidates(commands::Command* command) {
         return result;
       }
     }
-    if (!finishing_ai_before_commit_ || CanPromoteTypoFix() ||
+    if (reading_fix || !finishing_ai_before_commit_ || CanPromoteTypoFix() ||
         CanScoreAiReadingFix()) {
-      MaybeScheduleTypoZenz(command);
+      MaybeScheduleTypoZenz(command, std::move(reading_fix));
     }
   }
   return result;
@@ -8360,7 +8362,9 @@ void Session::FinishAiWorkBeforeCommit() {
   const bool wait_for_stray = CanPromoteTypoFix();
   // Generation may first discover the reading fix inside this wait loop.
   const auto wait_for_typo = [&] {
-    return wait_for_stray || pending_typo_zenz_.has_forced_scores() ||
+    // A kana batch may still lead to a second, typed-reading comparison.
+    return wait_for_stray || !pending_typo_zenz_.original.empty() ||
+           pending_typo_zenz_.has_forced_scores() ||
            !pending_typo_zenz_.ai_offers.empty();
   };
   const auto has_work = [&] {
@@ -8410,7 +8414,7 @@ void Session::FinishAiWorkBeforeCommit() {
       break;
     }
     const auto step = absl::Milliseconds(kAiWaitBeforeCommitStepMsec);
-    absl::SleepFor(wait_for_typo() ? std::min(step, remaining) : step);
+    absl::SleepFor(std::min(step, remaining));
   }
   finishing_ai_before_commit_ = false;
   ai_commit_deadline_ = absl::InfiniteFuture();
@@ -8459,7 +8463,9 @@ bool Session::RestoreShownBeforeUnseenAiFirst() {
   return true;
 }
 
-bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
+bool Session::ApplyAiCandidatesInternal(
+    commands::Command* command,
+    std::optional<engine::AiReadingPromotion>* reading_fix) {
   command->mutable_output()->set_consumed(true);
   const commands::SessionCommand& session_command = command->input().command();
   const bool current_generation =
@@ -8603,7 +8609,7 @@ bool Session::ApplyAiCandidatesInternal(commands::Command* command) {
             context_->composer(), fix, expired);
         // A distance outside 1..3 can still use the typed-reading check.
         if (!expired()) {
-          MaybeScheduleTypoZenz(command, std::move(fix));
+          *reading_fix = std::move(fix);
         }
       }
       return true;
@@ -8894,6 +8900,7 @@ void Session::AttachAiRankPollCallback(commands::Command* command) const {
 void Session::MaybeScheduleAiRank(commands::Command* command) {
   PendingAiRank prepared = std::move(pending_ai_rank_);
   ClearAiRank();
+  if (Clock::GetAbslTime() >= ai_commit_deadline_) return;
   const config::Config& config = context_->GetConfig();
   if (!prepared.prepared || !HasZenzBackend() ||
       !config.use_ai_conversion() || !config.ai_candidate_auto_first() ||
@@ -9078,9 +9085,13 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
   request.reading_katakana = prompt_builder.HiraganaToKatakana(prepared.key);
   request.left_context = assembled_context.left.prompt_context;
   request.pipe_name = config.zenz_live_correction_pipe_name();
-  request.timeout_msec = 1500;
   request.max_output_chars = 256;
   request.issued_at = Clock::GetAbslTime();
+  const auto remaining = absl::ToInt64Milliseconds(
+      std::min(absl::Milliseconds(1500),
+               ai_commit_deadline_ - request.issued_at));
+  if (remaining <= 0) return;
+  request.timeout_msec = remaining;
 
   prepared.prepared = false;
   prepared.pending = true;
@@ -9691,6 +9702,7 @@ void Session::MaybeScheduleTypoZenz(
     commands::Command* command,
     std::optional<engine::AiReadingPromotion> reading_fix, bool rank_applied) {
   ClearTypoZenz();
+  if (Clock::GetAbslTime() >= ai_commit_deadline_) return;
   const config::Config& config = context_->GetConfig();
   // Build 89: the fixes of a conversion can be turned off
   // (use_typo_correction_conversion).
@@ -9725,7 +9737,11 @@ void Session::MaybeScheduleTypoZenz(
   }
 #endif
   const bool has_ai_offer = reading_fix.has_value();
-  if (reading_fix && (reading_fix->key_edits < 1 || reading_fix->key_edits > 3)) {
+  // A single edit with Latin input cannot win the forced-reading check.
+  // Keep the offer eligible for the independent typed-reading comparison.
+  if (reading_fix &&
+      (reading_fix->key_edits < 1 || reading_fix->key_edits > 3 ||
+       (reading_fix->key_edits == 1 && !CanScoreAiReadingFix()))) {
     reading_fix.reset();
   }
   const bool force_pairs = reading_fix || !kana_fixes.empty();
@@ -9834,9 +9850,13 @@ void Session::MaybeScheduleTypoZenz(
   request.reading_katakana = prompt_builder.HiraganaToKatakana(typed_key);
   request.left_context = assembled_context.left.prompt_context;
   request.pipe_name = config.zenz_live_correction_pipe_name();
-  request.timeout_msec = kTypoScoreTimeoutMsec;
   request.max_output_chars = 256;
   request.issued_at = Clock::GetAbslTime();
+  const auto remaining = absl::ToInt64Milliseconds(
+      std::min(absl::Milliseconds(kTypoScoreTimeoutMsec),
+               ai_commit_deadline_ - request.issued_at));
+  if (remaining <= 0) return;
+  request.timeout_msec = remaining;
 
   pending_typo_zenz_.kana_fixes = std::move(kana_fixes);
   pending_typo_zenz_.reading_fix = std::move(reading_fix);

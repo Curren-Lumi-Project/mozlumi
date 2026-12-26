@@ -403,6 +403,12 @@ class EngineConverter : public EngineConverterInterface {
 
   friend class EngineConverterTest;
 
+  // The caller supplies the shared wall-clock deadline. The replay count
+  // is enforced here independently of scheduling and machine speed.
+  static bool CanReplayOneEdit(const composer::Composer& composer,
+                               absl::string_view reading,
+                               const std::function<bool()>& expired);
+
   // Resets the result value stored at the previous command.
   void ResetResult();
 
@@ -435,6 +441,7 @@ class EngineConverter : public EngineConverterInterface {
   // candidate.
   std::string GetTypingCorrectionHint() const;
   bool RestoreTypedSegmentsForTypoPromotion();
+  void ClearSentenceTypoState();
   bool CanRestoreTypedReading(const AiReadingPromotion& fix) const;
   // Mozlumi (1.3.7 Build 101): a typo fix of the whole conversion in the top
   // segment, and whether one is a candidate now (typing_correction_offered_
@@ -611,6 +618,9 @@ class EngineConverter : public EngineConverterInterface {
   // it, the candidate selection shortcuts are not used right after a
   // conversion (candidate_shortcut_only_after_move).
   bool candidate_moved_ = false;
+  // Unlike the per-segment shortcut state, these cover the whole conversion.
+  bool user_edited_conversion_ = false;
+  bool recognized_latin_word_ = false;
 
   // Mutable values of |config_|.  These values may be changed temporarily per
   // session.

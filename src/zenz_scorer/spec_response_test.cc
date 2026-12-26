@@ -33,6 +33,20 @@ void Check(const std::string& json, size_t jobs, bool valid) {
 #endif
 }
 
+TEST(SpecResponseTest, RejectsOversizedOrNulEncodedResponse) {
+  std::string json = R"({"content":"春🌸"})";
+  json.resize(65536, ' ');
+  Check(json, 0, true);
+  Check(json + " ", 0, false);
+  // Foundation accepts UTF-16 without a BOM. The wire format is UTF-8.
+  std::string wide;
+  for (char ch : std::string(R"({"content":"a"})")) {
+    wide += ch;
+    wide += '\0';
+  }
+  Check(wide, 0, false);
+}
+
 TEST(SpecResponseTest, Generation) {
   Check(R"({"content":"春\ud83c\udf38"})", 0, true);
   Check(R"({"content":"春")", 0, false);

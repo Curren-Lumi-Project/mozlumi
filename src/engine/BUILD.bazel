@@ -492,6 +492,7 @@ mozc_cc_test(
         ":engine_converter",
         ":engine_converter_interface",
         "//base:util",
+        "//base/strings:japanese",
         "//composer",
         "//composer:table",
         "//converter:attribute",

@@ -172,12 +172,16 @@ AboutDialog::AboutDialog(QWidget *parent)
     // using the actual font metrics and keep the button at the bottom right.
     const int dx = std::max(0, gridLayout_3->sizeHint().width() -
                                    gridLayoutWidget_2->width());
-    const int dy = model_label->sizeHint().height() +
-                   gridLayout_3->verticalSpacing();
+    const int rows = std::max(model_label->sizeHint().height() +
+                                  gridLayout_3->verticalSpacing(),
+                              gridLayout_3->sizeHint().height() -
+                                  gridLayoutWidget_2->height());
+    const int dy = rows + std::max(0, gridLayoutWidget_2->geometry().bottom() +
+                                         1 - pushButton->y());
     const QSize extra(dx, dy);
     setFixedSize(size() + extra);
     color_frame->resize(color_frame->size() + extra);
-    gridLayoutWidget_2->resize(gridLayoutWidget_2->size() + extra);
+    gridLayoutWidget_2->resize(gridLayoutWidget_2->size() + QSize(dx, rows));
     pushButton->move(pushButton->pos() + QPoint(dx, dy));
   }
 

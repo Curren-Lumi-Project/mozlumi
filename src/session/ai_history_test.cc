@@ -3,6 +3,7 @@
 #include <TargetConditionals.h>
 #endif
 
+#include <atomic>
 #include <chrono>
 #include <limits>
 #include <memory>
@@ -11,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "composer/table.h"
 #include "config/config_handler.h"
@@ -99,6 +101,69 @@ class SessionTestPeer {
     ASSERT_TRUE(cmd->output().has_callback());
   }
 #endif
+
+  static void UndoWithPendingConversion(Session& s) {
+    s.PushUndoContext();
+    SeedPending(s);
+    commands::Command undo;
+    ASSERT_TRUE(s.Undo(&undo));
+    EXPECT_FALSE(s.HasUndoContext());
+    ExpectCleared(s);
+  }
+
+  // Start the clock at the scheduling boundary. In a debug build the
+  // preceding conversion can use the whole Enter budget before this point.
+  static void SubmitDuringEnter(Session& s, bool rank) {
+    s.ClearAiCandidates();
+    if (rank) {
+      auto& prepared = s.pending_ai_rank_;
+      prepared.prepared = true;
+      prepared.key = s.context_->composer().GetQueryForConversion();
+      prepared.mozc_value = "反映";
+      prepared.ai_value = "繁栄";
+      prepared.changed.push_back({0, prepared.key, prepared.ai_value});
+    }
+    commands::Command poll;
+    s.finishing_ai_before_commit_ = true;
+    s.ai_commit_deadline_ = absl::Now() + absl::Milliseconds(200);
+    if (rank) {
+      s.MaybeScheduleAiRank(&poll);
+    } else {
+      s.MaybeScheduleTypoZenz(&poll);
+    }
+    EXPECT_TRUE(poll.output().has_callback());
+  }
+
+  static void CheckExpiredSubmission(Session& s) {
+    s.ClearAiCandidates();
+    s.finishing_ai_before_commit_ = true;
+    s.ai_commit_deadline_ = absl::InfinitePast();
+    commands::Command poll;
+    s.MaybeScheduleTypoZenz(&poll);
+    EXPECT_FALSE(s.pending_typo_zenz_.pending);
+    EXPECT_FALSE(poll.output().has_callback());
+  }
+
+  static void WaitForKanaScore(Session& s) {
+    s.ClearAiCandidates();
+    auto& pending = s.pending_typo_zenz_;
+    pending.pending = true;
+    pending.generation = ++s.zenz_live_generation_;
+    pending.key = s.context_->composer().GetQueryForConversion();
+    pending.original = "田中";
+    pending.fixes.emplace_back();
+    pending.issued_at = absl::Now();
+    ZenzLiveRequest request;
+    request.generation = pending.generation;
+    request.key = pending.key;
+    request.prompt = zenz::EncodeZenzTypoBatchPrompt(
+        "\uEE02\uEE00", {"タナカ\uEE01", "タナガ\uEE01"});
+    request.timeout_msec = 100;
+    request.issued_at = pending.issued_at;
+    s.zenz_live_corrector_->Submit(std::move(request));
+    s.FinishAiWorkBeforeCommit();
+    EXPECT_FALSE(s.pending_typo_zenz_.pending);
+  }
 
   static bool ReadingScorePending(const Session& s) {
     return s.pending_typo_zenz_.pending &&
@@ -380,6 +445,43 @@ class MultiKeyReply : public ZenzClient {
  private:
   double gain_;
   double ordinary_;
+};
+
+class ObservedScoreReply : public ZenzClient {
+ public:
+  explicit ObservedScoreReply(std::string answer, bool multi = false)
+      : answer_(std::move(answer)), multi_(multi) {}
+  bool IsAvailable() const override { return true; }
+  ZenzLiveResponse Convert(const ZenzLiveRequest& req) override {
+    ZenzLiveResponse response;
+    response.generation = req.generation;
+    response.key = req.key;
+    response.ok = true;
+    std::string prefix;
+    std::vector<std::string> jobs;
+    if (!zenz::DecodeZenzTypoBatchPrompt(req.prompt, &prefix, &jobs)) {
+      response.value = answer_.empty() ? req.mozc_value : answer_;
+      return response;
+    }
+    if (req.timeout_msec > max_timeout.load()) max_timeout = req.timeout_msec;
+    std::vector<zenz::ZenzTypoBatchResult> scores;
+    for (const auto& job : jobs) {
+      const bool match = job.ends_with("\uEE01" + answer_) &&
+                         !answer_.empty();
+      const bool same = job.starts_with(req.reading_katakana + "\uEE01");
+      if (match && !same) ++forced;
+      scores.push_back({true, match && (multi_ != same) ? -1.0 : -100.0,
+                        0, ""});
+    }
+    response.value = zenz::EncodeZenzTypoBatchResponse(scores);
+    return response;
+  }
+  std::atomic<int> forced{0};
+  std::atomic<int> max_timeout{0};
+
+ private:
+  const std::string answer_;
+  const bool multi_;
 };
 
 class TypedReadingReply : public ZenzClient {
@@ -993,8 +1095,10 @@ TEST_F(AiHistoryTest, AttachedQuestionMarkRetainsAiCandidate) {
   SessionTestPeer::RequestAfterResize(*session_, &joined);
   ASSERT_TRUE(joined.output().has_callback());
   ASSERT_NO_FATAL_FAILURE(Poll(std::move(joined)));
+  // Keep the joined candidate available without overriding the user's resize.
   EXPECT_TRUE(ranked_);
-  EXPECT_EQ(shown_, "繁栄？");
+  EXPECT_EQ(shown_, "反映？");
+  ASSERT_NO_FATAL_FAILURE(Commit("繁栄？", true));
 }
 
 TEST_F(AiHistoryTest, LateRankDoesNotReplaceResizedSegment) {
@@ -1038,6 +1142,65 @@ TEST_F(AiHistoryTest, RejectedWordIsNotAdvertisedByAnUnchangedLabel) {
 }
 
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
+TEST_F(AiHistoryTest, AutoFirstProtectsRecognizedEnglishBothScores) {
+  for (bool multi : {false, true}) {
+    StartTypo(false, TypoReply::Mode::kStrong, false, "googlede",
+              std::make_unique<ObservedScoreReply>("午後で", multi));
+    ASSERT_EQ(typed_, "googleで");
+    Poll(std::move(pending_));
+    EXPECT_EQ(shown_, typed_) << multi;
+  }
+}
+
+TEST_F(AiHistoryTest, ExplicitCorrectionDoesNotTrainMistypedReading) {
+  StartTypo(false, TypoReply::Mode::kSmall);
+  Poll(std::move(pending_));
+  ASSERT_EQ(shown_, typed_);
+  const auto key = session_->context().composer().GetQueryForConversion();
+  Commit("電車", true);
+  EXPECT_FALSE(RemoveLearning("電車", key));
+}
+
+TEST_F(AiHistoryTest, NoForcedPairForOneLatinEdit) {
+  auto reply = std::make_unique<ObservedScoreReply>("卵", true);
+  auto* observed = reply.get();
+  StartTypo(false, TypoReply::Mode::kStrong, false, "tamgo", std::move(reply));
+  Poll(std::move(pending_));
+  EXPECT_EQ(observed->forced.load(), 0);
+  EXPECT_EQ(shown_, typed_);
+}
+
+TEST_F(AiHistoryTest, EnterWaitsForKanaBeforeTypedReadingCheck) {
+  StartTypo(false, TypoReply::Mode::kStrong, false, "tanaka",
+            std::make_unique<TypoReply>(TypoReply::Mode::kTimeout));
+  SessionTestPeer::WaitForKanaScore(*session_);
+}
+
+TEST_F(AiHistoryTest, ExpiredEnterCannotStartNewWork) {
+  StartTypo(false);
+  SessionTestPeer::CheckExpiredSubmission(*session_);
+}
+
+TEST_F(AiHistoryTest, WorkerTimeoutWithinEnterBudget) {
+  for (bool rank : {false, true}) {
+    auto reply = std::make_unique<ObservedScoreReply>(rank ? "繁栄" : "");
+    auto* observed = reply.get();
+    StartTypo(false, TypoReply::Mode::kStrong, false,
+              rank ? "hanei" : "denhsa", std::move(reply));
+    SessionTestPeer::SubmitDuringEnter(*session_, rank);
+    for (int i = 0; i < 200 && observed->max_timeout.load() == 0; ++i) {
+      absl::SleepFor(absl::Milliseconds(5));
+    }
+    EXPECT_GT(observed->max_timeout.load(), 0) << rank;
+    EXPECT_LE(observed->max_timeout.load(), 200) << rank;
+  }
+}
+
+TEST_F(AiHistoryTest, UndoClearsAllConversionWork) {
+  StartTypo(false);
+  SessionTestPeer::UndoWithPendingConversion(*session_);
+}
+
 TEST_F(AiHistoryTest, ReadingCorrectionUsesTypedKeyAndContinuation) {
   EXPECT_EQ(SessionTestPeer::CorrectionMargin(false, 4), 8.0);
   EXPECT_EQ(SessionTestPeer::CorrectionMargin(false, 3), 8.5);
@@ -1219,7 +1382,7 @@ TEST_F(AiHistoryTest, MultiKeyReadingRejectsOutOfRangeAndOneLatinEdit) {
               std::make_unique<MultiKeyReply>(80.0));
     Poll(std::move(pending_), "", Pause::kReadingScore);
     const bool score = SessionTestPeer::ReadingScorePending(*session_);
-    EXPECT_EQ(score, std::string(raw) == "tamgo");
+    EXPECT_FALSE(score);
     if (score) Poll(std::move(pending_));
     EXPECT_EQ(shown_, typed_) << raw;
   }

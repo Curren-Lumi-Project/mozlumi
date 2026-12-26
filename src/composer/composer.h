@@ -337,6 +337,19 @@ class Composer final {
   // composition, GetRawSubString(0, 2) returns "sashi".
   std::string GetRawSubString(size_t position, size_t size) const;
 
+  // Boundaries between composition chunks, including the start and end.
+  // Count voiced half-width kana as one character and fix the final
+  // pending input as on Space.
+  struct ConversionBoundary {
+    size_t reading;
+    size_t raw;
+  };
+  std::vector<ConversionBoundary> GetConversionBoundaries() const;
+
+  // The part that cannot be changed by appending more romaji. Exclude
+  // pending chunks, e.g. an n that a following vowel may change.
+  std::string GetFixedConversionPrefix(size_t* raw_length = nullptr) const;
+
   // Generate transliterations.
   void GetTransliterations(transliteration::Transliterations* t13ns) const;
 

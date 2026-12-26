@@ -58,6 +58,9 @@ bool IsCompleteLlamaResponse(const std::string& json, int reserved) {
 
 bool ParseSpecResponse(const std::string& json, size_t jobs, std::string* text,
                        std::vector<zenz::ZenzTypoBatchResult>* scores) {
+  if (json.size() > 65536 || json.find('\0') != std::string::npos) {
+    return false;
+  }
   @autoreleasepool {
     NSData* data = [NSData dataWithBytes:json.data() length:json.size()];
     id root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];

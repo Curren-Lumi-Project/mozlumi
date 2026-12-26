@@ -178,12 +178,19 @@ bool HasExpandedLatinWord(absl::string_view key, absl::string_view value) {
   // the conversion is evidence of dictionary expansion.
   size_t longest = 0;
   size_t run = 0;
-  for (char32_t cp : DecodeUtf8(key)) {
-    run = IsLatin(cp) ? run + 1 : 0;
+  const auto reading = DecodeUtf8(key);
+  const size_t prefix = AlphabetWordPrefixLength(key);
+  for (size_t i = prefix; i < reading.size(); ++i) {
+    run = IsLatin(reading[i]) ? run + 1 : 0;
     longest = std::max(longest, run);
   }
   run = 0;
-  for (char c : value) {
+  const auto surface = DecodeUtf8(value);
+  // Ignore an intentional alphabet prefix only if it was actually preserved.
+  const bool kept = prefix <= surface.size() &&
+      std::equal(reading.begin(), reading.begin() + prefix, surface.begin());
+  for (size_t i = kept ? prefix : 0; i < surface.size(); ++i) {
+    const char32_t c = surface[i];
     const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
     run = letter ? run + 1 : 0;
     if (run > longest) return true;

@@ -37,6 +37,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -279,17 +281,30 @@ const ConversionPreferences& EngineConverter::conversion_preferences() const {
   return conversion_preferences_;
 }
 
+namespace {
+bool IsRecognizedLatinWord(const composer::Composer& composer,
+                           const Segment& segment, size_t offset);
+
+void MarkTypingCorrection(converter::Candidate* candidate) {
+  using A = converter::Attribute;
+  // Keep this out of reading-based history. Typo habits use their own store.
+  candidate->attributes &= ~(A::BEST_CANDIDATE | A::SPELLING_CORRECTION |
+                             A::RERANKED | A::USER_SEGMENT_HISTORY_REWRITER |
+                             A::USER_HISTORY_PREDICTION | A::USER_DICTIONARY);
+  candidate->attributes |= A::TYPING_CORRECTION | A::NO_LEARNING;
+  candidate->mozlumi_ai_reading_fix = false;
+}
+}  // namespace
+
 bool EngineConverter::Convert(const composer::Composer& composer,
                               const commands::Context& context,
                               const ConversionPreferences& preferences) {
   DCHECK(CheckState(COMPOSITION | SUGGESTION | CONVERSION));
   focused_suggestion_for_learning_ = false;
   typing_correction_offered_ = false;
-  sentence_typo_pool_.clear();
-  sentence_typo_pool_key_.clear();
-  sentence_typo_original_.clear();
-  before_kana_ai_merge_.reset();
-  sentence_typo_pool_can_learn_ = false;
+  ClearSentenceTypoState();
+  user_edited_conversion_ = false;
+  recognized_latin_word_ = false;
   stray_fix_romaji_.clear();
   self_fix_offers_.clear();
   self_fix_offer_raw_.clear();
@@ -340,6 +355,16 @@ bool EngineConverter::Convert(const composer::Composer& composer,
 
   segment_index_ = 0;
   state_ = CONVERSION;
+  // Capture the original even when conversion produces no typo pool.
+  size_t offset = 0;
+  for (const Segment& segment : segments_.conversion_segments()) {
+    if (segment.candidates_size() &&
+        IsRecognizedLatinWord(composer, segment, offset)) {
+      recognized_latin_word_ = true;
+      break;
+    }
+    offset += segment.key_len();
+  }
   // If TalkBack is enabled, the candidate list should be always visible to
   // propagate the candidate words to TalkBack. Otherwise, the candidate list
   // is not visible on the first conversion.
@@ -557,6 +582,7 @@ bool EngineConverter::ConvertToTransliteration(
   }
   candidate_list_visible_ = false;
   // Mozlumi (Build 92): a new list of the same segment, not moved yet.
+  user_edited_conversion_ = true;
   candidate_moved_ = false;
   // Treat as top conversion candidate on usage stats.
   selected_candidate_indices_[segment_index_] = 0;
@@ -653,6 +679,7 @@ bool EngineConverter::SwitchKanaType(const composer::Composer& composer) {
   candidate_list_.MoveNextAttributes(attributes);
   candidate_list_visible_ = false;
   // Mozlumi (Build 92): a new list of the same segment, not moved yet.
+  user_edited_conversion_ = true;
   candidate_moved_ = false;
   // Treat as top conversion candidate on usage stats.
   selected_candidate_indices_[segment_index_] = 0;
@@ -1331,7 +1358,7 @@ void EngineConverter::AddTypingCorrectionCandidates(
     }
     auto candidate = std::make_unique<converter::Candidate>(c);
     candidate->converted_segment_count = span;
-    candidate->attributes &= ~converter::Attribute::BEST_CANDIDATE;
+    MarkTypingCorrection(candidate.get());
     if (candidate->description.empty()) {
       candidate->description = "補正";
     }
@@ -1563,15 +1590,13 @@ bool EngineConverter::AddDanglingRomajiFix(const composer::Composer& composer,
     candidate->converted_segment_count = span;
     candidate->inner_segment_boundary = converter::InnerSegmentBoundary();
     candidate->proper_noun_spans.clear();
-    candidate->attributes &= ~converter::Attribute::BEST_CANDIDATE;
-    candidate->attributes |= converter::Attribute::TYPING_CORRECTION;
+    MarkTypingCorrection(candidate.get());
     candidate->description = "補正";
     candidate->a11y_description.clear();
     candidate->display_value.clear();
     // Mozlumi (Build 80): a copied candidate is not a もしかして
     // (reading correction) candidate: no "→ ", no mark, no badge.
     candidate->prefix.clear();
-    candidate->attributes &= ~converter::Attribute::SPELLING_CORRECTION;
     candidate->mozlumi_misreading_correction.clear();
     // The fix becomes the visible one; the typed text stays second.
     top_segment->insert_candidate(0, std::move(candidate));
@@ -1933,6 +1958,8 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
       size_t offset = 0;
       for (const Segment& segment : segments_.conversion_segments()) {
         if (segment.candidates_size() == 0 ||
+            (segment.candidate(0).attributes &
+             converter::Attribute::USER_DICTIONARY) ||
             IsRecognizedLatinWord(composer, segment, offset)) {
           sentence_typo_original_.clear();
           break;
@@ -1987,15 +2014,13 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
     candidate->converted_segment_count = span;
     candidate->inner_segment_boundary = converter::InnerSegmentBoundary();
     candidate->proper_noun_spans.clear();
-    candidate->attributes &= ~converter::Attribute::BEST_CANDIDATE;
-    candidate->attributes |= converter::Attribute::TYPING_CORRECTION;
+    MarkTypingCorrection(candidate.get());
     candidate->description = "補正";
     candidate->a11y_description.clear();
     candidate->display_value.clear();
     // Mozlumi (Build 80): a copied candidate is not a もしかして
     // (reading correction) candidate: no "→ ", no mark, no badge.
     candidate->prefix.clear();
-    candidate->attributes &= ~converter::Attribute::SPELLING_CORRECTION;
     candidate->mozlumi_misreading_correction.clear();
     top_segment->insert_candidate(
         std::min<int>(position, static_cast<int>(top_segment->candidates_size())),
@@ -2121,7 +2146,10 @@ bool EngineConverter::RestoreTypedSegmentsForTypoPromotion() {
     if (segment.key() != original.key) return false;
     size_t i = 0;
     while (i < segment.candidates_size() &&
-           segment.candidate(i).value != original.value) {
+           (segment.candidate(i).value != original.value ||
+            segment.candidate(i).effective_converted_segment_count() != 1 ||
+            (segment.candidate(i).attributes &
+             converter::Attribute::TYPING_CORRECTION))) {
       ++i;
     }
     if (i == segment.candidates_size()) return false;
@@ -2182,7 +2210,7 @@ std::string EngineConverter::ChangedAiReading(size_t start, size_t count,
 bool EngineConverter::InsertAiReadingCorrection(absl::string_view reading,
                                                 absl::string_view value) {
   if (!CheckState(CONVERSION) || reading.empty() || value.empty() ||
-      candidate_moved_ || segment_index_ != 0 ||
+      user_edited_conversion_ || candidate_moved_ || segment_index_ != 0 ||
       segments_.conversion_segments_size() == 0 || candidate_list_.size() == 0 ||
       candidate_list_.focused_id() != 0) {
     return false;
@@ -2190,6 +2218,7 @@ bool EngineConverter::InsertAiReadingCorrection(absl::string_view reading,
   Segment* top = segments_.mutable_conversion_segment(0);
   const uint32_t span = segments_.conversion_segments_size();
   if (top->candidates_size() == 0 ||
+      top->candidate(0).mozlumi_ai_reading_fix ||
       segments_.conversion_segment(span - 1).candidates_size() == 0) {
     return false;
   }
@@ -2221,74 +2250,241 @@ bool EngineConverter::InsertAiReadingCorrection(absl::string_view reading,
   return true;
 }
 
-bool EngineConverter::IsOneKeyReadingFix(
-    const composer::Composer& composer, absl::string_view reading,
-    const std::function<bool()>& expired) {
-  const std::string raw = composer.GetRawString();
-  if (raw.empty() || reading.empty() ||
-      !std::all_of(raw.begin(), raw.end(),
-                   [](unsigned char c) { return c >= ' ' && c <= '~'; })) {
-    return false;
-  }
-  const auto normalize = [](absl::string_view s) {
-    return japanese::KatakanaToHiragana(japanese::HalfWidthToFullWidth(s));
-  };
-  const std::string target = normalize(reading);
-  if (normalize(composer.GetQueryForConversion()) == target) return false;
+namespace {
+using ReadingClock = std::chrono::steady_clock;
+constexpr auto kReadingSearchBudget = std::chrono::milliseconds(20);
+constexpr size_t kMaxReadingReplays = 4096;
+constexpr size_t kMaxReadingSteps = 32768;
+enum class ReadingLimit { kTime, kReplays, kSteps };
 
-  // Keep the active table (including custom rules). GetQueryForConversion
-  // finalizes pending input such as a trailing n exactly as Space does.
-  composer::Composer prefix = composer;
-  prefix.EditErase();
-  prefix.SetInputMode(composer.GetInputMode());
-  const auto matches = [&](std::string suffix) {
-    composer::Composer trial = prefix;
-    if (!suffix.empty()) trial.InsertCharacter(std::move(suffix));
-    return normalize(trial.GetQueryForConversion()) == target;
+void RecordReadingLimit(ReadingLimit reason) {
+  static std::atomic<uint64_t> hits[3] = {};
+  const size_t index = static_cast<size_t>(reason);
+  const auto count = hits[index].fetch_add(1, std::memory_order_relaxed) + 1;
+  MOZC_VLOG(1) << "Reading limit " << index << " count " << count;
+}
+
+// An outer deadline (Enter, or all offers for this conversion) wins. Record
+// only the first local stop, even while unwinding a recursive search.
+class ReadingBudget {
+ public:
+  explicit ReadingBudget(const std::function<bool()>& expired)
+      : expired_(expired) {}
+  bool Stop() {
+    if (stopped_) return true;
+    if (expired_ && expired_()) return stopped_ = true;
+    if (ReadingClock::now() < deadline_) return false;
+    return Hit(ReadingLimit::kTime);
+  }
+  bool Hit(ReadingLimit reason) {
+    if (!stopped_) RecordReadingLimit(reason);
+    stopped_ = true;
+    return true;
+  }
+
+ private:
+  const ReadingClock::time_point deadline_ =
+      ReadingClock::now() + kReadingSearchBudget;
+  const std::function<bool()>& expired_;
+  bool stopped_ = false;
+};
+
+std::string NormalizeReading(absl::string_view s) {
+  return japanese::KatakanaToHiragana(japanese::HalfWidthToFullWidth(s));
+}
+
+struct EditWindow {
+  size_t begin;
+  size_t end;
+  size_t first;
+  size_t last;
+  std::string replacement;
+};
+
+// Map the changed kana back to whole chunks, not a reverse spelling of the
+// unchanged prefix. Leave a chunk on either side for n, doubled consonants,
+// small kana, and transpositions crossing a boundary.
+EditWindow FindEditWindow(const composer::Composer& composer,
+                          const std::string& raw, const std::string& typed,
+                          const std::string& target) {
+  const auto from = Util::Utf8ToUtf32(typed);
+  const auto to = Util::Utf8ToUtf32(target);
+  const auto bounds = composer.GetConversionBoundaries();
+  const size_t common = std::min(from.size(), to.size());
+  size_t prefix = 0;
+  while (prefix < common && from[prefix] == to[prefix]) ++prefix;
+  size_t suffix = 0;
+  while (suffix < common - prefix &&
+         from[from.size() - 1 - suffix] == to[to.size() - 1 - suffix]) {
+    ++suffix;
+  }
+  // A width fold (e.g. half-width kana followed by a voicing mark) can
+  // merge characters across chunks. Anchor each end independently and
+  // include the uncertainty in the padding instead of dropping both anchors.
+  const auto distance = [](size_t a, size_t b) {
+    return a > b ? a - b : b - a;
   };
-  // Try the first differing key in a canonical spelling before enumerating
-  // alternatives. This is only a hint: change exactly one raw key and always
-  // verify it with the user's table. Other spellings fall through below.
-  const std::string hint = japanese::HiraganaToRomanji(target);
-  size_t pos = 0;
-  while (pos < raw.size() && pos < hint.size() && raw[pos] == hint[pos]) ++pos;
-  if (expired && expired()) return false;
-  if (pos < raw.size() && matches(std::string(raw).erase(pos, 1))) return true;
-  if (pos < hint.size() && hint[pos] >= ' ' && hint[pos] <= '~') {
-    if (pos < raw.size() &&
+  const size_t total = bounds.back().reading;
+  const size_t slack = distance(total, from.size());
+  const size_t raw_slack = distance(bounds.back().raw, raw.size());
+  prefix -= std::min(slack, prefix);
+  suffix -= std::min(slack, suffix);
+  size_t left = 0;
+  while (left + 1 < bounds.size() && bounds[left + 1].reading <= prefix) ++left;
+  size_t right = bounds.size() - 1;
+  while (right > left && total - bounds[right - 1].reading <= suffix) --right;
+  const size_t pad = (slack || raw_slack) ? 2 : 1;
+  const size_t lo = bounds[left - std::min(left, pad)].raw;
+  const size_t hi = bounds[std::min(right + pad, bounds.size() - 1)].raw;
+  const size_t start = bounds[left].reading;
+  const size_t end = to.size() - (total - bounds[right].reading);
+  return {lo - std::min(lo, raw_slack), std::min(hi + raw_slack, raw.size()),
+          std::min(bounds[left].raw, raw.size()),
+          std::min(bounds[right].raw, raw.size()),
+          japanese::HiraganaToRomanji(Util::Utf8SubString(target, start,
+                                                          end - start))};
+}
+
+// A printable key can contribute through a rule or survive as a literal.
+// Work with the active table (including custom rules), not a static alphabet.
+std::string ReadingEditKeys(const composer::Composer& composer,
+                            absl::string_view target) {
+  std::array<bool, 128> seen = {};
+  std::string keys;
+  const auto add = [&](absl::string_view text) {
+    for (unsigned char c : text) {
+      if (c >= ' ' && c <= '~' && !seen[c]) {
+        keys.push_back(c);
+        seen[c] = true;
+      }
+    }
+  };
+  add(japanese::FullWidthAsciiToHalfWidthAscii(target));
+  std::vector<const composer::Entry*> entries;
+  composer.GetTable().LookUpPredictiveAll("", &entries);
+  for (const auto* entry : entries) add(entry->input());
+  return keys;
+}
+
+template <typename Matches>
+bool TryReadingHint(const std::string& raw, const EditWindow& window,
+                    absl::string_view keys, const Matches& matches) {
+  // A canonical spelling is a hint only. Always verify one actual edit with
+  // the user's composer, preserving the original keys even for si / shi.
+  const std::string hint = std::string(raw).replace(
+      window.first, window.last - window.first,
+      japanese::FullWidthAsciiToHalfWidthAscii(window.replacement));
+  size_t pos = window.first;
+  while (pos < window.end && pos < hint.size() && raw[pos] == hint[pos]) ++pos;
+  if (pos < window.end && matches(std::string(raw).erase(pos, 1))) return true;
+  if (pos < hint.size() && keys.find(hint[pos]) != absl::string_view::npos) {
+    if (pos < window.end &&
         matches(std::string(raw).replace(pos, 1, 1, hint[pos]))) return true;
     if (matches(std::string(raw).insert(pos, 1, hint[pos]))) return true;
   }
-  if (pos + 1 < raw.size() && raw[pos] != raw[pos + 1]) {
+  if (pos + 1 < window.end && raw[pos] != raw[pos + 1]) {
     std::string swapped = raw;
     std::swap(swapped[pos], swapped[pos + 1]);
     if (matches(std::move(swapped))) return true;
   }
 
-  // No neighbor constraint or prediction-length limit. Share the unedited
-  // prefix and try the common lower-case keys first.
-  for (size_t i = 0; i <= raw.size(); ++i) {
-    if (i < raw.size() && matches(raw.substr(i + 1))) return true;
-    if (i + 1 < raw.size() && raw[i] != raw[i + 1]) {
+  return false;
+}
+}  // namespace
+
+bool EngineConverter::IsOneKeyReadingFix(
+    const composer::Composer& composer, absl::string_view reading,
+    const std::function<bool()>& expired) {
+  ReadingBudget budget(expired);
+  return CanReplayOneEdit(composer, reading, [&] { return budget.Stop(); });
+}
+
+bool EngineConverter::CanReplayOneEdit(
+    const composer::Composer& composer, absl::string_view reading,
+    const std::function<bool()>& expired) {
+  size_t attempts = 0;
+  const auto stop = [&] {
+    return attempts > kMaxReadingReplays || expired();
+  };
+  const std::string raw = composer.GetRawString();
+  if (raw.empty() || reading.empty() || stop() ||
+      !std::all_of(raw.begin(), raw.end(),
+                   [](unsigned char c) { return c >= ' ' && c <= '~'; })) {
+    return false;
+  }
+  const std::string typed = NormalizeReading(composer.GetQueryForConversion());
+  const std::string target = NormalizeReading(reading);
+  if (typed == target) return false;
+  const EditWindow window = FindEditWindow(composer, raw, typed, target);
+  composer::Composer prefix = composer;
+  prefix.EditErase();
+  prefix.SetInputMode(composer.GetInputMode());
+  // Only fixed chunks can rule out a match. Do not trim shifted input.
+  const bool can_trim = raw.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") ==
+                        std::string::npos;
+  const composer::Composer empty = prefix;
+  absl::string_view remaining = target;
+  std::string pending;
+  const auto matches = [&](std::string suffix) {
+    if (stop()) return false;
+    if (++attempts > kMaxReadingReplays) {
+      RecordReadingLimit(ReadingLimit::kReplays);
+      return false;
+    }
+    // A short lookahead is only a rejection filter. Retain pending keys
+    // (e.g. n, doubled consonants), and verify every possible match in full.
+    constexpr size_t kLookahead = 4;
+    if (can_trim &&
+        (remaining.size() < target.size() || suffix.size() > kLookahead)) {
+      composer::Composer probe = empty;
+      std::string ahead = pending + suffix.substr(0, kLookahead);
+      if (!ahead.empty()) probe.InsertCharacter(std::move(ahead));
+      const auto fixed = NormalizeReading(probe.GetFixedConversionPrefix());
+      if (!absl::StartsWith(remaining, fixed)) return false;
+    }
+    composer::Composer trial = prefix;
+    if (!suffix.empty()) trial.InsertCharacter(std::move(suffix));
+    return NormalizeReading(trial.GetQueryForConversion()) == target &&
+           !stop();
+  };
+
+  const std::string keys = ReadingEditKeys(composer, target);
+  if (TryReadingHint(raw, window, keys, matches)) return true;
+
+  if (window.begin) prefix.InsertCharacter(raw.substr(0, window.begin));
+  for (size_t i = window.begin; i <= window.end; ++i) {
+    if (stop()) return false;
+    if (can_trim) {
+      size_t fixed_keys = 0;
+      const auto fixed =
+          NormalizeReading(prefix.GetFixedConversionPrefix(&fixed_keys));
+      // Later edits all share these keys. No need to search the gap
+      // between two distant differences once the first one is fixed.
+      if (!absl::StartsWith(target, fixed)) break;
+      remaining = absl::string_view(target).substr(fixed.size());
+      fixed_keys = std::min(fixed_keys, i);
+      pending = raw.substr(fixed_keys, i - fixed_keys);
+    }
+    if (i < window.end && matches(raw.substr(i + 1))) return true;
+    if (i + 1 < window.end && raw[i] != raw[i + 1]) {
       std::string swapped = raw.substr(i);
       std::swap(swapped[0], swapped[1]);
       if (matches(std::move(swapped))) return true;
     }
     std::string inserted = " " + raw.substr(i);
     std::string substituted = raw.substr(i);
-    for (int j = 0; j < 95; ++j) {
-      if (expired && expired()) return false;
-      const char key = ' ' + ('a' - ' ' + j) % 95;
-      if (i < raw.size() && raw[i] != key) {
+    for (const char key : keys) {
+      if (stop()) return false;
+      if (i < window.end && raw[i] != key) {
         substituted[0] = key;
         if (matches(substituted)) return true;
       }
-      if (i == 0 || key != raw[i - 1]) {
+      if (i == window.begin || key != raw[i - 1]) {
         inserted[0] = key;
         if (matches(inserted)) return true;
       }
     }
-    if (i < raw.size()) prefix.InsertCharacter(raw.substr(i, 1));
+    if (i < window.end) prefix.InsertCharacter(raw.substr(i, 1));
   }
   return false;
 }
@@ -2307,6 +2503,8 @@ class ReadingKeySearch {
     for (int i = 0; i <= kLimit; ++i) rows_[0][kLimit + i] = i;
   }
 
+  bool exhausted() const { return steps_ > kMaxReadingSteps; }
+
   int Run() {
     // Index the active table by matching output position. Carry pending
     // keys (e.g. the second k of kk) over to the following rule.
@@ -2319,6 +2517,7 @@ class ReadingKeySearch {
           !Printable(entry->input())) continue;
       for (size_t i = target_.find(result); i != std::string::npos;
            i = target_.find(result, i + 1)) {
+        if (Expired()) return 0;
         rules_[i].push_back({std::string(entry->input()),
                              std::string(entry->pending()), result.size()});
       }
@@ -2353,7 +2552,13 @@ class ReadingKeySearch {
   static std::string Normalize(absl::string_view s) {
     return japanese::KatakanaToHiragana(japanese::HalfWidthToFullWidth(s));
   }
-  bool Expired() const { return expired_ && expired_(); }
+  bool Expired() {
+    if (exhausted() || (expired_ && expired_())) return true;
+    if (++steps_ <= kMaxReadingSteps) return false;
+    RecordReadingLimit(ReadingLimit::kSteps);
+    return true;
+  }
+  size_t steps_ = 0;
   int Cost(int i, int j) const {
     if (i < 0 || j < 0 || j - i > kLimit || i - j > kLimit) return kLimit + 1;
     return rows_[i][j - i + kLimit];
@@ -2397,8 +2602,7 @@ class ReadingKeySearch {
       return;
     }
     for (const Rule& rule : rules_[offset]) {
-      // A single edit has already been checked by IsOneKeyReadingFix.
-      if (best_ <= 2 || Expired()) return;
+      if (best_ <= 1 || Expired()) return;
       if (!absl::StartsWith(rule.keys, pending)) continue;
       const size_t old_size = keys_.size();
       const auto suffix = absl::string_view(rule.keys).substr(pending.size());
@@ -2417,7 +2621,7 @@ class ReadingKeySearch {
   const composer::Composer& composer_;
   const std::string raw_;
   const std::string target_;
-  const std::function<bool()>& expired_;
+  const std::function<bool()> expired_;
   std::vector<std::array<int, 2 * kLimit + 1>> rows_;
   std::vector<std::vector<Rule>> rules_;
   std::vector<std::set<std::string>> visited_{target_.size() + 1};
@@ -2429,19 +2633,41 @@ class ReadingKeySearch {
 int EngineConverter::ReadingKeyDistance(const composer::Composer& composer,
                                         absl::string_view reading,
                                         const std::function<bool()>& expired) {
+  ReadingBudget budget(expired);
+  const auto stop = [&] { return budget.Stop(); };
   const std::string raw = composer.GetRawString();
-  if (raw.empty() || reading.empty() || (expired && expired()) ||
+  if (raw.empty() || reading.empty() || stop() ||
       !std::all_of(raw.begin(), raw.end(),
                    [](unsigned char c) { return c >= ' ' && c <= '~'; })) {
     return 0;
   }
-  const auto normalize = [](absl::string_view s) {
-    return japanese::KatakanaToHiragana(japanese::HalfWidthToFullWidth(s));
-  };
-  const std::string target = normalize(reading);
-  if (normalize(composer.GetQueryForConversion()) == target) return 0;
-  if (IsOneKeyReadingFix(composer, reading, expired)) return 1;
-  return ReadingKeySearch(composer, raw, target, expired).Run();
+  const std::string typed = NormalizeReading(composer.GetQueryForConversion());
+  const std::string target = NormalizeReading(reading);
+  if (typed == target) return 0;
+  // Try a verified local edit first, even when a long prefix admits many
+  // alternative spellings. For multiple edits, spelling choices and pending
+  // keys can cross either edge. Keep the full banded search (all distances)
+  // ahead of exhaustive replay so it shares the budget fairly.
+  const auto window = FindEditWindow(composer, raw, typed, target);
+  const std::string edit_keys = ReadingEditKeys(composer, target);
+  if (TryReadingHint(raw, window, edit_keys, [&](std::string keys) {
+        if (stop()) return false;
+        composer::Composer trial = composer;
+        trial.EditErase();
+        trial.SetInputMode(composer.GetInputMode());
+        if (!keys.empty()) trial.InsertCharacter(std::move(keys));
+        return NormalizeReading(trial.GetQueryForConversion()) == target &&
+               !stop();
+      })) {
+    return 1;
+  }
+  if (stop()) return 0;
+  ReadingKeySearch search(composer, raw, target, stop);
+  const int distance = search.Run();
+  if (search.exhausted() || stop()) return 0;
+  if (distance) return distance;
+  // Some custom sequences cannot be enumerated backwards from their output.
+  return IsOneKeyReadingFix(composer, reading, stop) ? 1 : 0;
 }
 
 namespace {
@@ -2455,12 +2681,15 @@ bool IsKanaTypoOffer(const converter::Candidate& c, size_t span) {
 std::vector<AiReadingPromotion> EngineConverter::GetKanaTypoPromotions(
     const composer::Composer& composer,
     const std::function<bool()>& expired) const {
+  // Share one budget across the entire offer list.
+  ReadingBudget budget(expired);
+  const auto stop = [&] { return budget.Stop(); };
   const Segments& offered = before_kana_ai_merge_ ? *before_kana_ai_merge_
                                                    : segments_;
   const size_t span = offered.conversion_segments_size();
   AiReadingPromotion base;
-  if (candidate_moved_ || segment_index_ != 0 || span == 0 ||
-      sentence_typo_original_.size() != span ||
+  if (user_edited_conversion_ || candidate_moved_ || segment_index_ != 0 ||
+      span == 0 || sentence_typo_original_.size() != span ||
       candidate_list_.size() == 0 || candidate_list_.focused_id() != 0 ||
       !GetConversionSegmentKeys(&base.segment_keys) ||
       CountUserChosenTopSegments(sentence_typo_original_) != 0) {
@@ -2482,8 +2711,22 @@ std::vector<AiReadingPromotion> EngineConverter::GetKanaTypoPromotions(
         c.key.empty() || c.value.empty()) {
       continue;
     }
-    if (expired && expired()) break;
-    if (!IsOneKeyReadingFix(composer, c.key, expired)) continue;
+    // Word fixes have no pool from which to recreate a discarded offer.
+    if (before_kana_ai_merge_ && sentence_typo_pool_.empty()) {
+      const Segment& current = segments_.conversion_segment(0);
+      bool present = false;
+      for (size_t j = 1; j < current.candidates_size(); ++j) {
+        const auto& item = current.candidate(j);
+        if (IsKanaTypoOffer(item, segments_.conversion_segments_size()) &&
+            item.key == c.key && item.value == c.value) {
+          present = true;
+          break;
+        }
+      }
+      if (!present) continue;
+    }
+    if (stop()) break;
+    if (!IsOneKeyReadingFix(composer, c.key, stop)) continue;
     base.key = c.key;
     base.value = c.value;
     offers.push_back(base);
@@ -2493,7 +2736,7 @@ std::vector<AiReadingPromotion> EngineConverter::GetKanaTypoPromotions(
 
 bool EngineConverter::PromoteKanaTypoCorrection(const AiReadingPromotion& fix) {
   std::vector<std::string> current_keys;
-  if (candidate_moved_ || segment_index_ != 0 ||
+  if (user_edited_conversion_ || candidate_moved_ || segment_index_ != 0 ||
       candidate_list_.size() < 2 || candidate_list_.focused_id() != 0 ||
       !GetConversionSegmentKeys(&current_keys) || current_keys != fix.segment_keys ||
       CountUserChosenTopSegments(sentence_typo_original_) != 0 ||
@@ -2564,7 +2807,8 @@ bool EngineConverter::PromoteKanaTypoCorrection(const AiReadingPromotion& fix) {
 }
 
 bool EngineConverter::CanRestoreTypedReading(const AiReadingPromotion& fix) const {
-  if (!CheckState(CONVERSION) || candidate_moved_ || segment_index_ != 0 ||
+  if (!CheckState(CONVERSION) || recognized_latin_word_ ||
+      user_edited_conversion_ || candidate_moved_ || segment_index_ != 0 ||
       candidate_list_.size() < 2 || candidate_list_.focused_id() != 0 ||
       candidate_list_.candidate(1).id() != 1 || fix.segment_keys.empty() ||
       segments_.conversion_segments_size() != fix.segment_keys.size()) {
@@ -2587,7 +2831,7 @@ bool EngineConverter::CanRestoreTypedReading(const AiReadingPromotion& fix) cons
   }
   const Segment& top = segments_.conversion_segment(0);
   if (value != fix.typed_value || top.candidates_size() < 2 ||
-      top.candidate(0).value == fix.value || CountUserChosenTopSegments(typed)) {
+      value == fix.value || CountUserChosenTopSegments(typed)) {
     return false;
   }
   const auto& second = top.candidate(1);
@@ -2606,7 +2850,8 @@ int EngineConverter::AiReadingPromotionDistance(
 std::vector<AiReadingPromotion> EngineConverter::GetAiCorrectionOffers(
     absl::string_view raw, absl::string_view original) const {
   const size_t span = segments_.conversion_segments_size();
-  if (!CheckState(CONVERSION) || span == 0 || candidate_moved_ ||
+  if (!CheckState(CONVERSION) || recognized_latin_word_ ||
+      span == 0 || user_edited_conversion_ || candidate_moved_ ||
       segment_index_ != 0 || candidate_list_.size() < 2 ||
       candidate_list_.focused_id() != 0 || original.empty()) {
     return {};
@@ -2696,7 +2941,7 @@ int EngineConverter::ReplaceSentenceTypoFixes(
   }
   // Do not change the list under the user, even if they moved back to 0.
   const bool wants_first = !choices.empty() && choices.front().promote;
-  if ((wants_first && candidate_moved_) ||
+  if (user_edited_conversion_ || (wants_first && candidate_moved_) ||
       segment_index_ != 0 || candidate_list_.focused_id() != 0 ||
       (!selected_candidate_indices_.empty() &&
        selected_candidate_indices_[0] != 0)) {
@@ -2710,7 +2955,9 @@ int EngineConverter::ReplaceSentenceTypoFixes(
 
   // Reserve both the promoted AI correction and the original conversion.
   const bool reading_first = top_segment->candidate(0).mozlumi_ai_reading_fix;
-  if (reading_first && candidate_moved_) return -1;
+  if (reading_first && (candidate_moved_ || top_segment->candidates_size() < 2)) {
+    return -1;
+  }
   for (int i = static_cast<int>(top_segment->candidates_size()) - 1;
        i >= (reading_first ? 2 : 1);
        --i) {
@@ -2738,17 +2985,20 @@ int EngineConverter::ReplaceSentenceTypoFixes(
   };
   int position = reading_first || has_reading_fix(1) ? 2 : 1;
   int added = 0;
-  // Copy the typed candidate, never the AI flag or its NO_LEARNING.
+  std::string original_value;
+  for (const auto& segment : sentence_typo_original_) {
+    original_value += segment.value;
+  }
+  // Copy the typed candidate, clearing any inherited history flags.
   int typed_position = reading_first ? 1 : 0;
   for (const SentenceTypoChoiceToApply& choice : choices) {
-    if (choice.key.empty() || choice.value.empty()) {
+    if (choice.key.empty() || choice.value.empty() ||
+        choice.value == original_value) {
       continue;
     }
     const bool first =
         !reading_first && wants_first && &choice == &choices.front() &&
         !HasLatinAfterAlphabetWords(choice.key) &&
-        !(sentence_typo_original_.size() == 1 &&
-          sentence_typo_original_.front().value == choice.value) &&
         RestoreTypedSegmentsForTypoPromotion();
     bool duplicated = false;
     for (size_t j = 0; j < top_segment->candidates_size(); ++j) {
@@ -2777,15 +3027,13 @@ int EngineConverter::ReplaceSentenceTypoFixes(
     candidate->converted_segment_count = span;
     candidate->inner_segment_boundary = converter::InnerSegmentBoundary();
     candidate->proper_noun_spans.clear();
-    candidate->attributes &= ~converter::Attribute::BEST_CANDIDATE;
-    candidate->attributes |= converter::Attribute::TYPING_CORRECTION;
+    MarkTypingCorrection(candidate.get());
     candidate->description = choice.description;
     candidate->a11y_description.clear();
     candidate->display_value.clear();
     // Mozlumi (Build 80): a copied candidate is not a もしかして
     // (reading correction) candidate: no "→ ", no mark, no badge.
     candidate->prefix.clear();
-    candidate->attributes &= ~converter::Attribute::SPELLING_CORRECTION;
     candidate->mozlumi_misreading_correction.clear();
     top_segment->insert_candidate(
         first ? 0 : position,
@@ -2818,7 +3066,8 @@ int EngineConverter::ReplaceSentenceTypoFixes(
 size_t EngineConverter::InsertExternalSegmentCandidates(
     absl::Span<const ExternalSegmentCandidate> candidates,
     absl::string_view description, int position) {
-  if (!CheckState(CONVERSION) || position < 0) {
+  if (!CheckState(CONVERSION) || position < 0 ||
+      (position == 0 && user_edited_conversion_)) {
     return 0;
   }
   size_t changed = 0;
@@ -3017,7 +3266,7 @@ bool EngineConverter::CanAiReplaceContextIndependentHistory(
 bool EngineConverter::ResizeConversionSegmentsForExternal(
     const composer::Composer& composer, absl::Span<const uint8_t> new_sizes) {
   if (!CheckState(CONVERSION) || new_sizes.empty() || segment_index_ != 0 ||
-      candidate_moved_) {
+      user_edited_conversion_ || candidate_moved_) {
     return false;
   }
   const size_t segments_size = segments_.conversion_segments_size();
@@ -3061,7 +3310,8 @@ bool EngineConverter::ResizeConversionSegmentsForExternal(
     return false;
   }
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
-  if (!sentence_typo_original_.empty() && typing_correction_offered_ &&
+  if (!before_kana_ai_merge_ && !sentence_typo_original_.empty() &&
+      typing_correction_offered_ &&
       !HasLatinFrom(composer.GetStringForPreedit(), 0)) {
     before_kana_ai_merge_ = std::make_shared<Segments>(std::move(backup));
   }
@@ -3298,6 +3548,8 @@ void EngineConverter::CommitSegmentsInternal(const composer::Composer& composer,
     return;
   }
 
+  user_edited_conversion_ = true;
+  ClearSentenceTypoState();
   // Store the first conversion segment to the result.
   if (!UpdateResult(0, segments_to_commit, nullptr)) {
     // If the selected candidate of the first segment has the command
@@ -3521,6 +3773,7 @@ bool EngineConverter::DeleteOrSuppressCandidate(std::optional<int> id) {
 void EngineConverter::SegmentFocusInternal(size_t index) {
   DCHECK(CheckState(PREDICTION | CONVERSION));
   candidate_list_visible_ = false;
+  user_edited_conversion_ = true;
   candidate_moved_ = false;
   if (CheckState(PREDICTION)) {
     return;  // Do nothing.
@@ -3550,8 +3803,11 @@ void EngineConverter::SegmentFocusRight() {
 }
 
 void EngineConverter::SegmentFocusLast() {
-  const size_t r_edge = segments_.conversion_segments_size() - 1;
-  SegmentFocusInternal(r_edge);
+  const size_t size = segments_.conversion_segments_size();
+  if (!size) return;
+  size_t last = 0;
+  for (size_t i = 0; i < size; i += GetSegmentSpan(i)) last = i;
+  SegmentFocusInternal(last);
 }
 
 void EngineConverter::SegmentFocusLeft() {
@@ -3578,6 +3834,7 @@ void EngineConverter::ResizeSegmentWidth(const composer::Composer& composer,
                                          int delta) {
   DCHECK(CheckState(PREDICTION | CONVERSION));
   candidate_list_visible_ = false;
+  user_edited_conversion_ = true;
   candidate_moved_ = false;
   if (CheckState(PREDICTION)) {
     return;  // Do nothing.
@@ -3596,17 +3853,23 @@ void EngineConverter::ResizeSegmentWidth(const composer::Composer& composer,
   const Segment& segment = segments_.conversion_segment(segment_index_);
   const converter::Candidate& candidate = GetSelectedCandidate(segment_index_);
 
-  // For multi-segment candidates with step resize (+/-1), resize based on
-  // the full candidate key length.
+  // Resize across the entire selected span. For corrections, use the
+  // original typed length, since the corrected key may have changed length.
   // e.g. For 2-segment candidate "私の名前は" (key: "わたしのなまえは", 8
   // chars) when segment(0).key_len() is 4, delta=+1 should target 9 chars
   // (offset = 9 - 4 = +5) rather than 5 chars (4 + 1).
-  const size_t current_len =
-      (std::abs(delta) == 1 &&
-       candidate.effective_converted_segment_count() > 1 &&
-       !candidate.key.empty())
-          ? Util::CharsLen(candidate.key)
-          : segment.key_len();
+  size_t current_len = segment.key_len();
+  if (std::abs(delta) == 1 && GetSegmentSpan(segment_index_) > 1) {
+    if (candidate.attributes & converter::Attribute::TYPING_CORRECTION) {
+      const size_t end = std::min(segment_index_ + GetSegmentSpan(segment_index_),
+                                  segments_.conversion_segments_size());
+      for (size_t i = segment_index_ + 1; i < end; ++i) {
+        current_len += segments_.conversion_segment(i).key_len();
+      }
+    } else if (!candidate.key.empty()) {
+      current_len = Util::CharsLen(candidate.key);
+    }
+  }
 
   // target_len: The desired absolute key length after resizing (+/- delta).
   const int target_len = static_cast<int>(current_len) + delta;
@@ -3624,6 +3887,7 @@ void EngineConverter::ResizeSegmentWidth(const composer::Composer& composer,
     return;
   }
 
+  ClearSentenceTypoState();
   UpdateCandidateList();
   // Clears selected index of a focused segment and trailing segments.
   // TODO(hsumita): Keep the indices if the segment type is FIXED_VALUE.
@@ -3682,6 +3946,7 @@ void EngineConverter::CandidateNext(const composer::Composer& composer) {
   MaybeExpandPrediction(composer);
   candidate_list_.MoveNext();
   candidate_list_visible_ = true;
+  user_edited_conversion_ = true;
   candidate_moved_ = true;
   UpdateSelectedCandidateIndex();
   SegmentFocus();
@@ -3693,6 +3958,7 @@ void EngineConverter::CandidateNextPage() {
 
   candidate_list_.MoveNextPage();
   candidate_list_visible_ = true;
+  user_edited_conversion_ = true;
   candidate_moved_ = true;
   UpdateSelectedCandidateIndex();
   SegmentFocus();
@@ -3704,6 +3970,7 @@ void EngineConverter::CandidatePrev() {
 
   candidate_list_.MovePrev();
   candidate_list_visible_ = true;
+  user_edited_conversion_ = true;
   candidate_moved_ = true;
   UpdateSelectedCandidateIndex();
   SegmentFocus();
@@ -3715,6 +3982,7 @@ void EngineConverter::CandidatePrevPage() {
 
   candidate_list_.MovePrevPage();
   candidate_list_visible_ = true;
+  user_edited_conversion_ = true;
   candidate_moved_ = true;
   UpdateSelectedCandidateIndex();
   SegmentFocus();
@@ -3737,6 +4005,7 @@ void EngineConverter::CandidateMoveToId(const int id,
 
   candidate_list_.MoveToId(id);
   candidate_list_visible_ = false;
+  user_edited_conversion_ = true;
   UpdateSelectedCandidateIndex();
   SegmentFocus();
 }
@@ -3747,6 +4016,7 @@ void EngineConverter::CandidateMoveToPageIndex(const size_t index) {
 
   candidate_list_.MoveToPageIndex(index);
   candidate_list_visible_ = false;
+  user_edited_conversion_ = true;
   UpdateSelectedCandidateIndex();
   SegmentFocus();
 }
@@ -3791,6 +4061,7 @@ bool EngineConverter::CandidateMoveToShortcut(const char shortcut) {
     MOZC_VLOG(1) << "shortcut is out of the range.";
     return false;
   }
+  user_edited_conversion_ = true;
   UpdateSelectedCandidateIndex();
   ResetResult();
   SegmentFocus();
@@ -4048,14 +4319,20 @@ EngineConverter* EngineConverter::Clone() const {
 
 void EngineConverter::ResetResult() { result_.Clear(); }
 
-void EngineConverter::ResetState() {
-  focused_suggestion_for_learning_ = false;
-  typing_correction_offered_ = false;
+void EngineConverter::ClearSentenceTypoState() {
   sentence_typo_pool_.clear();
   sentence_typo_pool_key_.clear();
   sentence_typo_original_.clear();
   before_kana_ai_merge_.reset();
   sentence_typo_pool_can_learn_ = false;
+}
+
+void EngineConverter::ResetState() {
+  focused_suggestion_for_learning_ = false;
+  typing_correction_offered_ = false;
+  ClearSentenceTypoState();
+  user_edited_conversion_ = false;
+  recognized_latin_word_ = false;
   stray_fix_romaji_.clear();
   self_fix_offers_.clear();
   self_fix_offer_raw_.clear();
@@ -4352,9 +4629,15 @@ void EngineConverter::AppendCandidateList() {
   }
   const Segment& segment = segments_.conversion_segment(segment_index_);
 
+  // A single-segment surface may also be a whole-sentence correction.
+  // Those choices commit different texts and must both remain selectable.
+  std::string span_key;
   auto get_candidate_dedup_key =
-      [](const converter::Candidate& c) -> absl::string_view {
-    return c.value;
+      [&span_key](const converter::Candidate& c) -> absl::string_view {
+    const auto span = c.effective_converted_segment_count();
+    if (span == 1) return c.value;
+    span_key = absl::StrCat(c.value, absl::string_view("\0", 1), span);
+    return span_key;
   };
 
   for (size_t i = candidate_list_.next_available_id();
