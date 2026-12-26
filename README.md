@@ -30,9 +30,9 @@ Mozlumi は 3-Clause BSD License です。組み込みや作り変えはでき�
 
 ### 主な機能
 
-- **ローマ字の誤入力補正**: 隣のキーを押した、キーが入れ替わった、余分に押した・抜けた、長音を「oo」「ee」と打った、といった打ち間違いを推測して、直した候補を出します。Space で変換したときは、文全体を直した候補を「補正」の印付きで 2 番目以降に加えます（1 番目の変換は変わりません）
+- **ローマ字の誤入力補正**: 隣のキーを押した、キーが入れ替わった、余分に押した・抜けた、長音を「oo」「ee」と打った、といった打ち間違いを推測して、直した候補を出します。Space で変換したときは、文全体を直した候補を「補正」「AI補正」の印付きで加えます。直した変換のほうがはっきり合うときは 1 番目に出し、元の変換は次の候補に残します（設定の「補正の強さ」を「控えめ」にすると、直した変換を 1 番目にはしません）
 - **クセの学習**: 選んだ補正の打ち間違い方や、変換したあと確定する前に打ち直した直し方を覚え、次から出しやすくします
-- **AI変換（Zenz）**: Space で変換すると、パソコンの中で動く AI が同じ文を変換し、違う部分があれば「AI」の印付きで候補に加えます。Option+Tab（Windows・Linux は Ctrl+Tab）で、文全体を AI で変換し直せます
+- **AI変換（カレン）**: Space で変換すると、パソコンの中で動く AI「カレン」（Curren v2 small）が同じ文を変換し、違う部分があれば「AI」の印付きで候補に加えます。Option+Tab（Windows・Linux は Ctrl+Tab）で、文全体を AI で変換し直せます
 - **AI による補正の見直し**: 誤入力補正の候補を、AI が前の文の流れから見直し、合わないものを外したり、足したりします（「AI補正」の印）。前の文を返さないアプリでは、直前に確定した文を使います（メモリの中だけに置き、保存しません）
 - **入力履歴からの文のサジェスト**: 確定した文（句読点で終わる文も）を覚えて、次に打ち始めたときに候補に出します
 - **候補の窓の位置**: 候補と予測の窓を、入力中の文字の下と上のどちらに優先して出すかと、文字とのすき間を選べます（設定の「入力外観」タブ。初期設定は下・すき間なし）
@@ -155,9 +155,9 @@ We also ask the following (these are requests, not license conditions):
 
 ### Features
 
-- **Romaji typing correction**: guesses typos such as a neighboring key, swapped keys, an extra or missed key, and long vowels typed as "oo" or "ee", and offers corrected candidates. On Space conversion, whole-sentence fixes are added from the second candidate on, marked 「補正」 (the first conversion is not changed)
+- **Romaji typing correction**: guesses typos such as a neighboring key, swapped keys, an extra or missed key, and long vowels typed as "oo" or "ee", and offers corrected candidates. On Space conversion, whole-sentence fixes are added, marked 「補正」 or 「AI補正」. A fix comes first when it clearly fits better, and the original conversion stays as the next candidate (with 「補正の強さ」 set to 「控えめ」 in the settings, fixes never come first)
 - **Learning your habits**: the kinds of typos you pick corrections for, and fixes you make by retyping after converting and before committing, are learned and offered more readily next time
-- **AI conversion (Zenz)**: on Space conversion, an AI running on your computer converts the same text and, where it differs, adds its result marked "AI". Option+Tab (Ctrl+Tab on Windows and Linux) reconverts the whole sentence with the AI
+- **AI conversion (Curren)**: on Space conversion, Curren (Curren v2 small), an AI running on your computer, converts the same text and, where it differs, adds its result marked "AI". Option+Tab (Ctrl+Tab on Windows and Linux) reconverts the whole sentence with the AI
 - **AI review of corrections**: the AI reviews typing corrections with the preceding text, removing those that do not fit and adding others (marked 「AI補正」). In apps that do not provide the preceding text, the text committed just before is used (kept only in memory, never saved)
 - **Sentence suggestions from input history**: committed sentences (including those ending with punctuation) are offered when you start typing them again
 - **Position of the candidate window**: choose whether the candidate and suggestion windows prefer below or above the text you are typing, and the gap from the text (「入力外観」 tab of the settings; below with no gap by default)
