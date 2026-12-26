@@ -37,7 +37,7 @@ TEST_F(ModelInfoTest, UsesPackagedModelNotRuntimeInput) {
       contract_,
       "runtime_input_model_repository=Miwa-Keita/zenz-v3.2-small-gguf\n"
       "runtime_input_model_output_file=zenz-v3.2-small-Q5_K_M.gguf\n"
-      "model_repository=local/curren-v2-small\n"
+      "model_repository=Curren-Lumi-Project/curren-v2-small-gguf\n"
       "model_output_file=curren-v2-small-Q5_K_M.gguf\n").ok());
   EXPECT_EQ(GetBundledModel(dir_.path(), ""), BundledModel::kUnknown);
   ASSERT_TRUE(FileUtil::SetContents(curren_, "test").ok());
@@ -50,6 +50,26 @@ TEST_F(ModelInfoTest, RecognizesZenzWithMacContract) {
       contract_, "model_repository=Miwa-Keita/zenz-v3.2-small-gguf\n"
                  "model_output_file=zenz-v3.2-small-Q5_K_M.gguf\n").ok());
   EXPECT_EQ(GetBundledModel(dir_.path(), ""), BundledModel::kZenzV32Small);
+}
+
+TEST_F(ModelInfoTest, CurrenNoticeNeedsMatchingFileAndRepository) {
+  const auto model = [this] {
+    return GetBundledModel(dir_.path(), docs_.path());
+  };
+  const auto path = FileUtil::JoinPath(docs_.path(), "curren-v2.txt");
+  ASSERT_TRUE(FileUtil::SetContents(curren_, "test").ok());
+  EXPECT_EQ(model(), BundledModel::kUnknown);
+  ASSERT_TRUE(FileUtil::SetContents(
+      path, "  Hugging Face model repository: wrong/repo\n").ok());
+  EXPECT_EQ(model(), BundledModel::kUnknown);
+  for (const char* end : {"\n", "\r\n"}) {
+    ASSERT_TRUE(FileUtil::SetContents(
+        path, std::string("  Hugging Face model repository: "
+                          "Curren-Lumi-Project/curren-v2-small-gguf") + end).ok());
+    EXPECT_EQ(model(), BundledModel::kCurrenV2Small);
+  }
+  ASSERT_TRUE(FileUtil::SetContents(zenz_, "test").ok());
+  EXPECT_EQ(model(), BundledModel::kUnknown);
 }
 
 TEST_F(ModelInfoTest, ZenzNoticeNeedsMatchingFileAndNoAmbiguity) {
@@ -68,9 +88,9 @@ TEST_F(ModelInfoTest, OmitsUnknownOrConflictingRecords) {
   ASSERT_TRUE(FileUtil::SetContents(zenz_, "test").ok());
   EXPECT_EQ(GetBundledModel(dir_.path(), docs_.path()), BundledModel::kUnknown);
   for (const char* record : {"model_repository=unrecognized\n",
-                             "model_repository=local/curren-v2-small\n",
+                             "model_repository=Curren-Lumi-Project/curren-v2-small-gguf\n",
                              "model_repository=Miwa-Keita/zenz-v3.2-small-gguf\n"
-                             "model_repository=local/curren-v2-small\n"}) {
+                             "model_repository=Curren-Lumi-Project/curren-v2-small-gguf\n"}) {
     ASSERT_TRUE(FileUtil::SetContents(
         contract_, std::string(record) +
                        "model_output_file=zenz-v3.2-small-Q5_K_M.gguf\n").ok());

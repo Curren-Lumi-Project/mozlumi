@@ -12,7 +12,7 @@ $ProgressPreference = "SilentlyContinue"
 $ExpectedBaselineCommit = "c986db2c611c7255ba92b1d44fc6ac3fb6b098bf"
 $ExpectedBaselineLlamaSha = "A826D6BC47645A9E9907FEEA49109C0FF25D49CFD268D3349AC5F9BD6DBAAEC0"
 $ExpectedCurrentLlamaSha = "6BDE0FAF466261C8233298ECB2BDF01A78AAEBE9729C03BA4EA95F045F772737"
-$ExpectedModelSha = "29C223D4C23327B80FD13EBB5AB2555057A46317997D5DA391584FFBEF0DB673"
+$ExpectedModelSha = "6623907A50FFABEAE15D48DA73DBBC2919C0CDB0EBC537B0F02298195C13F5E7"
 $ExpectedUpgradeCode = "{DD94B570-B5E2-4100-9D42-61930C611D8A}"
 
 $LegacyDllHashes = [ordered]@{
@@ -164,6 +164,7 @@ function Invoke-Msi {
 }
 
 function Resolve-MozcInstallDir {
+  param([Parameter(Mandatory)][string]$ModelName)
   $roots = @(
     [Environment]::GetEnvironmentVariable("ProgramFiles")
     [Environment]::GetEnvironmentVariable("ProgramFiles(x86)")
@@ -178,7 +179,7 @@ function Resolve-MozcInstallDir {
     $candidate = Join-Path $root "Mozc"
     if ((Test-Path (Join-Path $candidate "mozc_zenz_scorer.exe") -PathType Leaf) -and
         (Test-Path (Join-Path $candidate "llama-server.exe") -PathType Leaf) -and
-        (Test-Path (Join-Path $candidate "models\zenz-v3.2-small-Q5_K_M.gguf") -PathType Leaf)) {
+        (Test-Path (Join-Path $candidate "models\$ModelName") -PathType Leaf)) {
       $matches += $candidate
     }
   }
@@ -347,7 +348,7 @@ function Assert-CurrentPayload {
 
   $llama = Join-Path $InstallDir "llama-server.exe"
   $scorer = Join-Path $InstallDir "mozc_zenz_scorer.exe"
-  $model = Join-Path $InstallDir "models\zenz-v3.2-small-Q5_K_M.gguf"
+  $model = Join-Path $InstallDir "models\curren-v2-small-Q5_K_M.gguf"
 
   if ((Get-PEMachine $llama) -ne "ARM64") {
     throw "Current llama-server is not ARM64."
@@ -560,7 +561,7 @@ try {
     throw "Current ProductCode unexpectedly registered during baseline install."
   }
 
-  $installDir = Resolve-MozcInstallDir
+  $installDir = Resolve-MozcInstallDir -ModelName "zenz-v3.2-small-Q5_K_M.gguf"
   Write-Host "Baseline install directory = $installDir"
 
   $baselineLlama = Join-Path $installDir "llama-server.exe"
@@ -595,7 +596,7 @@ try {
     throw "Current ProductCode is not registered after upgrade."
   }
 
-  $installDir = Resolve-MozcInstallDir
+  $installDir = Resolve-MozcInstallDir -ModelName "curren-v2-small-Q5_K_M.gguf"
   Assert-CurrentPayload $installDir
   Assert-FirewallRuleCount -Expected 7
 
@@ -643,7 +644,7 @@ try {
   foreach ($path in @(
     (Join-Path $installDir "llama-server.exe"),
     (Join-Path $installDir "mozc_zenz_scorer.exe"),
-    (Join-Path $installDir "models\zenz-v3.2-small-Q5_K_M.gguf")
+    (Join-Path $installDir "models\curren-v2-small-Q5_K_M.gguf")
   )) {
     if (Test-Path $path) {
       throw "Zenz payload remains after uninstall: $path"

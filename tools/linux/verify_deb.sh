@@ -23,10 +23,16 @@ test -L "$units/graphical-session.target.wants/mozlumi-update.timer"
 [[ $(stat -c '%u:%g:%a' /usr/lib/mozlumi/install-update) == 0:0:755 ]]
 du -sk /usr/lib/mozlumi
 (cd /usr/lib/mozlumi && sha256sum -c /out/linux-ai-runtime/llama-server.sha256)
-echo '29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673  /usr/lib/mozlumi/models/zenz-v3.2-small-Q5_K_M.gguf' | sha256sum -c -
+echo '6623907a50ffabeae15d48da73dbbc2919c0cdb0ebc537b0f02298195c13f5e7  /usr/lib/mozlumi/models/curren-v2-small-Q5_K_M.gguf' | sha256sum -c -
+# dpkg must remove obsolete package-owned files on upgrade.
+test ! -e /usr/lib/mozlumi/models/zenz-v3.2-small-Q5_K_M.gguf
+test ! -e /usr/share/doc/ibus-mozlumi/zenz-v3.2-small-gguf.txt
+python3 -B /work/tools/zenz_runtime/fetch_model.py --check --directory /usr/lib/mozlumi/models
+[[ $(sha256sum < /work/src/mac/installer/zenz_runtime/licenses/curren-v2.txt) == $(sha256sum < /usr/share/doc/ibus-mozlumi/curren-v2.txt) ]]
+[[ $(sha256sum < /work/src/mac/installer/zenz_runtime/licenses/THIRD_PARTY_NOTICES.md) == $(sha256sum < /usr/share/doc/ibus-mozlumi/runtime-NOTICES.md) ]]
 apt-get check
 [[ $(dpkg-query -W -f='${Version}' ibus-mozlumi) == "$version-$build" ]]
-for file in LICENSE THIRD_PARTY_NOTICES.md DICTIONARY_NOTICES.md SudachiDict-LEGAL.txt Apache-2.0.txt nlohmann-json-MIT.txt llama.cpp-LICENSE.txt zenz-v3.2-small-gguf.txt daily_sources.json credits_en.html; do
+for file in LICENSE THIRD_PARTY_NOTICES.md DICTIONARY_NOTICES.md SudachiDict-LEGAL.txt Apache-2.0.txt nlohmann-json-MIT.txt llama.cpp-LICENSE.txt curren-v2.txt daily_sources.json credits_en.html; do
   test -s "/usr/share/doc/ibus-mozlumi/$file"
 done
 test -s /usr/share/ibus-mozlumi/mozlumi.png

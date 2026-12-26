@@ -274,7 +274,7 @@ mozc_cc_binary(
 mozc_cc_library(
     name = "typo_batch_runner",
     srcs = ["typo_batch_runner.cc"],
-    hdrs = ["typo_batch_runner.h"],
+    hdrs = ["typo_batch_runner.h", "windows_request.h"],
     deps = ["//zenz:typo_batch"],
 )
 

@@ -9,6 +9,7 @@ mac="$root/src/mac/installer/zenz_runtime/build_universal_runtime.zsh"
 cd "$root"
 [[ $(uname -sm) == 'Linux x86_64' ]]
 mkdir -p "$out"
+python3 tools/zenz_runtime/fetch_model.py
 
 # Read the pinned Mac contract without sourcing a platform-specific script.
 python3 - "$mac" "$scratch" <<'PY'

@@ -297,7 +297,7 @@ with tempfile.TemporaryDirectory(dir="/var/lib") as work:
             screen = display.Display(":88")
             slow_launch(screen, 123)
             verify_renderer_and_upgrade(screen, Path(work))
-            slow_launch(screen, 124)
+            slow_launch(screen, int(version.rsplit("-", 1)[1]))
             crash_loop(screen)
             screen.close()
         finally:

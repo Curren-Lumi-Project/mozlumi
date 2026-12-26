@@ -30,7 +30,7 @@ _VERSION = re.compile(
 )
 
 
-def artifact_name(version: str, target: ReleaseTarget) -> str:
+def artifact_name(version: str, target: ReleaseTarget, build: int | None = None) -> str:
     """Return a safe filename, or raise ValueError for an unsupported contract."""
     if len(version) > 32 or _VERSION.fullmatch(version) is None:
         raise ValueError(f"Noncanonical release version: {version!r}")
@@ -38,6 +38,10 @@ def artifact_name(version: str, target: ReleaseTarget) -> str:
         extension = SUPPORTED_TARGETS[target]
     except KeyError:
         raise ValueError(f"Unsupported release target: {target!r}") from None
+    if build is not None:
+        if type(build) is not int or not 0 <= build <= 65535:
+            raise ValueError("Invalid build")
+        return f"Mozlumi_v{version}_build{build}_{target.os}_{target.arch}{extension}"
     return f"Mozkey_v{version}_{target.os}_{target.arch}{extension}"
 
 
@@ -47,9 +51,10 @@ def main() -> None:
     parser.add_argument("--os", required=True)
     parser.add_argument("--arch", required=True)
     parser.add_argument("--format", required=True)
+    parser.add_argument("--build", type=int)
     args = parser.parse_args()
     try:
-        print(artifact_name(args.version, ReleaseTarget(args.os, args.arch, args.format)))
+        print(artifact_name(args.version, ReleaseTarget(args.os, args.arch, args.format), args.build))
     except ValueError as exc:
         parser.error(str(exc))
 

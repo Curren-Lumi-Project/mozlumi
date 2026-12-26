@@ -17,8 +17,10 @@ constexpr absl::string_view kCurrenFile = "curren-v2-small-Q5_K_M.gguf";
 constexpr absl::string_view kZenzFile = "zenz-v3.2-small-Q5_K_M.gguf";
 constexpr absl::string_view kZenzRepo = "Miwa-Keita/zenz-v3.2-small-gguf";
 
-// The Mac contract also records runtime_input_model_* for the original
-// runtime. Only exact, unambiguous keys describe the packaged model.
+constexpr absl::string_view kCurrenRepo =
+    "Curren-Lumi-Project/curren-v2-small-gguf";
+
+// Only exact, unambiguous keys describe the packaged model.
 absl::string_view Field(absl::string_view data, absl::string_view prefix) {
   absl::string_view value;
   bool found = false;
@@ -45,7 +47,7 @@ BundledModel GetBundledModel(absl::string_view runtime_dir,
   if (contract.ok()) {
     const auto repo = Field(*contract, "model_repository=");
     const auto file = Field(*contract, "model_output_file=");
-    if (repo == "local/curren-v2-small" && file == kCurrenFile &&
+    if (repo == kCurrenRepo && file == kCurrenFile &&
         has_model(kCurrenFile)) {
       return BundledModel::kCurrenV2Small;
     }
@@ -56,15 +58,17 @@ BundledModel GetBundledModel(absl::string_view runtime_dir,
   }
 
   // MSI and deb ship the model notice instead of BUILD-CONTRACT.txt.
-  if (!notices_dir.empty() && has_model(kZenzFile) && !has_model(kCurrenFile)) {
-    const auto notice = FileUtil::GetContents(
-        FileUtil::JoinPath(notices_dir, "zenz-v3.2-small-gguf.txt"));
-    if (notice.ok() &&
-        Field(*notice, "  Hugging Face model repository: ") == kZenzRepo) {
-      return BundledModel::kZenzV32Small;
-    }
+  if (notices_dir.empty()) return BundledModel::kUnknown;
+  const bool curren = has_model(kCurrenFile);
+  if (curren == has_model(kZenzFile)) return BundledModel::kUnknown;
+  const auto notice = FileUtil::GetContents(FileUtil::JoinPath(
+      notices_dir, curren ? "curren-v2.txt" : "zenz-v3.2-small-gguf.txt"));
+  if (!notice.ok() ||
+      Field(*notice, "  Hugging Face model repository: ") !=
+          (curren ? kCurrenRepo : kZenzRepo)) {
+    return BundledModel::kUnknown;
   }
-  return BundledModel::kUnknown;
+  return curren ? BundledModel::kCurrenV2Small : BundledModel::kZenzV32Small;
 }
 
 }  // namespace mozc::gui

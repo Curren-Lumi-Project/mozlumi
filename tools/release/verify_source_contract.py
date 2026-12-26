@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed, read-only Mozkey Windows release source identity checks.
+"""Fail-closed, read-only Mozlumi Windows release source identity checks.
 
 No remote API calls, source writes, or dependency installation.
 This is not a cryptographic provenance proof, and not a release approval.
@@ -17,9 +17,9 @@ from artifact_name import ReleaseTarget, artifact_name
 
 EXPECTED_ORIGIN = re.compile(
     r"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
-    r"koyasi777/mozkey(?:\.git)?/?$", re.I
+    r"Curren-Lumi-Project/mozlumi(?:\.git)?/?$", re.I
 )
-EXPECTED_UPGRADE_CODE = "DD94B570-B5E2-4100-9D42-61930C611D8A"
+EXPECTED_UPGRADE_CODE = "584AEC93-7347-4103-AF0D-8C17411BE02F"
 VERSION_KEYS = (
     "MOZKEY_RELEASE_VERSION_MAJOR",
     "MOZKEY_RELEASE_VERSION_MINOR",
@@ -42,7 +42,7 @@ def load_release_parts(version_file: pathlib.Path) -> tuple[int, int, int]:
         parts.append(int(vals[0]))
     major, minor, patch = parts
     require(0 <= major <= 155 and 0 <= minor <= 255 and 0 <= patch <= 65535,
-            "Release version exceeds Mozkey MSI version limits")
+            "Release version exceeds Mozlumi MSI version limits")
     return tuple(parts)  # type: ignore[return-value]
 
 
@@ -56,35 +56,43 @@ def check_contract(repo: pathlib.Path, requested_version: str) -> dict:
     parts = load_release_parts(repo / "src/version.bzl")
     expected = parse_version(requested_version)
     require(parts == expected, f"Source version {parts} differs from requested {expected}")
-    msi_version = f"{100 + parts[0]}.{parts[1]}.{parts[2]}"
+    source = (repo / "src/version.bzl").read_text(encoding="utf-8-sig")
+    builds = re.findall(r"^MOZLUMI_BUILD[ \t]*=[ \t]*(0|[1-9][0-9]*)[ \t]*$", source, re.M)
+    require(len(builds) == 1 and int(builds[0]) <= 65535, "Missing or invalid build")
+    build_number = int(builds[0])
+    msi_version = f"{requested_version}.{build_number}"
 
     config = (repo / "src/config.bzl").read_text(encoding="utf-8-sig")
     require(bool(re.search(r'^BRANDING\s*=\s*"Mozc"\s*$', config, re.M)),
             "Installer Bazel branding has changed; review before release")
     build = (repo / "src/win32/installer/BUILD.bazel").read_text(encoding="utf-8-sig")
-    require('_MSI_FILE = "Mozc64.msi" if BRANDING == "Mozc"' in build,
+    require('_MSI_FILE = "Mozlumi64.msi" if BRANDING == "Mozc"' in build,
             "Installer output contract changed")
     require('"//win32/installer/zenz_runtime:llama-server.exe"' in build,
             "Installer no longer declares llama-server input")
-    require('"//win32/installer/zenz_runtime:models/zenz-v3.2-small-Q5_K_M.gguf"' in build,
-            "Installer no longer declares Zenz model input")
+    require('"//win32/installer/zenz_runtime:models/curren-v2-small-Q5_K_M.gguf"' in build,
+            "Installer no longer declares Curren model input")
 
     wxs = (repo / "src/win32/installer/installer_oss_64bit.wxs").read_text(encoding="utf-8-sig")
-    require('<Package Name="Mozkey"' in wxs and 'Manufacturer="koyasi777"' in wxs,
+    require('<Package Name="Mozlumi"' in wxs and 'Manufacturer="Curren Lumi Project"' in wxs,
             "WiX product identity changed")
     install_script = (repo / "src/win32/installer/build_installer.py").read_text(encoding="utf-8-sig")
     require(EXPECTED_UPGRADE_CODE in install_script,
             "WiX UpgradeCode source identity changed")
-    require("version.GetMozkeyMsiVersion()" in install_script,
-            "WiX installer no longer uses Mozkey MSI version mapping")
+    require("version.GetMozlumiWindowsVersion()" in install_script,
+            "WiX installer no longer uses Mozlumi MSI version mapping")
     lock = json.loads((repo / "src/zenz_runtime/llama_runtime.lock.json").read_text(encoding="utf-8-sig"))
     require(bool(re.fullmatch(r"[0-9a-fA-F]{64}", lock["model"]["sha256"])),
             "Missing pinned model hash")
     for arch in ("x64", "arm64"):
         require(bool(re.fullmatch(r"[0-9a-fA-F]{64}", lock["windows"][arch]["sha256"])),
                 f"Missing pinned Windows {arch} llama-server hash")
+    require(lock["model"]["file"] == "curren-v2-small-Q5_K_M.gguf"
+            and lock["model"]["size"] == 72461856
+            and "curren-v2.txt" in wxs and lock["model"]["file"] in wxs,
+            "Installer model or notice changed")
     require(lock["model"]["windows_file"] ==
-            "src/win32/installer/zenz_runtime/models/zenz-v3.2-small-Q5_K_M.gguf",
+            "src/win32/installer/zenz_runtime/models/curren-v2-small-Q5_K_M.gguf",
             "Pinned model path changed")
     for arch in ("x64", "arm64"):
         require(lock["windows"][arch]["path"] ==
@@ -96,13 +104,13 @@ def check_contract(repo: pathlib.Path, requested_version: str) -> dict:
     return {
         "release_version": requested_version,
         "expected_release_filenames": {
-            "windows_x64": artifact_name(requested_version, ReleaseTarget("windows", "x64", "msi")),
-            "windows_arm64": artifact_name(requested_version, ReleaseTarget("windows", "arm64", "msi")),
-            "macos_universal": artifact_name(requested_version, ReleaseTarget("macos", "universal", "pkg")),
+            "windows_x64": artifact_name(requested_version, ReleaseTarget("windows", "x64", "msi"), build_number),
+            "windows_arm64": artifact_name(requested_version, ReleaseTarget("windows", "arm64", "msi"), build_number),
+            "macos_universal": artifact_name(requested_version, ReleaseTarget("macos", "universal", "pkg"), build_number),
         },
         "expected_msi_product_version": msi_version,
-        "product_name": "Mozkey",
-        "manufacturer": "koyasi777",
+        "product_name": "Mozlumi",
+        "manufacturer": "Curren Lumi Project",
         "upgrade_code": EXPECTED_UPGRADE_CODE,
         "model_sha256": lock["model"]["sha256"].upper(),
         "llama_x64_sha256": lock["windows"]["x64"]["sha256"].upper(),
@@ -111,7 +119,7 @@ def check_contract(repo: pathlib.Path, requested_version: str) -> dict:
 
 
 def git_run(repo: pathlib.Path, *args: str) -> str:
-    p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
+    p = subprocess.run(["git", "--no-optional-locks", "-C", str(repo), *args], capture_output=True, text=True,
                        encoding="utf-8", errors="replace", check=False)
     require(p.returncode == 0, f"git {' '.join(args)} failed: {p.stderr.strip()}")
     return p.stdout.strip()

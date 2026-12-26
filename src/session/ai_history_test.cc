@@ -1,8 +1,4 @@
 // Regression tests for Mozlumi's automatic AI ranking with conversion history.
-#if defined(__APPLE__)
-#include <TargetConditionals.h>
-#endif
-
 #include <atomic>
 #include <chrono>
 #include <limits>
@@ -19,6 +15,7 @@
 #include "converter/segments.h"
 #include "data_manager/oss/oss_data_manager.h"
 #include "engine/engine.h"
+#include "engine/curren_platform.h"
 #include "engine/engine_converter_interface.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
@@ -86,7 +83,7 @@ class SessionTestPeer {
     return Session::AiCorrectionMargin(latin, length);
   }
 
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if MOZLUMI_CURREN_DESKTOP
   static void PrepareEnterStage(Session& s, const std::string& typed,
                                 bool rank) {
     const auto& c = s.context_->composer();
@@ -412,7 +409,7 @@ class TypoReply : public ZenzClient {
   Mode mode_;
 };
 
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if MOZLUMI_CURREN_DESKTOP
 // Exercise both complete-surface scores in one batch. The ordinary
 // continuation gain is deliberately different from the forced gain.
 class KanaReply : public ZenzClient {
@@ -1258,7 +1255,7 @@ TEST_F(AiHistoryTest, RejectedWordIsNotAdvertisedByAnUnchangedLabel) {
   EXPECT_FALSE(ranked_);
 }
 
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if MOZLUMI_CURREN_DESKTOP
 TEST_F(AiHistoryTest, AutoFirstProtectsRecognizedEnglishBothScores) {
   for (bool multi : {false, true}) {
     StartTypo(false, TypoReply::Mode::kStrong, false, "googlede",

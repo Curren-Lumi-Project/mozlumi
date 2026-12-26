@@ -56,6 +56,7 @@
 #include "composer/composer.h"
 #include "composer/key_event_util.h"
 #include "composer/table.h"
+#include "engine/curren_platform.h"
 #include "engine/engine_converter_interface.h"
 #include "engine/engine_interface.h"
 #include "engine/stray_romaji_fix.h"
@@ -8224,9 +8225,7 @@ void Session::MaybeScheduleAiCandidates(commands::Command* command) {
   request.reading_katakana = prompt_builder.HiraganaToKatakana(key);
   request.left_context = assembled_context.left.prompt_context;
   request.mozc_value = mozc_value;
-#if (defined(__APPLE__) && !TARGET_OS_IPHONE) || \
-    (defined(_WIN32) && defined(_M_X64) && !defined(_M_ARM64EC)) || \
-    (defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS))
+#if MOZLUMI_CURREN_DESKTOP
   request.use_spec_draft = true;
 #endif
   request.pipe_name = config.zenz_live_correction_pipe_name();
@@ -8559,7 +8558,7 @@ bool Session::ApplyAiCandidatesInternal(
     return true;
   }
 
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if MOZLUMI_CURREN_DESKTOP
   // Curren can fix the reading itself. A whole-sentence rank for a different
   // reading cannot justify promoting any subset of this answer.
   if (!config.ai_candidate_first() && !agrees_with_mozc) {
@@ -9069,9 +9068,7 @@ void Session::MaybeScheduleAiRank(commands::Command* command) {
   request.generation = zenz_live_generation_;
   request.key = prepared.key;
   request.prompt = std::move(batch_prompt);
-#if (defined(__APPLE__) && !TARGET_OS_IPHONE) || \
-    (defined(_WIN32) && defined(_M_X64) && !defined(_M_ARM64EC)) || \
-    (defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS))
+#if MOZLUMI_CURREN_DESKTOP
   request.use_spec_score = true;
   // Only a whole-sentence pair belongs to the promotion decision. The
   // scorer can confirm a close call by grammar within this same request.
@@ -9720,7 +9717,7 @@ void Session::MaybeScheduleTypoZenz(
   std::vector<engine::SentenceTypoFixForZenz> fixes =
       context_->converter().GetSentenceTypoFixesForZenz(&typed_key);
   std::vector<engine::AiReadingPromotion> kana_fixes;
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if MOZLUMI_CURREN_DESKTOP
   if (CanScoreAiReadingFix()) {
     const auto expired = [&] {
       return Clock::GetAbslTime() >= ai_commit_deadline_;
@@ -9749,7 +9746,7 @@ void Session::MaybeScheduleTypoZenz(
   // offer. Use the same eligibility when Enter arrives before or after
   // submission. Intentional Latin input cannot win the typed comparison.
   const bool stray = CanPromoteTypoFix();
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if MOZLUMI_CURREN_DESKTOP
   const bool can_compare_typed =
       !rank_applied && CanScoreAiReadingFix(/*allow_latin=*/stray);
 #else
@@ -9811,7 +9808,7 @@ void Session::MaybeScheduleTypoZenz(
   const auto forced_reading = [&](absl::string_view key) {
     return absl::StrCat(prompt_builder.HiraganaToKatakana(key), kOutputBegin);
   };
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if MOZLUMI_CURREN_DESKTOP
   if (can_compare_typed) {
     std::string unused;
     ExtractPreeditKeyAndValue(command->output().preedit(), &unused,
@@ -9852,9 +9849,7 @@ void Session::MaybeScheduleTypoZenz(
   request.generation = zenz_live_generation_;
   request.key = typed_key;
   request.prompt = zenz::EncodeZenzTypoBatchPrompt(prefix, forced);
-#if (defined(__APPLE__) && !TARGET_OS_IPHONE) || \
-    (defined(_WIN32) && defined(_M_X64) && !defined(_M_ARM64EC)) || \
-    (defined(__linux__) && !defined(__ANDROID__) && !defined(OS_CHROMEOS))
+#if MOZLUMI_CURREN_DESKTOP
   request.use_spec_score = true;
 #endif
   request.reading_katakana = prompt_builder.HiraganaToKatakana(typed_key);
@@ -9933,7 +9928,9 @@ void Session::MaybeRankAiCorrections(commands::Command* command,
                    absl::Milliseconds(kTypoScoreTimeoutMsec)) - now);
   if (remaining <= 0) return;
   request.generation = ++zenz_live_generation_;
+#if MOZLUMI_CURREN_DESKTOP
   request.use_spec_score = true;
+#endif
   request.key = previous.key;
   request.reading_katakana = katakana;
   request.left_context = previous.left_context;

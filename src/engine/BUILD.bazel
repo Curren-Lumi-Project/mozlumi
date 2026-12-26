@@ -400,7 +400,10 @@ mozc_cc_library(
 
 mozc_cc_library(
     name = "engine_converter_interface",
-    hdrs = ["engine_converter_interface.h"],
+    hdrs = [
+        "curren_platform.h",
+        "engine_converter_interface.h",
+    ],
     visibility = ["//session:__pkg__"],
     deps = [
         "//composer",

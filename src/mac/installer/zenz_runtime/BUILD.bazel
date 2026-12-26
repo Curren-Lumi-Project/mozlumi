@@ -51,7 +51,7 @@ filegroup(
 filegroup(
     name = "build_contract",
     srcs = select({
-        ":macos_with_runtime": ["//mac/installer/zenz_runtime/checked:BUILD-CONTRACT.txt"],
+        ":macos_with_runtime": ["BUILD-CONTRACT.txt"],
         "//conditions:default": [],
     }),
     target_compatible_with = [
@@ -125,27 +125,12 @@ filegroup(
 
 filegroup(
     name = "third_party_notices",
-    srcs = select({
-        ":macos_with_runtime": ["//mac/installer/zenz_runtime/checked:licenses/THIRD_PARTY_NOTICES.md"],
-        "//conditions:default": ["licenses/THIRD_PARTY_NOTICES.md"],
-    }),
+    srcs = ["licenses/THIRD_PARTY_NOTICES.md"],
     visibility = ["//mac:__pkg__"],
 )
 
 filegroup(
     name = "zenz_model_notice",
-    srcs = select({
-        ":macos_with_runtime": ["//mac/installer/zenz_runtime/checked:licenses/curren-v2.txt"],
-        "//conditions:default": ["licenses/zenz-v3.2-small-gguf.txt"],
-    }),
-    visibility = ["//mac:__pkg__"],
-)
-
-filegroup(
-    name = "mac_credits",
-    srcs = select({
-        ":macos_with_runtime": ["//mac/installer/zenz_runtime/checked:credits_en.html"],
-        "//conditions:default": ["//data/installer:credits_en.html"],
-    }),
+    srcs = ["licenses/curren-v2.txt"],
     visibility = ["//mac:__pkg__"],
 )

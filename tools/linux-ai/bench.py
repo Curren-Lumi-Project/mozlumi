@@ -22,7 +22,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent
-MODEL = "zenz-v3.2-small-Q5_K_M.gguf"
+MODEL = "curren-v2-small-Q5_K_M.gguf"
 CONTEXT = "\uee02"
 READING = "\uee00"
 OUTPUT = "\uee01"

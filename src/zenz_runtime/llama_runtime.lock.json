@@ -1,12 +1,13 @@
 {
   "schema_version": 1,
   "model": {
-    "repository": "Miwa-Keita/zenz-v3.2-small-gguf",
-    "revision": "c67e03e07d215c869f591b274c1631170d3e11fe",
-    "remote_file": "ggml-model-Q5_K_M.gguf",
-    "file": "zenz-v3.2-small-Q5_K_M.gguf",
-    "windows_file": "src/win32/installer/zenz_runtime/models/zenz-v3.2-small-Q5_K_M.gguf",
-    "sha256": "29C223D4C23327B80FD13EBB5AB2555057A46317997D5DA391584FFBEF0DB673"
+    "repository": "Curren-Lumi-Project/curren-v2-small-gguf",
+    "revision": "62e0800b3dedc1ae994aadb732485cf2139a3005",
+    "remote_file": "curren-v2-small-Q5_K_M.gguf",
+    "file": "curren-v2-small-Q5_K_M.gguf",
+    "windows_file": "src/win32/installer/zenz_runtime/models/curren-v2-small-Q5_K_M.gguf",
+    "size": 72461856,
+    "sha256": "6623907A50FFABEAE15D48DA73DBBC2919C0CDB0EBC537B0F02298195C13F5E7"
   },
   "patches": {
     "tokenizer": {

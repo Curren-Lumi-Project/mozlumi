@@ -10,8 +10,17 @@
 
 ## Model identity
 
-- file: `models/zenz-v3.2-small-Q5_K_M.gguf`
-- SHA256: `29C223D4C23327B80FD13EBB5AB2555057A46317997D5DA391584FFBEF0DB673`
+- file: `models/curren-v2-small-Q5_K_M.gguf`
+- SHA256: `6623907A50FFABEAE15D48DA73DBBC2919C0CDB0EBC537B0F02298195C13F5E7`
+
+- repository: Curren-Lumi-Project/curren-v2-small-gguf at 62e0800b3dedc1ae994aadb732485cf2139a3005
+- size: 72461856 bytes
+- notice: licenses/curren-v2.txt (CC BY-SA 4.0)
+
+Before a local package build, run python tools/zenz_runtime/fetch_model.py
+from the checkout root, or run tools/zenz_runtime/build_windows.ps1.
+The untracked model must pass the lock's size and SHA-256 checks.
+On upgrade, WiX removes only the obsolete Zenz GGUF and its notice.
 
 ## Runtime assets
 
@@ -49,16 +58,16 @@
 - scorer launches `llama-server` with `--parallel 1`
 - server binds to `127.0.0.1`
 - scorer supplies a generated API key
-- the Windows installer installs enabled outbound/block firewall rules for `mozc_zenz_scorer.exe` and `llama-server.exe`, in addition to the existing Mozc runtime rules
+- the Windows installer installs enabled outbound/block firewall rules for `mozlumi_zenz_scorer.exe` and `llama-server.exe`, in addition to the existing Mozc runtime rules
 - the firewall rules must not break scorer-to-llama loopback inference and must be removed during uninstall
 - no `ggml.dll`, `ggml-base.dll`, `ggml-cpu.dll`, or `llama.dll` is packaged
 - `MSVCP140.dll` / `VCRUNTIME140*.dll` remain dynamic dependencies and are supplied through the existing architecture-specific MSI CRT payload.
 
 ## MSI architecture contract
 
-- x64 MSI: x64 Mozkey + x64 scorer + x64 llama-server + x64 CRT
-- ARM64 MSI: ARM64 Mozkey + ARM64 scorer + ARM64 llama-server + ARM64 CRT
-- the Zenz model is architecture-independent and has one fixed SHA256.
+- x64 MSI: x64 Mozlumi + x64 scorer + x64 llama-server + x64 CRT
+- ARM64 MSI: ARM64 Mozlumi + ARM64 scorer + ARM64 llama-server + ARM64 CRT
+- the Curren model is architecture-independent and has one fixed SHA256.
 - universal MSI is not treated as a dual-native whole-product package in this phase.
 
 ## Installed security gate

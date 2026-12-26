@@ -13,9 +13,9 @@ $ProgressPreference = 'SilentlyContinue'
 $UpstreamCommit = '620d2225cc436ab0b001e3200e590e3b286ef9ab'
 $PatchHash = '6DB5C11B2DA8415D6B37200EC6AA4F3FDCDDE8EFB1E7A71375FE331A7B0E829A'
 $PatchedVocabHash = '2CEF3BDD758D9F2EB4CB80C1FC149C75461E9E32AF06E03D67D99E36FF69BBED'
-$ModelRevision = 'c67e03e07d215c869f591b274c1631170d3e11fe'
-$ModelHash = '29C223D4C23327B80FD13EBB5AB2555057A46317997D5DA391584FFBEF0DB673'
-$ModelUrl = "https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/$ModelRevision/ggml-model-Q5_K_M.gguf?download=true"
+$ModelRevision = '62e0800b3dedc1ae994aadb732485cf2139a3005'
+$ModelHash = '6623907A50FFABEAE15D48DA73DBBC2919C0CDB0EBC537B0F02298195C13F5E7'
+$ModelUrl = "https://huggingface.co/Curren-Lumi-Project/curren-v2-small-gguf/resolve/$ModelRevision/curren-v2-small-Q5_K_M.gguf?download=true"
 
 function SHA256([string]$Path) {
     $stream = [IO.File]::OpenRead($Path)
@@ -175,7 +175,7 @@ try {
     Invoke-Checked 'RUN NATIVE ARM64 LLAMA-SERVER VERSION' { & $binary --version }
 
     Write-Host '===== DOWNLOAD EXACT MODEL FOR NATIVE SMOKE (NOT PACKAGED) ====='
-    $model=Join-Path $OutputRoot 'zenz-v3.2-small-Q5_K_M.gguf'
+    $model=Join-Path $OutputRoot 'curren-v2-small-Q5_K_M.gguf'
     Invoke-WebRequest -Uri $ModelUrl -OutFile $model -MaximumRedirection 10 -TimeoutSec 900
     $lines.Add('ModelSHA256='+(Assert-Hash $model $ModelHash))
     $port=LocalPort

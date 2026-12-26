@@ -31,10 +31,6 @@
 
 #include "engine/engine_converter.h"
 
-#ifdef __APPLE__
-#include <TargetConditionals.h>
-#endif
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -69,6 +65,7 @@
 #include "converter/segments.h"
 #include "engine/candidate_list.h"
 #include "engine/contextual_candidate_reranker.h"
+#include "engine/curren_platform.h"
 #include "engine/engine_converter_interface.h"
 #include "engine/engine_output.h"
 #include "engine/sentence_typo_corrector.h"
@@ -1945,7 +1942,7 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
     sentence_typo_original_.clear();
     const std::string preedit = composer.GetStringForPreedit();
     bool save_original = !sentence_typo_pool_.empty() && HasStrayRomaji(preedit);
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if MOZLUMI_CURREN_DESKTOP
     // Word corrections can also be offered when the sentence pool is empty.
     const bool kana = !HasLatinFrom(preedit, 0);
     save_original |= kana;
@@ -1966,7 +1963,7 @@ bool EngineConverter::AddSentenceTypoFixes(const composer::Composer& composer,
                                            std::string(segment.key()),
                                            segment.candidate(0).value});
       }
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if MOZLUMI_CURREN_DESKTOP
       if (kana && CountUserChosenTopSegments(sentence_typo_original_) != 0) {
         sentence_typo_original_.clear();
       }
@@ -2296,6 +2293,7 @@ struct EditWindow {
   size_t first;
   size_t last;
   std::string replacement;
+  size_t changed_keys;
 };
 
 // Map the changed kana back to whole chunks, not a reverse spelling of the
@@ -2314,6 +2312,16 @@ EditWindow FindEditWindow(const composer::Composer& composer,
   while (suffix < common - prefix &&
          from[from.size() - 1 - suffix] == to[to.size() - 1 - suffix]) {
     ++suffix;
+  }
+  // Count only whole chunks strictly inside the differences. Do not use
+  // padding or the repeat-expanded window for the one-edit upper bound.
+  size_t changed_keys = 0;
+  if (bounds.back().reading == from.size() && bounds.back().raw == raw.size()) {
+    size_t first = 0;
+    while (first < bounds.size() && bounds[first].reading <= prefix) ++first;
+    size_t last = bounds.size() - 1;
+    while (last > first && bounds[last].reading >= from.size() - suffix) --last;
+    if (first < last) changed_keys = bounds[last].raw - bounds[first].raw;
   }
   // When a single rule can emit several kana, the common prefix may
   // consume the very rule that was deleted (e.g. q -> いい in qiiii).
@@ -2355,12 +2363,49 @@ EditWindow FindEditWindow(const composer::Composer& composer,
           std::min(bounds[left].raw, raw.size()),
           std::min(bounds[right].raw, raw.size()),
           japanese::HiraganaToRomanji(Util::Utf8SubString(target, start,
-                                                          end - start))};
+                                                          end - start)),
+          changed_keys};
+}
+
+// A key that always completes a rule and cannot occur inside a longer
+// rule resets the pending state. Even a swap can disturb at most two
+// consecutive such keys, plus the block up to the next intact boundary.
+// Use the longest block for this input. Without reliable boundaries the
+// bound is the full input, so custom rules can only disable the shortcut.
+bool BeyondOneEdit(const std::vector<const composer::Entry*>& entries,
+                   absl::string_view raw, size_t changed_keys) {
+  if (changed_keys <= 3 ||
+      raw.find_first_not_of("abcdefghijklmnopqrstuvwxyz,.-") !=
+          absl::string_view::npos) {
+    return false;
+  }
+  std::array<bool, 128> single = {}, blocked = {};
+  for (const auto* entry : entries) {
+    const auto input = entry->input();
+    if (input.empty()) continue;
+    const unsigned char last = input.back();
+    if (last < single.size()) {
+      if (input.size() == 1 && !entry->result().empty()) single[last] = true;
+      if (!entry->pending().empty() || entry->result().empty()) {
+        blocked[last] = true;
+      }
+    }
+    for (unsigned char c : input.substr(0, input.size() - 1)) {
+      if (c < blocked.size()) blocked[c] = true;
+    }
+  }
+  size_t longest = 0;
+  size_t block = 0;
+  for (unsigned char c : raw) {
+    longest = std::max(longest, ++block);
+    if (single[c] && !blocked[c] && c >= 'a' && c <= 'z') block = 0;
+  }
+  return changed_keys > 3 * longest;
 }
 
 // A printable key can contribute through a rule or survive as a literal.
 // Work with the active table (including custom rules), not a static alphabet.
-std::string ReadingEditKeys(const composer::Composer& composer,
+std::string ReadingEditKeys(const std::vector<const composer::Entry*>& entries,
                             absl::string_view target) {
   std::array<bool, 128> seen = {};
   std::string keys;
@@ -2373,8 +2418,6 @@ std::string ReadingEditKeys(const composer::Composer& composer,
     }
   };
   add(japanese::FullWidthAsciiToHalfWidthAscii(target));
-  std::vector<const composer::Entry*> entries;
-  composer.GetTable().LookUpPredictiveAll("", &entries);
   for (const auto* entry : entries) add(entry->input());
   return keys;
 }
@@ -2461,7 +2504,10 @@ bool EngineConverter::CanReplayOneEdit(
            !stop();
   };
 
-  const std::string keys = ReadingEditKeys(composer, target);
+  std::vector<const composer::Entry*> entries;
+  composer.GetTable().LookUpPredictiveAll("", &entries);
+  if (can_trim && BeyondOneEdit(entries, raw, window.changed_keys)) return false;
+  const std::string keys = ReadingEditKeys(entries, target);
   if (TryReadingHint(raw, window, keys, matches)) return true;
 
   if (window.begin) prefix.InsertCharacter(raw.substr(0, window.begin));
@@ -3306,7 +3352,7 @@ bool EngineConverter::ResizeConversionSegmentsForExternal(
     segments_ = std::move(backup);
     return false;
   }
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if MOZLUMI_CURREN_DESKTOP
   if (!before_kana_ai_merge_ && !sentence_typo_original_.empty() &&
       typing_correction_offered_ &&
       !HasLatinFrom(composer.GetStringForPreedit(), 0)) {

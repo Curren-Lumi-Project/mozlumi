@@ -2,6 +2,7 @@
 // Licensed under the same terms as Mozc.
 
 #include "zenz_scorer/typo_batch_runner.h"
+#include "zenz_scorer/windows_request.h"
 
 #include <string>
 #include <vector>
@@ -12,6 +13,25 @@
 namespace mozc {
 namespace zenz_scorer {
 namespace {
+
+TEST(WindowsScorerRequestTest, TimeoutSourcesAreDistinct) {
+  WindowsHttpFailure transport;
+  transport.RecordWinHttp(408);
+  transport.RecordHttpStatus(429);
+  EXPECT_FALSE(transport.timed_out());
+  transport.RecordWinHttp(12002);
+  EXPECT_TRUE(transport.timed_out());
+  WindowsHttpFailure server;
+  server.RecordHttpStatus(408);
+  server.RecordWinHttp(12029);
+  EXPECT_TRUE(server.timed_out());
+}
+
+TEST(WindowsScorerRequestTest, TimeoutResponseHasItsOwnDeadline) {
+  const auto expired = std::chrono::steady_clock::time_point{};
+  const auto write_start = expired + std::chrono::seconds(2);
+  EXPECT_EQ(ResponseDeadline(write_start), write_start + std::chrono::seconds(1));
+}
 
 using ::mozc::zenz::DecodeZenzTypoBatchResponse;
 using ::mozc::zenz::MakeZenzTypoBatchJob;

@@ -17,9 +17,9 @@ EXPECTED_PATCHED_LLAMA_MAIN_SHA="2197ffc83775b865b97b35528a99f1daa692cf25eb4e952
 SPEC_PATCH_SHA256="ac3d19ce788238c440583a1c415443612489d8d4c0d8198a78f40d334462c340"
 SPEC_SERVER_SHA256="28c166813ca2f5becc4f60da2da4bd556bcb1c732c0eed0b707e5c20f91d0f53"
 SPEC_HEADER_SHA256="1e29232715d2526568129f4ed3ec348d347baab870605bd64b3060a29d050a65"
-EXPECTED_MODEL_REPOSITORY="Miwa-Keita/zenz-v3.2-small-gguf"
-EXPECTED_MODEL_REVISION="c67e03e07d215c869f591b274c1631170d3e11fe"
-EXPECTED_MODEL_SHA="29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673"
+EXPECTED_MODEL_REPOSITORY="Curren-Lumi-Project/curren-v2-small-gguf"
+EXPECTED_MODEL_REVISION="62e0800b3dedc1ae994aadb732485cf2139a3005"
+EXPECTED_MODEL_SHA="6623907a50ffabeae15d48da73dbbc2919c0cdb0ebc537b0f02298195c13f5e7"
 EXPECTED_MINIMUM_MACOS="12.0"
 EXPECTED_ARCHITECTURES="x86_64,arm64"
 
@@ -325,12 +325,11 @@ dual_liveness_patch_sha="$(
 patched_llama_main_sha="$(
   contract_value "$contract" patched_llama_server_main_sha256
 )"
-# The original runtime pin is retained separately from the local model pin.
 model_repository="$(
-  contract_value "$contract" runtime_input_model_repository
+  contract_value "$contract" model_repository
 )"
-model_revision="$(contract_value "$contract" runtime_input_model_revision)"
-contract_model_sha="$(contract_value "$contract" runtime_input_model_sha256)"
+model_revision="$(contract_value "$contract" model_revision)"
+contract_model_sha="$(contract_value "$contract" model_sha256)"
 minimum_macos="$(contract_value "$contract" minimum_macos)"
 architectures="$(contract_value "$contract" architectures)"
 unsigned_universal_sha="$(
@@ -398,8 +397,7 @@ signing="$(contract_value "$contract" signing)"
 [[ "$signing" == "downstream_after_lipo" ]] ||
   die "Unexpected signing contract"
 
-# The packaged contract includes the model substitution. Verify the entire
-# generated contract against the supplied base (also on a clean checkout).
+# Compare the complete contract, including the unmodified model pin.
 base_contract="${MOZKEY_ZENZ_EXPECTED_CONTRACT:-$script_dir/BUILD-CONTRACT.txt}"
 [[ -f "$base_contract" ]] || die "Expected contract file missing: $base_contract"
 
@@ -414,17 +412,21 @@ actual_model_sha="$(sha256_file "$model")"
 
 echo "Model SHA256 = $actual_model_sha"
 
-# Check the exact private GGUF, its contract and the generated notices
-# independently of the platform-shared upstream runtime assets.
-/usr/bin/python3 "$script_dir/checked/curren_assets.py" verify \
-  "$model" "$base_contract" \
-  "$script_dir/licenses/THIRD_PARTY_NOTICES.md" \
-  "$src_root/data/installer/credits_en.html" "$runtime"
+/usr/bin/cmp -s "$contract" "$base_contract" || die "Embedded contract mismatch"
+[[ "$(contract_value "$contract" model_output_file)" == "curren-v2-small-Q5_K_M.gguf" &&
+   "$(contract_value "$contract" model_remote_file)" == "curren-v2-small-Q5_K_M.gguf" ]] ||
+  die "Model filename mismatch"
+ggufs=("$runtime"/**/*.gguf(N))
+(( $#ggufs == 1 )) || die "Expected exactly one GGUF"
+/usr/bin/cmp -s "$src_root/data/installer/credits_en.html" "$runtime/../credits_en.html" ||
+  die "Packaged credits mismatch"
 [[ "$actual_model_sha" == "$(contract_value "$contract" model_sha256)" ]] ||
   die "Final model identity mismatch"
 
 for license_name in \
   Apache-2.0.txt \
+  curren-v2.txt \
+  THIRD_PARTY_NOTICES.md \
   llama.cpp-MIT.txt; do
 
   source_license="$script_dir/licenses/$license_name"

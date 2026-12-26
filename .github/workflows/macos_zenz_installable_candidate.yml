@@ -70,7 +70,8 @@ jobs:
         shell: /bin/zsh {0}
         run: |
           set -euo pipefail
-          release_file="$(python3 tools/release/artifact_name.py \
+          build=$(awk '$1 == "MOZLUMI_BUILD" && $2 == "=" {print $3}' src/version.bzl)
+          release_file="$(python3 tools/release/artifact_name.py --build "$build" \
             --version "$EXPECTED_RELEASE_VERSION" --os macos --arch universal --format pkg)"
           echo "RELEASE_FILE=$release_file" >> "$GITHUB_ENV"
           echo "filename=$release_file" >> "$GITHUB_OUTPUT"
@@ -266,7 +267,8 @@ jobs:
         shell: /bin/zsh {0}
         run: |
           set -euo pipefail
-          release_file="$(python3 tools/release/artifact_name.py \
+          build=$(awk '$1 == "MOZLUMI_BUILD" && $2 == "=" {print $3}' src/version.bzl)
+          release_file="$(python3 tools/release/artifact_name.py --build "$build" \
             --version "$EXPECTED_RELEASE_VERSION" --os macos --arch universal --format pkg)"
           echo "RELEASE_FILE=$release_file" >> "$GITHUB_ENV"
           echo "filename=$release_file" >> "$GITHUB_OUTPUT"

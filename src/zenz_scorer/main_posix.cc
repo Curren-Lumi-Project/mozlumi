@@ -41,11 +41,7 @@ int PhysicalThreads() {
 constexpr int kDefaultThreads = 4;
 #endif
 constexpr int kDefaultNPredict = 128;
-#ifdef __APPLE__
 constexpr char kModelFileName[] = "curren-v2-small-Q5_K_M.gguf";
-#else
-constexpr char kModelFileName[] = "zenz-v3.2-small-Q5_K_M.gguf";
-#endif
 
 volatile std::sig_atomic_t g_shutdown_requested = 0;
 

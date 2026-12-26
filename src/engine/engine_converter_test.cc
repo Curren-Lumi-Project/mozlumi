@@ -38,10 +38,6 @@
 #include <chrono>
 #include <thread>
 
-#ifdef __APPLE__
-#include <TargetConditionals.h>
-#endif
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -70,6 +66,7 @@
 #include "converter/segments_matchers.h"
 #include "data_manager/testing/mock_data_manager.h"
 #include "engine/candidate_list.h"
+#include "engine/curren_platform.h"
 #include "engine/engine_converter_interface.h"
 #include "prediction/typo_habit_store.h"
 #include "protocol/candidate_window.pb.h"
@@ -1901,7 +1898,7 @@ TEST_F(EngineConverterTest, KanaPromotesOnlySurvivingOneKeyOffers) {
   EXPECT_FALSE(converter.PromoteKanaTypoCorrection(fix));
 }
 
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if MOZLUMI_CURREN_DESKTOP
 TEST_F(EngineConverterTest, KanaRestoresSegmentsAfterAutomaticAiMerge) {
   auto mock = std::make_shared<MockConverter>();
   EngineConverter converter(mock, request_, config_);
@@ -1963,7 +1960,7 @@ TEST_F(EngineConverterTest, StrayCannotDemoteUserDictionary) {
   EXPECT_FALSE(promoted);
 }
 
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if MOZLUMI_CURREN_DESKTOP
 TEST_F(EngineConverterTest, EarlierMergeSnapshotSurvivesAnotherMerge) {
   auto mock = std::make_shared<MockConverter>();
   EngineConverter converter(mock, request_, config_);
@@ -2430,6 +2427,26 @@ TEST_F(EngineConverterTest, ReadingEditsReachLongNoncanonicalTail) {
     EXPECT_TRUE(EngineConverter::IsOneKeyReadingFix(*composer_, target));
     EXPECT_EQ(EngineConverter::ReadingKeyDistance(*composer_, target), 1);
   }
+}
+
+TEST_F(EngineConverterTest, DistantEditsSkipReplayButStillSearch) {
+  composer_->InsertCharacter("kakakakakakakakakakaka");
+  const std::string target = "きかかかかかかかかかき";
+  int checks = 0;
+  EXPECT_FALSE(EngineConverter::IsOneKeyReadingFix(
+      *composer_, target, [&] { return ++checks > 10; }));
+  EXPECT_LT(checks, 10);
+  EXPECT_EQ(EngineConverter::ReadingKeyDistance(*composer_, target), 2);
+}
+
+TEST_F(EngineConverterTest, LongCustomRulesCannotBeSplitAtVowels) {
+  table_ = std::make_shared<composer::Table>();
+  table_->AddRule("a", "あ", "");
+  table_->AddRule("kaaaaaaaaa", "け", "");
+  table_->AddRule("kiaaaaaaaaa", "き", "");
+  composer_ = std::make_unique<composer::Composer>(table_, *request_, *config_);
+  composer_->InsertCharacter("aaaaaaaaa");
+  EXPECT_TRUE(ReplayWithoutClock("け"));
 }
 
 TEST_F(EngineConverterTest, ReadingWindowMatchesExhaustiveReplay) {

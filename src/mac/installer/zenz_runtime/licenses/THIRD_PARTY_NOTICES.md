@@ -2,18 +2,11 @@
 
 This product includes third-party software and model files.
 
-## Zenz v3.2 small GGUF
+## Curren v2 small
 
-- Repository: Miwa-Keita/zenz-v3.2-small-gguf
-- Source: Hugging Face
-- Original model file: ggml-model-Q5_K_M.gguf
-- Included file: models/zenz-v3.2-small-Q5_K_M.gguf
-- Author: Miwa-Keita
-- License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0), https://creativecommons.org/licenses/by-sa/4.0/ (as listed on the Hugging Face model page; earlier Mozkey notices listed Apache License 2.0)
-- Source repository URL: https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf
-- Source file URL: https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/blob/main/ggml-model-Q5_K_M.gguf
-- Source commit observed for the model upload: c67e03e
-- Notes: Distributed without modification except for file placement, file naming, and packaging into the macOS PKG installer. The model weights are not modified.
+- [Curren v2 small](https://huggingface.co/Curren-Lumi-Project/curren-v2-small-gguf/tree/62e0800b3dedc1ae994aadb732485cf2139a3005), models/curren-v2-small-Q5_K_M.gguf
+- Curren Lumi Project fine-tuned [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small) by Miwa-Keita and modified the model weights.
+- Both models are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). See curren-v2.txt.
 
 ## llama.cpp / ggml runtime
 
@@ -23,10 +16,10 @@ This product includes third-party software and model files.
 - Source commit: 620d2225cc436ab0b001e3200e590e3b286ef9ab
 - Included executable: llama-server (macOS Universal, arm64 and x86_64)
 - License: MIT License
-- Notes: Distributed as local inference runtime components used by the bundled Zenz GGUF model.
+- Notes: Distributed as local inference runtime components used by the bundled Curren v2 small GGUF model.
 
 ## Privacy note
 
-Zenz live correction is designed to run locally. The bundled runtime is started as a local process and the HTTP inference endpoint is expected to bind to 127.0.0.1 only. User input is not intentionally sent to external servers by this feature.
+AI conversion is designed to run locally. The bundled runtime is started as a local process and the HTTP inference endpoint is expected to bind to 127.0.0.1 only. User input is not intentionally sent to external servers by this feature.
 
-Zenz feedback learning can be disabled in the settings UI. Left context is sanitized before being included in prompts; sensitive-looking context such as URLs, email addresses, file paths, tokens, and long numeric identifiers is rejected before prompt construction.
+AI feedback learning can be disabled in the settings UI. Left context is sanitized before being included in prompts; sensitive-looking context such as URLs, email addresses, file paths, tokens, and long numeric identifiers is rejected before prompt construction.

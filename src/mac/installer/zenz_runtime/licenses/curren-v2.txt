@@ -1,0 +1,16 @@
+Curren v2 small
+Source:
+  Hugging Face model repository: Curren-Lumi-Project/curren-v2-small-gguf
+  https://huggingface.co/Curren-Lumi-Project/curren-v2-small-gguf
+  Revision: 62e0800b3dedc1ae994aadb732485cf2139a3005
+  File: curren-v2-small-Q5_K_M.gguf
+  SHA-256: 6623907a50ffabeae15d48da73dbbc2919c0cdb0ebc537b0f02298195c13f5e7
+
+Curren Lumi Project fine-tuned Miwa-Keita's zenz-v3.2-small and modified
+the model weights. Original model by Miwa-Keita:
+  https://huggingface.co/Miwa-Keita/zenz-v3.2-small
+  Revision: 2f5133077880a21e1da9f347b42c32b96d829fb4
+
+Both the original model and Curren v2 small are licensed under
+Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).
+https://creativecommons.org/licenses/by-sa/4.0/

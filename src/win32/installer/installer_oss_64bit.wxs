@@ -343,7 +343,8 @@
 
         <Directory Id="ZenzModelsDir" Name="models">
           <Component Id="ZenzModel">
-            <File Id="zenz_v3_2_small_Q5_K_M_gguf" Name="zenz-v3.2-small-Q5_K_M.gguf" DiskId="1" Source="$(var.ZenzModelPath)" Vital="yes" KeyPath="yes" />
+            <RemoveFile Id="RemoveLegacyZenzModel" Name="zenz-v3.2-small-Q5_K_M.gguf" On="install" />
+            <File Id="curren_v2_small_Q5_K_M_gguf" Name="curren-v2-small-Q5_K_M.gguf" DiskId="1" Source="$(var.ZenzModelPath)" Vital="yes" KeyPath="yes" />
           </Component>
         </Directory>
 
@@ -358,7 +359,8 @@
             <File Id="zenz_llama_cpp_mit_txt" Name="llama.cpp-MIT.txt" DiskId="1" Checksum="yes" Source="$(sys.SOURCEFILEDIR)zenz_runtime\licenses\llama.cpp-MIT.txt" Vital="yes" KeyPath="yes" />
           </Component>
           <Component Id="ZenzModelNotice">
-            <File Id="zenz_model_notice_txt" Name="zenz-v3.2-small-gguf.txt" DiskId="1" Checksum="yes" Source="$(sys.SOURCEFILEDIR)zenz_runtime\licenses\zenz-v3.2-small-gguf.txt" Vital="yes" KeyPath="yes" />
+            <RemoveFile Id="RemoveLegacyZenzNotice" Name="zenz-v3.2-small-gguf.txt" On="install" />
+            <File Id="curren_v2_notice_txt" Name="curren-v2.txt" DiskId="1" Checksum="yes" Source="$(sys.SOURCEFILEDIR)zenz_runtime\licenses\curren-v2.txt" Vital="yes" KeyPath="yes" />
           </Component>
         </Directory>
 

@@ -209,6 +209,8 @@ jobs:
         env:
           ANDROID_NDK_HOME: ''
         run: |
+          python ../tools/zenz_runtime/fetch_model.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ($env:TARGET_ARCH -eq 'arm64') {
             # Mirror the known-good native ARM64 command in windows.yaml.
             bazelisk build package --config release_build --verbose_failures
