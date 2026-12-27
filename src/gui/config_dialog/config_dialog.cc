@@ -417,47 +417,44 @@ ConfigDialog::ConfigDialog()
                       inputAppearanceScrollAreaWidgetContents);
 
   if (!dictionary::kPacks.empty()) {
-    auto *group = new QGroupBox(
-        StatusUiText("Additional dictionaries", "追加辞書"), dictionaryTab);
-    auto *layout = new QVBoxLayout(group);
+    // Match the adjacent header and let the dictionary tab own scrolling.
+    auto *header = new QFrame(dictionaryTab);
+    header->setObjectName(QStringLiteral("dictionaryPacksHeader"));
+    auto *title = new QHBoxLayout(header);
+    title->setContentsMargins(userDictionaryHeader->layout()->contentsMargins());
+    title->setSpacing(userDictionaryHeader->layout()->spacing());
+    title->addWidget(new QLabel(
+        StatusUiText("Additional dictionaries", "追加辞書"), header));
+    auto *line = new QFrame(header);
+    line->setFrameShape(line_6->frameShape());
+    line->setFrameShadow(line_6->frameShadow());
+    line->setSizePolicy(line_6->sizePolicy());
+    title->addWidget(line);
+    InsertWidgetAfter(userDictionaryGroup, header);
+
+    auto *group = new QFrame(dictionaryTab);
+    group->setObjectName(QStringLiteral("dictionaryPacksGroup"));
+    auto *rows = new QVBoxLayout(group);
+    rows->setContentsMargins(userDictionaryGroup->layout()->contentsMargins());
+    rows->setSpacing(2);
     auto *notice = new QLabel(
         StatusUiText("Choose the dictionaries you want. All are built in and "
                      "work offline.",
                      "使いたい辞書だけオンにできます。辞書はアプリに入っているので、通信はしません"),
         group);
     notice->setWordWrap(true);
-    layout->addWidget(notice);
+    rows->addWidget(notice);
 
-    auto *contents = new QWidget(group);
-    auto *rows = new QVBoxLayout(contents);
-    rows->setContentsMargins(0, 0, 0, 0);
-    rows->setSpacing(2);
     for (const auto &pack : dictionary::kPacks) {
-      auto *box = new QCheckBox(StatusUiText(pack.name_en, pack.name_ja),
-                                contents);
+      rows->addSpacing(6);
+      auto *box = new QCheckBox(StatusUiText(pack.name_en, pack.name_ja), group);
       box->setObjectName(QStringLiteral("dictionaryPack%1").arg(pack.number));
       dictionary_pack_checkboxes_.emplace(uint64_t{1} << pack.number, box);
       rows->addWidget(box);
       InsertDescriptionAfter(
           box, StatusUiText(pack.description_en, pack.description_ja));
     }
-    // Keep the dialog height independent of the number of bundled packs.
-    if (dictionary::kPacks.size() > 2) {
-      auto *area = new QScrollArea(group);
-      area->setWidgetResizable(true);
-      area->setWidget(contents);
-      prepare_scroll_area(area, contents);
-      // Fit two complete entries, including both descriptions.
-      int height = 3 * rows->spacing();
-      for (int i = 0; i < 4; ++i) {
-        height += rows->itemAt(i)->sizeHint().height();
-      }
-      area->setFixedHeight(height);
-      layout->addWidget(area);
-    } else {
-      layout->addWidget(contents);
-    }
-    InsertWidgetAfter(userDictionaryGroup, group);
+    InsertWidgetAfter(header, group);
   }
 
   // Keep short dialog windows usable on every tab. The Advanced and

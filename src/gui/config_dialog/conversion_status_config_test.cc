@@ -17,6 +17,7 @@
 #include <QtWidgets/QDialogButtonBox>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QScrollArea>
 #include <QtWidgets/QTabWidget>
 
 #include "client/client.h"
@@ -124,8 +125,15 @@ void CheckDictionaryPacks() {
     ConfigDialog dialog;
     auto* box = dialog.findChild<QCheckBox*>("dictionaryPack4");
     ASSERT_NE(box, nullptr);
-    EXPECT_FALSE(box->isChecked());
-    EXPECT_EQ(dialog.findChild<QCheckBox*>("dictionaryPack1"), nullptr);
+    auto* group = dialog.findChild<QWidget*>("dictionaryPacksGroup");
+    ASSERT_NE(group, nullptr);
+    EXPECT_TRUE(group->findChildren<QScrollArea*>().isEmpty());
+    for (int number = 1; number <= 11; ++number) {
+      auto* pack = group->findChild<QCheckBox*>(
+          QStringLiteral("dictionaryPack%1").arg(number));
+      ASSERT_NE(pack, nullptr);
+      EXPECT_FALSE(pack->isChecked());
+    }
     box->click();
     ASSERT_NO_FATAL_FAILURE(Apply(dialog));
     ConfigHandler::Reload();
