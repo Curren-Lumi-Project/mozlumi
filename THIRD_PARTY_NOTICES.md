@@ -25,6 +25,7 @@ Release-bundled dictionary notices, source revisions and upstream legal
 attributions are maintained in
 [DICTIONARY_NOTICES.md](src/data/installer/DICTIONARY_NOTICES.md).
 The bundled notice also includes `SudachiDict-LEGAL.txt`.
+The eleven [additional dictionary packs](src/data/dictionary_packs/LICENSE.md) are distributed separately under CC BY-SA 4.0.
 
 This project can build a `daily` dictionary profile from generated dictionary
 data derived from third-party sources.
