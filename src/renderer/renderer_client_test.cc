@@ -343,8 +343,23 @@ TEST_F(RendererClientTest, RestartAfterExitWithOpenProcessHandle) {
   STARTUPINFOW startup = {};
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION process = {};
-  ASSERT_TRUE(::CreateProcessW(exe, command.data(), nullptr, nullptr, FALSE, 0,
-                               nullptr, nullptr, &startup, &process));
+  // Keep the child's GoogleTest exit marker separate from Bazel's marker
+  // for this process. Otherwise the child removes the parent's file.
+  constexpr wchar_t kExitMarker[] = L"TEST_PREMATURE_EXIT_FILE";
+  wchar_t marker_path[32768] = {};
+  const DWORD size = ::GetEnvironmentVariableW(kExitMarker, marker_path, 32768);
+  ASSERT_LT(size, 32768u);
+  if (size != 0) {
+    const std::wstring child_marker = std::wstring(marker_path) + L".child";
+    ASSERT_TRUE(::SetEnvironmentVariableW(kExitMarker, child_marker.c_str()));
+  }
+  const BOOL started = ::CreateProcessW(exe, command.data(), nullptr, nullptr,
+                                        FALSE, 0, nullptr, nullptr,
+                                        &startup, &process);
+  if (size != 0) {
+    EXPECT_TRUE(::SetEnvironmentVariableW(kExitMarker, marker_path));
+  }
+  ASSERT_TRUE(started);
   ::CloseHandle(process.hThread);
   // Keep the process object alive so OpenProcess can still succeed.
   std::unique_ptr<void, decltype(&::CloseHandle)> child(process.hProcess,
