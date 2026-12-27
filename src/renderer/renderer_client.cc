@@ -319,6 +319,13 @@ class RendererLauncher : public RendererLauncherInterface {
     renderer_status_ = RendererStatus::RENDERER_READY;
   }
 
+  void DiscardStaleShowLocked() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
+    // A later Activate has no fresh candidates. Only a hide stays valid.
+    if (pending_command_ && pending_command_->visible()) {
+      pending_command_.reset();
+    }
+  }
+
   void FlushDesktopClient(IPCClientInterface* client) ABSL_LOCKS_EXCLUDED(mu_) {
     absl::MutexLock l(mu_);
     if (!client || !client->Connected() ||
@@ -326,6 +333,7 @@ class RendererLauncher : public RendererLauncherInterface {
         Version::CompareVersion(client->GetServerProductVersion(),
                                 Version::GetMozcVersion()) ||
         (pending_command_ && !CallCommand(client, *pending_command_))) {
+      DiscardStaleShowLocked();
       if (last_retry_ == absl::InfinitePast()) last_retry_ = Clock::GetAbslTime();
       renderer_status_ = RendererStatus::RENDERER_TIMEOUT;
       ready_since_ = absl::InfiniteFuture();
@@ -336,6 +344,7 @@ class RendererLauncher : public RendererLauncherInterface {
 
   void LaunchFailed(RendererStatus status) ABSL_LOCKS_EXCLUDED(mu_) {
     absl::MutexLock l(mu_);
+    DiscardStaleShowLocked();
     // Failed initial launches also have a cooldown.
     if (last_retry_ == absl::InfinitePast()) last_retry_ = Clock::GetAbslTime();
     renderer_status_ = status;
