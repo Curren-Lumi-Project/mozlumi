@@ -2,7 +2,7 @@ name: Mozlumi Debian 13 amd64 prototype
 
 on:
   push:
-    branches: [feat/v1.4.0, feat/typo-first, feat/curren-v1, fix/v1.5.0-candidate-window, feat/v1.5.1-dictionaries]
+    branches: [feat/v1.4.0, feat/typo-first, feat/curren-v1, fix/v1.5.0-candidate-window, feat/v1.5.1-dictionaries, fix/v1.5.1-review]
 
 permissions:
   contents: read
