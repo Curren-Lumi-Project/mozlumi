@@ -216,6 +216,41 @@ class DictionaryImplTest : public ::testing::Test {
   config::Config config_;
 };
 
+TEST_F(DictionaryImplTest, PackPreservesLatinSpellingWithoutTransliteration) {
+  class LatinPack final : public DictionaryInterface {
+   public:
+    void LookupExact(absl::string_view key, Callback* cb) const override {
+      cb->OnToken(key, key, Token(key, "ExamplePack"));
+    }
+  };
+  class Capture final : public DictionaryInterface::Callback {
+   public:
+    ResultType OnToken(absl::string_view, absl::string_view,
+                       Token token) override {
+      if (token.value == "ExamplePack") {
+        found = true;
+        EXPECT_TRUE(token.attributes & Token::DICTIONARY_PACK);
+        EXPECT_FALSE(token.attributes & Token::USER_DICTIONARY);
+      }
+      return TRAVERSE_CONTINUE;
+    }
+    bool found = false;
+  };
+  std::vector<DictionaryImpl::Pack> packs;
+  packs.push_back({2, std::make_unique<LatinPack>()});
+  auto data = CreateDictionaryData(std::move(packs));
+  for (bool enabled : {false, true}) {
+    for (bool t13n : {false, true}) {
+      config_.set_enabled_dictionary_packs(enabled ? 1 << 2 : 0);
+      config_.set_use_t13n_conversion(t13n);
+      Capture capture;
+      data->dictionary->LookupExact("ぱっくえいじけんさ",
+                                    ConvReq(config_).options(), &capture);
+      EXPECT_EQ(capture.found, enabled);
+    }
+  }
+}
+
 TEST_F(DictionaryImplTest, PackKeyAndLatinValueFollowOptions) {
   class PackOnly final : public DictionaryInterface {
    public:

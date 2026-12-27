@@ -117,6 +117,8 @@ class CallbackWithFilter : public DictionaryInterface::Callback {
         has_suppressed_entries_(user_dictionary_.HasSuppressedEntries()),
         callback_(callback) {}
 
+  void set_is_pack(bool is_pack) { is_pack_ = is_pack; }
+
   ResultType OnKey(absl::string_view key) override {
     return callback_->OnKey(key);
   }
@@ -128,6 +130,7 @@ class CallbackWithFilter : public DictionaryInterface::Callback {
 
   ResultType OnToken(absl::string_view key, absl::string_view actual_key,
                      Token token) override {
+    if (is_pack_) token.attributes |= Token::DICTIONARY_PACK;
     if (!(token.attributes & Token::USER_DICTIONARY)) {
       if (!options_.use_spelling_correction &&
           (token.attributes & Token::SPELLING_CORRECTION)) {
@@ -137,7 +140,7 @@ class CallbackWithFilter : public DictionaryInterface::Callback {
           pos_matcher_.IsZipcode(token.lid)) {
         return TRAVERSE_CONTINUE;
       }
-      if (!options_.use_t13n_conversion &&
+      if (!is_pack_ && !options_.use_t13n_conversion &&
           Util::IsEnglishTransliteration(token.value)) {
         return TRAVERSE_CONTINUE;
       }
@@ -161,6 +164,7 @@ class CallbackWithFilter : public DictionaryInterface::Callback {
   // IsSuppressedEntry() has some latency because of mutex lock even when
   // the entry is empty.
   const bool has_suppressed_entries_ = false;
+  bool is_pack_ = false;
   DictionaryInterface::Callback* callback_ = nullptr;
 };
 
@@ -264,7 +268,8 @@ void DictionaryImpl::LookupPredictive(absl::string_view key,
                                       Callback* callback) const {
   CallbackWithFilter callback_with_filter(options, pos_matcher_,
                                           user_dictionary_, callback);
-  ForEachDictionary(options, [&](const DictionaryInterface& dic) {
+  ForEachDictionary(options, [&](const DictionaryInterface& dic, bool is_pack) {
+    callback_with_filter.set_is_pack(is_pack);
     dic.LookupPredictive(key, &callback_with_filter);
   });
   LookupZipcodeAlias(*this, key, options, pos_matcher_, callback,
@@ -276,7 +281,8 @@ void DictionaryImpl::LookupPrefix(absl::string_view key,
                                   Callback* callback) const {
   CallbackWithFilter callback_with_filter(options, pos_matcher_,
                                           user_dictionary_, callback);
-  ForEachDictionary(options, [&](const DictionaryInterface& dic) {
+  ForEachDictionary(options, [&](const DictionaryInterface& dic, bool is_pack) {
+    callback_with_filter.set_is_pack(is_pack);
     dic.LookupPrefix(key, &callback_with_filter);
   });
   LookupZipcodeAlias(*this, key, options, pos_matcher_, callback,
@@ -288,7 +294,8 @@ void DictionaryImpl::LookupExact(absl::string_view key,
                                  Callback* callback) const {
   CallbackWithFilter callback_with_filter(options, pos_matcher_,
                                           user_dictionary_, callback);
-  ForEachDictionary(options, [&](const DictionaryInterface& dic) {
+  ForEachDictionary(options, [&](const DictionaryInterface& dic, bool is_pack) {
+    callback_with_filter.set_is_pack(is_pack);
     dic.LookupExact(key, &callback_with_filter);
   });
   LookupZipcodeAlias(*this, key, options, pos_matcher_, callback,
@@ -300,7 +307,8 @@ void DictionaryImpl::LookupReverse(absl::string_view str,
                                    Callback* callback) const {
   CallbackWithFilter callback_with_filter(options, pos_matcher_,
                                           user_dictionary_, callback);
-  ForEachDictionary(options, [&](const DictionaryInterface& dic) {
+  ForEachDictionary(options, [&](const DictionaryInterface& dic, bool is_pack) {
+    callback_with_filter.set_is_pack(is_pack);
     dic.LookupReverse(str, &callback_with_filter);
   });
 }
@@ -366,7 +374,7 @@ void DictionaryImpl::PopulateReverseLookupCache(absl::string_view str) const {
 
 void DictionaryImpl::PopulateReverseLookupCache(
     absl::string_view str, const ConversionOptions& options) const {
-  ForEachDictionary(options, [&](const DictionaryInterface& dic) {
+  ForEachDictionary(options, [&](const DictionaryInterface& dic, bool) {
     dic.PopulateReverseLookupCache(str);
   });
 }

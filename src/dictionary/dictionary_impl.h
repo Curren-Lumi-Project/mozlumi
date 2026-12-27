@@ -114,14 +114,14 @@ class DictionaryImpl : public DictionaryInterface {
   // Keep the user dictionary last. No temporary vector per prefix.
   template <typename Lookup>
   void ForEachDictionary(const ConversionOptions& options, Lookup lookup) const {
-    lookup(*system_dictionary_);
-    lookup(*value_dictionary_);
+    lookup(*system_dictionary_, /*is_pack=*/false);
+    lookup(*value_dictionary_, /*is_pack=*/false);
     if (options.enabled_dictionary_packs != 0) {
       for (const Pack& pack : packs_) {
-        if (pack.Enabled(options)) lookup(*pack.dictionary);
+        if (pack.Enabled(options)) lookup(*pack.dictionary, /*is_pack=*/true);
       }
     }
-    if (!options.incognito_mode) lookup(user_dictionary_);
+    if (!options.incognito_mode) lookup(user_dictionary_, /*is_pack=*/false);
   }
 
   // Only requests carrying options may use these dictionaries.

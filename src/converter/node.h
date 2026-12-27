@@ -143,6 +143,9 @@ struct Node {
     }
     if (token.attributes & dictionary::Token::USER_DICTIONARY) {
       attributes |= USER_DICTIONARY;
+    }
+    if (token.attributes & (dictionary::Token::USER_DICTIONARY |
+                            dictionary::Token::DICTIONARY_PACK)) {
       attributes |= NO_VARIANTS_EXPANSION;
     }
     if (token.attributes & dictionary::Token::EMOTICON) {

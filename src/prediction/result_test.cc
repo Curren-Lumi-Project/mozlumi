@@ -41,6 +41,16 @@ using ::mozc::converter::Attribute;
 using ::mozc::converter::RankingConstraint;
 using ::mozc::dictionary::Token;
 
+TEST(ResultTest, PackKeepsSpellingWithoutUserPriority) {
+  Token token("ぱっく", "Pack18!");
+  token.attributes = Token::DICTIONARY_PACK;
+  Result result;
+  result.InitializeByTokenAndTypes(token, Attribute::UNIGRAM);
+  EXPECT_TRUE(result.attributes & Attribute::NO_VARIANTS_EXPANSION);
+  EXPECT_FALSE(result.attributes & Attribute::USER_DICTIONARY);
+  EXPECT_FALSE(result.attributes & Attribute::NO_MODIFICATION);
+}
+
 TEST(ResultTest, EmoticonTokenAddsNoTopRankingConstraint) {
   Token token("えがお", "(^_^)");
   token.attributes = Token::USER_DICTIONARY | Token::EMOTICON;
