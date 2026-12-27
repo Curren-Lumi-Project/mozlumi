@@ -40,12 +40,19 @@
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
+#include "base/clock_mock.h"
 #include "base/number_util.h"
 #include "base/version.h"
 #include "ipc/ipc.h"
 #include "protocol/commands.pb.h"
 #include "protocol/renderer_command.pb.h"
 #include "testing/gunit.h"
+
+#if defined(_WIN32)
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <unistd.h>
+#endif
 
 #if defined(__linux__) && !defined(__ANDROID__)
 #include <unistd.h>
@@ -92,6 +99,7 @@ std::string UpdateVersion(int diff) {
 struct IPCClientParams {
   int counter = 0;
   int failures = 0;
+  uint32_t pid = 0;
   std::vector<bool> visible;
   bool connected = false;
   IPCErrorType error = IPC_NO_ERROR;
@@ -113,7 +121,7 @@ class TestIPCClient : public IPCClientInterface {
     return params_.server_product_version;
   }
 
-  uint32_t GetServerProcessId() const override { return 0; }
+  uint32_t GetServerProcessId() const override { return params_.pid; }
 
   bool Call(absl::string_view request, std::string* response,
             absl::Duration timeout) override {
@@ -250,6 +258,116 @@ commands::RendererCommand Update(bool visible) {
   }
   return command;
 }
+
+#if defined(_WIN32) || defined(__APPLE__)
+TEST_F(RendererClientTest, DesktopRestartAfterReadyDeliversOnlyLatestUpdate) {
+  auto client = RendererClient::CreateForTesting(
+      kTestServiceName, &factory_, nullptr,
+      RendererClient::RendererPathCheckMode::DISABLED);
+  client->SetLaunchingForTesting(true);
+  client_params_.connected = true;
+  client->SetLaunchingForTesting(false);
+  ASSERT_TRUE(client->IsAvailable());
+  client_params_.connected = false;
+  ASSERT_TRUE(client->ExecCommand(Update(true)));
+  ASSERT_FALSE(client->IsAvailable());
+  EXPECT_TRUE(client->ExecCommand(Update(false)));
+  client_params_.connected = true;
+  client->SetLaunchingForTesting(false);
+  EXPECT_EQ(client_params_.visible, std::vector<bool>({false}));
+  EXPECT_TRUE(client->IsAvailable());
+}
+
+TEST_F(RendererClientTest, DesktopRestartWaitsForStabilityAndRespectsLimit) {
+  ScopedClockMock clock(absl::UnixEpoch());
+  auto client = RendererClient::CreateForTesting(
+      kTestServiceName, &factory_, nullptr,
+      RendererClient::RendererPathCheckMode::DISABLED);
+  client->SetLaunchingForTesting(true);
+  client_params_.connected = true;
+  client->SetLaunchingForTesting(false);
+  for (int i = 0; i < 5; ++i) {
+    client_params_.connected = false;
+    EXPECT_TRUE(client->ExecCommand(Update(true)));
+    ASSERT_FALSE(client->IsAvailable());
+    client_params_.connected = true;
+    client->SetLaunchingForTesting(false);
+    ASSERT_TRUE(client->IsAvailable());
+    EXPECT_EQ(client_params_.counter, i + 1);
+    client_params_.connected = false;
+    clock->Advance(absl::Seconds(29));
+    EXPECT_TRUE(client->ExecCommand(Update(true)));
+    EXPECT_TRUE(client->IsAvailable());  // No new startup during cooldown.
+    clock->Advance(absl::Seconds(1));
+  }
+  EXPECT_TRUE(client->ExecCommand(Update(true)));
+  EXPECT_TRUE(client->IsAvailable());  // Budget exhausted.
+  client_params_.connected = true;
+  EXPECT_TRUE(client->ExecCommand(Update(false)));
+  client_params_.connected = false;
+  EXPECT_TRUE(client->ExecCommand(Update(true)));
+  EXPECT_FALSE(client->IsAvailable());  // Stable connection reset the budget.
+}
+
+TEST_F(RendererClientTest, DesktopRestartDoesNotDuplicateLivingProcess) {
+  auto client = RendererClient::CreateForTesting(
+      kTestServiceName, &factory_, nullptr,
+      RendererClient::RendererPathCheckMode::DISABLED);
+#if defined(_WIN32)
+  client_params_.pid = ::GetCurrentProcessId();
+#else
+  client_params_.pid = getpid();
+#endif
+  client->SetLaunchingForTesting(true);
+  client_params_.connected = true;
+  EXPECT_TRUE(client->ExecCommand(Update(true)));
+  client->SetLaunchingForTesting(false);
+  client_params_.connected = false;
+  EXPECT_TRUE(client->ExecCommand(Update(true)));
+  EXPECT_TRUE(client->IsAvailable());
+  client_params_.connected = true;
+  EXPECT_TRUE(client->ExecCommand(Update(false)));
+  EXPECT_EQ(client_params_.visible, std::vector<bool>({true, false}));
+}
+
+TEST_F(RendererClientTest, DesktopRestartFailureRetainsHide) {
+  ScopedClockMock clock(absl::UnixEpoch());
+  auto client = RendererClient::CreateForTesting(
+      kTestServiceName, &factory_, nullptr,
+      RendererClient::RendererPathCheckMode::DISABLED);
+  client->SetLaunchingForTesting(true);
+  EXPECT_TRUE(client->ExecCommand(Update(true)));
+  EXPECT_TRUE(client->ExecCommand(Update(false)));
+  client_params_.connected = true;
+  client_params_.failures = 1;
+  client->SetLaunchingForTesting(false);
+  EXPECT_FALSE(client->IsAvailable());
+  clock->Advance(absl::Seconds(30));
+  client_params_.connected = false;
+  EXPECT_TRUE(client->Activate());
+  client_params_.connected = true;
+  client->SetLaunchingForTesting(false);
+  EXPECT_TRUE(client->IsAvailable());
+  EXPECT_EQ(client_params_.visible, std::vector<bool>({false, false}));
+}
+
+TEST_F(RendererClientTest, DesktopRestartMissedReadyCanRetry) {
+  ScopedClockMock clock(absl::UnixEpoch());
+  auto client = RendererClient::CreateForTesting(
+      kTestServiceName, &factory_, nullptr,
+      RendererClient::RendererPathCheckMode::DISABLED);
+  client->SetLaunchingForTesting(true);
+  EXPECT_TRUE(client->ExecCommand(Update(true)));
+  client->SetLaunchingForTesting(false);
+  ASSERT_FALSE(client->IsAvailable());
+  EXPECT_EQ(client_params_.counter, 0);
+  clock->Advance(absl::Seconds(30));
+  EXPECT_TRUE(client->ExecCommand(Update(true)));
+  client_params_.connected = true;
+  client->SetLaunchingForTesting(false);
+  EXPECT_EQ(client_params_.visible, std::vector<bool>({true}));
+}
+#endif
 
 TEST_F(RendererClientTest, HideSupersedesShowDuringLaunch) {
   auto client = RendererClient::CreateForTesting(
