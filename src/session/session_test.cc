@@ -219,11 +219,13 @@ class ScopedUserProfileForZenzFeedbackSessionTest {
       return;
     }
 
+    static std::atomic<uint64_t> next_profile_id{1};
     profile_dir_ =
         std::wstring(temp_path, temp_len) +
         L"mozc_zenz_feedback_session_test_" +
         std::to_wstring(::GetCurrentProcessId()) + L"_" +
-        std::to_wstring(::GetTickCount64());
+        std::to_wstring(::GetTickCount64()) + L"_" +
+        std::to_wstring(next_profile_id.fetch_add(1, std::memory_order_relaxed));
 
     const std::wstring app_data_dir =
         JoinPathForZenzFeedbackSessionTest(profile_dir_, L"AppData");

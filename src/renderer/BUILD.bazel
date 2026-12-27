@@ -95,6 +95,7 @@ mozc_cc_test(
         ":renderer_client",
         "//base:clock_mock",
         "//base:number_util",
+        "//base:process",
         "//base:version",
         "//ipc",
         "//protocol:commands_cc_proto",

@@ -8,6 +8,20 @@
 namespace mozc::win32::tsf {
 namespace {
 
+TEST(TipContextFocusTest, FocusQueryAndDocumentIdentity) {
+  int current = 0, other = 0;
+  const auto same = [&] {
+    return MayUpdateContext(&current, &current, &current);
+  };
+  const auto different = [&] {
+    return MayUpdateContext(&current, &other, &other);
+  };
+  EXPECT_TRUE(MayUpdateForFocus(false, false, different));
+  EXPECT_FALSE(MayUpdateForFocus(true, false, same));
+  EXPECT_TRUE(MayUpdateForFocus(true, true, same));
+  EXPECT_FALSE(MayUpdateForFocus(true, true, different));
+}
+
 TEST(TipContextFocusTest, MatchesBase) {
   int base = 0, top = 0;
   EXPECT_TRUE(MayUpdateContext(&base, &base, &base));

@@ -19,6 +19,15 @@ inline bool MayUpdateContext(const void* context, const void* base,
   return !context || !base || !top || context == base || context == top;
 }
 
+// A successful GetFocus with no document invalidates pending updates.
+// A failed query tells us nothing about focus.
+template <typename CheckContext>
+inline bool MayUpdateForFocus(bool focus_known, bool has_document,
+                              CheckContext check_context) {
+  if (!focus_known) return true;
+  return has_document && check_context();
+}
+
 #ifdef _WIN32
 // COM only guarantees a stable identity for the canonical IUnknown pointer.
 inline wil::com_ptr_nothrow<IUnknown> ContextIdentity(IUnknown* object) {
@@ -31,17 +40,17 @@ inline wil::com_ptr_nothrow<IUnknown> ContextIdentity(IUnknown* object) {
 
 inline bool MayUpdateFocusedContext(ITfThreadMgr* manager, ITfContext* context) {
   wil::com_ptr_nothrow<ITfDocumentMgr> document;
-  if (!manager || FAILED(manager->GetFocus(&document)) || !document) {
-    return true;
-  }
-  wil::com_ptr_nothrow<ITfContext> base;
-  wil::com_ptr_nothrow<ITfContext> top;
-  if (FAILED(document->GetBase(&base)) || FAILED(document->GetTop(&top))) {
-    return true;
-  }
-  return MayUpdateContext(ContextIdentity(context).get(),
-                          ContextIdentity(base.get()).get(),
-                          ContextIdentity(top.get()).get());
+  const bool known = manager && SUCCEEDED(manager->GetFocus(&document));
+  return MayUpdateForFocus(known, document.get() != nullptr, [&] {
+    wil::com_ptr_nothrow<ITfContext> base;
+    wil::com_ptr_nothrow<ITfContext> top;
+    if (FAILED(document->GetBase(&base)) || FAILED(document->GetTop(&top))) {
+      return true;
+    }
+    return MayUpdateContext(ContextIdentity(context).get(),
+                            ContextIdentity(base.get()).get(),
+                            ContextIdentity(top.get()).get());
+  });
 }
 
 inline bool MayRunDelayedCommand(ITfThreadMgr* manager, ITfContext* context) {

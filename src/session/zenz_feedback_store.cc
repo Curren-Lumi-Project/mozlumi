@@ -26,6 +26,7 @@
 #include "absl/strings/string_view.h"
 #include "base/file_stream.h"
 #include "base/file_util.h"
+#include "base/strings/unicode.h"
 #include "base/system_util.h"
 #include "storage/encrypted_string_storage.h"
 
@@ -344,22 +345,9 @@ bool ContainsUnsafeTsvTextChar(absl::string_view s) {
   return false;
 }
 
-#if defined(_WIN32)
 bool IsValidUtf8ForFeedback(absl::string_view s) {
-  if (s.empty()) {
-    return true;
-  }
-
-  const int input_size = static_cast<int>(s.size());
-  const int wide_size = ::MultiByteToWideChar(
-      CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), input_size, nullptr, 0);
-  return wide_size > 0;
+  return s.find('\0') == absl::string_view::npos && strings::IsValidUtf8(s);
 }
-#else
-bool IsValidUtf8ForFeedback(absl::string_view) {
-  return true;
-}
-#endif
 
 bool IsKnownContextClass(absl::string_view context_class) {
   return context_class == "empty" ||
@@ -781,7 +769,8 @@ bool LoadRecordsFromStream(std::istream* input,
     StripUtf8BomFromFirstField(&fields);
 
     ParsedFeedbackRecord record;
-    if (!ParseFeedbackRecord(fields, &record)) {
+    // Validate even the discarded legacy context and any trailing fields.
+    if (!IsValidUtf8ForFeedback(line) || !ParseFeedbackRecord(fields, &record)) {
       ok = false;
       if (strict) {
         return false;
@@ -920,7 +909,9 @@ bool Decode(const std::string& payload, Records* records, size_t* migrated) {
     return false;
   }
   std::istringstream input(text);
-  return LoadRecordsFromStream(&input, true, records);
+  // Only after verifying the entire envelope, tolerate individual old
+  // records that no longer satisfy the text validation rules.
+  return LoadRecordsFromStream(&input, /*strict=*/false, records);
 }
 
 // Read-only reuse, serialized by the writer and the interprocess lock.
@@ -987,11 +978,13 @@ class FeedbackFiles {
   }
 
   bool Clear() const {
-    return RemoveLegacyTemps() &&
-           FileUtil::UnlinkIfExists(legacy_).ok() &&
-           FileUtil::UnlinkIfExists(db_ + ".new.tmp").ok() &&
-           FileUtil::UnlinkIfExists(db_ + ".new").ok() &&
-           FileUtil::UnlinkIfExists(db_).ok();
+    // Failure to remove a temporary file must not spare the database.
+    bool ok = RemoveLegacyTemps();
+    ok &= FileUtil::UnlinkIfExists(legacy_).ok();
+    ok &= FileUtil::UnlinkIfExists(db_ + ".new.tmp").ok();
+    ok &= FileUtil::UnlinkIfExists(db_ + ".new").ok();
+    ok &= FileUtil::UnlinkIfExists(db_).ok();
+    return ok;
   }
 
   bool Save(const Records& records, size_t migrated = 0) const {
@@ -1180,12 +1173,17 @@ std::shared_future<bool> QueueRecord(ParsedFeedbackRecord record) {
 #endif
 }
 
-Records LoadFeedbackRecords() {
-  Records result;
-  WithFeedback(Operation::kRead, [&](Records& records) {
-    result.swap(records);
+bool LoadFeedbackRecords(Records* result) {
+  result->clear();
+  return WithFeedback(Operation::kRead, [&](Records& records) {
+    result->swap(records);
     return false;
   });
+}
+
+Records LoadFeedbackRecords() {
+  Records result;
+  LoadFeedbackRecords(&result);
   return result;
 }
 
@@ -1570,8 +1568,8 @@ bool ZenzFeedbackStore::ExportToFile(absl::string_view path) const {
   return ExportToFile(Utf8ToWide(path));
 #elif defined(__APPLE__)
   if (IsStorePath(path)) return false;
-  const std::vector<ParsedFeedbackRecord> records = LoadFeedbackRecords();
-  return WriteRecordsToPath(path, records);
+  Records records;
+  return LoadFeedbackRecords(&records) && WriteRecordsToPath(path, records);
 #else
   StoreDebugOutput(
       "export failed: zenz feedback store persistence is unsupported");
@@ -1610,8 +1608,8 @@ bool ZenzFeedbackStore::ImportFromFile(
 bool ZenzFeedbackStore::ExportToFile(const std::wstring& path) const {
 #if defined(_WIN32)
   if (IsStorePath(WideToUtf8(path))) return false;
-  const std::vector<ParsedFeedbackRecord> records = LoadFeedbackRecords();
-  return WriteRecordsToPath(path, records);
+  Records records;
+  return LoadFeedbackRecords(&records) && WriteRecordsToPath(path, records);
 #else
   StoreDebugOutput("export failed: zenz feedback store is Windows-only");
   return false;

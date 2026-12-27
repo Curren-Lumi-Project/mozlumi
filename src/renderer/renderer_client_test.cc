@@ -385,6 +385,44 @@ TEST_F(RendererClientTest, RestartAfterExitWithOpenProcessHandle) {
 }
 #endif
 
+TEST_F(RendererClientTest, DesktopActivationDropsStaleShowAfterFailure) {
+  ScopedClockMock clock(absl::UnixEpoch());
+  auto client = RendererClient::CreateForTesting(
+      kTestServiceName, &factory_, nullptr,
+      RendererClient::RendererPathCheckMode::DISABLED);
+  client->SetLaunchingForTesting(true);
+  ASSERT_TRUE(client->ExecCommand(Update(true)));
+  client_params_.connected = false;
+  client->SetLaunchingForTesting(false);
+  ASSERT_FALSE(client->IsAvailable());
+  clock->Advance(absl::Seconds(30));
+  ASSERT_TRUE(client->Activate());
+  client_params_.connected = true;
+  client->SetLaunchingForTesting(false);
+  EXPECT_TRUE(client->IsAvailable());
+  EXPECT_TRUE(client_params_.visible.empty());
+}
+
+TEST_F(RendererClientTest, DesktopActivationDoesNotResendFailedShow) {
+  ScopedClockMock clock(absl::UnixEpoch());
+  auto client = RendererClient::CreateForTesting(
+      kTestServiceName, &factory_, nullptr,
+      RendererClient::RendererPathCheckMode::DISABLED);
+  client->SetLaunchingForTesting(true);
+  ASSERT_TRUE(client->ExecCommand(Update(true)));
+  client_params_.connected = true;
+  client_params_.failures = 1;
+  client->SetLaunchingForTesting(false);
+  ASSERT_FALSE(client->IsAvailable());
+  clock->Advance(absl::Seconds(30));
+  client_params_.connected = false;
+  ASSERT_TRUE(client->Activate());
+  client_params_.connected = true;
+  client->SetLaunchingForTesting(false);
+  EXPECT_TRUE(client->IsAvailable());
+  EXPECT_EQ(client_params_.visible, std::vector<bool>({true}));
+}
+
 TEST_F(RendererClientTest, DesktopRestartFailureRetainsHide) {
   ScopedClockMock clock(absl::UnixEpoch());
   auto client = RendererClient::CreateForTesting(

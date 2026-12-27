@@ -19,11 +19,16 @@ class PackTest(unittest.TestCase):
       header = gen.generate(info, {'4': 'one'}, [words], {'1'})
       self.assertIn('名前', header)
       self.assertNotIn('Other', header)
+      for cost in ('0', '32767'):
+        words.write_text(good.replace('100', cost), encoding='utf-8')
+        gen.check_words(words, {'1'})
+      words.write_text(good, encoding='utf-8')
       for active in [{}, {'63': 'one'}, {'4': 'two'}]:
         with self.assertRaises(ValueError):
           gen.generate(info, active, [words], {'1'})
       for bad in ['', good * 2, good.replace('て', 'a'), good.replace('1', '2', 1),
-                  good.replace('1\t100', '0\t100'), good.replace('100', '99999')]:
+                  good.replace('1\t100', '0\t100'), good.replace('100', '99999'),
+                  good.replace('100', '-1')]:
         words.write_text(bad, encoding='utf-8')
         with self.assertRaises(ValueError):
           gen.check_words(words, {'1'})

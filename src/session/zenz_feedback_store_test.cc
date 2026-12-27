@@ -1,14 +1,18 @@
 #include "session/zenz_feedback_store.h"
 
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "absl/crc/crc32c.h"
 #include "base/file/temp_dir.h"
 #include "base/file_util.h"
 #include "base/system_util.h"
+#include "storage/encrypted_string_storage.h"
 #include "testing/gunit.h"
 #include "testing/mozctest.h"
 
@@ -63,11 +67,13 @@ class ScopedUserProfileForZenzFeedbackStoreTest {
       return;
     }
 
+    static std::atomic<uint64_t> next_profile_id{1};
     profile_dir_ =
         std::wstring(temp_path, temp_len) +
         L"mozc_zenz_feedback_store_test_" +
         std::to_wstring(::GetCurrentProcessId()) + L"_" +
-        std::to_wstring(::GetTickCount64());
+        std::to_wstring(::GetTickCount64()) + L"_" +
+        std::to_wstring(next_profile_id.fetch_add(1, std::memory_order_relaxed));
 
     const std::wstring app_data_dir = JoinPath(profile_dir_, L"AppData");
     const std::wstring local_low_dir = JoinPath(app_data_dir, L"LocalLow");
@@ -268,6 +274,7 @@ TEST(ZenzFeedbackStoreTest, LegacyOrphansAndExplicitClearUseExactNames) {
   };
   for (const auto& path : keep) std::ofstream(path) << "keep";
   for (int i = 0; i < 2; ++i) {
+    SCOPED_TRACE(i);
     std::ofstream(fixed) << "obsolete";
     std::ofstream(pid) << "obsolete";
     if (i == 0) {
@@ -285,6 +292,109 @@ TEST(ZenzFeedbackStoreTest, LegacyOrphansAndExplicitClearUseExactNames) {
   EXPECT_FALSE(store.ExportToFile(fixed.native()));
   for (const auto& path : keep) std::filesystem::remove(path);
   std::filesystem::remove(subdir);
+}
+
+TEST(ZenzFeedbackStoreTest, ClearAttemptsDatabaseAfterFailedTempRemoval) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  ZenzFeedbackStore store;
+  ASSERT_TRUE(store.RecordAccepted("くも", "empty", "雲"));
+  const auto db = DatabasePath(profile);
+  const auto blocked = std::filesystem::path(db).concat(".new.tmp");
+  ASSERT_TRUE(std::filesystem::create_directory(blocked));
+  std::ofstream(blocked / "keep") << "blocked";
+  const auto staging = std::filesystem::path(db).concat(".new");
+  std::ofstream(staging) << "unused";
+  EXPECT_FALSE(store.ClearAll());
+  EXPECT_FALSE(std::filesystem::exists(staging));
+  EXPECT_FALSE(std::filesystem::exists(db));
+  std::filesystem::remove(blocked / "keep");
+  std::filesystem::remove(blocked);
+}
+
+TEST(ZenzFeedbackStoreTest, FailedReadLeavesExportDestinationUntouched) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  ZenzFeedbackStore store;
+  ASSERT_TRUE(store.RecordAccepted("かぜ", "empty", "風"));
+  // Windows marks the encrypted file hidden. Recreate it instead of
+  // relying on truncation, and verify the fixture before testing export.
+  const auto db = DatabasePath(profile);
+  ASSERT_TRUE(std::filesystem::remove(db));
+  std::ofstream(db, std::ios::binary) << "broken";
+  ASSERT_EQ(ReadBytes(db), "broken");
+  ASSERT_TRUE(store.HasUnreadableRecords());
+  const auto out = profile.temp_file_path("export.tsv");
+  EXPECT_FALSE(store.ExportToFile(out));
+  EXPECT_FALSE(std::filesystem::exists(out));
+  std::ofstream(std::filesystem::path(out), std::ios::binary) << "keep";
+  EXPECT_FALSE(store.ExportToFile(out));
+  EXPECT_EQ(ReadBytes(out), "keep");
+  std::filesystem::remove(out);
+}
+
+std::string MixedFeedbackRows() {
+  return std::string("v2\taccepted\tなつ\tempty\t夏\t\n") +
+         "v2\taccepted\tふゆ\tempty\t冬\xff\t\n" +
+         "v2\taccepted\tはる\tempty\t春" + '\0' + "風\t\n" +
+         "v2\taccepted\tあき\tempty\t秋\t\n";
+}
+
+TEST(ZenzFeedbackStoreTest, MigrationSkipsInvalidUtf8AndNul) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  ZenzFeedbackStore store;
+  ASSERT_TRUE(store.ClearAll());
+  std::ofstream(std::filesystem::path(profile.feedback_path()),
+                std::ios::binary) << MixedFeedbackRows();
+  EXPECT_EQ(store.ListEntries().size(), 2);
+  EXPECT_FALSE(std::filesystem::exists(profile.feedback_path()));
+  EXPECT_EQ(store.Decide("なつ", "empty", "夏").accepted_count, 1);
+  EXPECT_EQ(store.Decide("あき", "empty", "秋").accepted_count, 1);
+}
+
+TEST(ZenzFeedbackStoreTest, VerifiedDatabaseSkipsOnlyInvalidRows) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  ZenzFeedbackStore store;
+  ASSERT_TRUE(store.ClearAll());
+  const auto db = DatabasePath(profile);
+  const auto path = db.u8string();
+  storage::EncryptedStringStorage file(std::string(path.begin(), path.end()));
+  const std::string text = MixedFeedbackRows();
+  const auto crc = static_cast<uint32_t>(absl::ComputeCrc32c(text));
+  const std::string payload =
+      "feedback-v1\t0\t" + std::to_string(crc) + "\n" + text;
+  ASSERT_TRUE(file.Save(payload));
+  EXPECT_FALSE(store.HasUnreadableRecords());
+  EXPECT_EQ(store.ListEntries().size(), 2);
+  EXPECT_EQ(store.Decide("なつ", "empty", "夏").accepted_count, 1);
+  EXPECT_EQ(store.Decide("あき", "empty", "秋").accepted_count, 1);
+  for (const std::string& damaged : {payload + "x", "bad" + payload}) {
+    ASSERT_TRUE(file.Save(damaged));
+    const auto before = ReadBytes(db);
+    EXPECT_TRUE(store.HasUnreadableRecords());
+    EXPECT_FALSE(store.RecordAccepted("はな", "empty", "花"));
+    EXPECT_EQ(ReadBytes(db), before);
+  }
+}
+
+TEST(ZenzFeedbackStoreTest, InvalidTextCannotBeSavedOrImported) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  ZenzFeedbackStore store;
+  ASSERT_TRUE(store.RecordAccepted("ゆき", "empty", "雪"));
+  const auto file = profile.temp_file_path("import.tsv");
+  for (const std::string& bad : {std::string("x\0y", 3), std::string("\xc0\x80"),
+                                 std::string("\xed\xa0\x80")}) {
+    EXPECT_FALSE(store.RecordAccepted("あめ", "empty", bad));
+    std::ofstream(std::filesystem::path(file), std::ios::binary)
+        << "v2\taccepted\tなつ\tempty\t夏\t\nv2\taccepted\tあめ\tempty\t"
+        << bad << "\t\n";
+    EXPECT_FALSE(store.ImportFromFile(file, ZenzFeedbackImportMode::kReplace));
+    EXPECT_EQ(store.Decide("ゆき", "empty", "雪").accepted_count, 1);
+  }
+  std::filesystem::remove(file);
 }
 
 TEST(ZenzFeedbackStoreTest, EncryptedMigrationMergesAndRetriesOnce) {
