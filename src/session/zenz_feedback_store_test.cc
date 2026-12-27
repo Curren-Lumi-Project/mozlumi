@@ -313,7 +313,13 @@ TEST(ZenzFeedbackStoreTest, FailedReadLeavesExportDestinationUntouched) {
   ASSERT_TRUE(profile.ok());
   ZenzFeedbackStore store;
   ASSERT_TRUE(store.RecordAccepted("かぜ", "empty", "風"));
-  std::ofstream(DatabasePath(profile), std::ios::binary) << "broken";
+  // Windows marks the encrypted file hidden. Recreate it instead of
+  // relying on truncation, and verify the fixture before testing export.
+  const auto db = DatabasePath(profile);
+  ASSERT_TRUE(std::filesystem::remove(db));
+  std::ofstream(db, std::ios::binary) << "broken";
+  ASSERT_EQ(ReadBytes(db), "broken");
+  ASSERT_TRUE(store.HasUnreadableRecords());
   const auto out = profile.temp_file_path("export.tsv");
   EXPECT_FALSE(store.ExportToFile(out));
   EXPECT_FALSE(std::filesystem::exists(out));
