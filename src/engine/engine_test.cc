@@ -35,12 +35,18 @@
 
 #include "absl/log/check.h"
 #include "absl/strings/string_view.h"
+#include "composer/composer.h"
+#include "converter/converter_interface.h"
+#include "converter/segments.h"
 #include "data_manager/data_manager.h"
 #include "data_manager/testing/mock_data_manager.h"
+#include "dictionary/dictionary_interface.h"
 #include "engine/modules.h"
 #include "engine/supplemental_model_interface.h"
 #include "prediction/user_history_storage.h"
+#include "protocol/config.pb.h"
 #include "protocol/engine_builder.pb.h"
+#include "request/conversion_request.h"
 #include "testing/gmock.h"
 #include "testing/gunit.h"
 #include "testing/mozctest.h"
@@ -125,6 +131,72 @@ class EngineTest : public testing::TestWithTempUserProfile {
   EngineReloadRequest invalid_path_request_;
   EngineReloadRequest invalid_data_request_;
 };
+
+TEST_F(EngineTest, DictionaryPacksFollowTheRequest) {
+  EXPECT_TRUE(testing::MockDataManager().GetDictionaryPacks().empty());
+  EngineReloadResponse response;
+  ASSERT_TRUE(engine_->SendEngineReloadRequest(oss_request_));
+  ASSERT_TRUE(engine_->MaybeReloadEngine(&response));
+  const auto converter = engine_->GetConverter();
+  const auto contains = [](const Segments& segments, absl::string_view value) {
+    if (segments.conversion_segments_size() != 1) return false;
+    const auto& segment = segments.conversion_segment(0);
+    for (int i = 0; i < segment.candidates_size(); ++i) {
+      if (segment.candidate(i).value == value) return true;
+    }
+    return false;
+  };
+  config::Config config;
+  for (bool enabled : {false, true, false}) {
+    if (enabled) {
+      config.set_enabled_dictionary_packs(1ULL << 4);
+    } else if (config.has_enabled_dictionary_packs()) {
+      config.set_enabled_dictionary_packs(0);
+    }
+    const auto request = [&](absl::string_view key) {
+      return ConversionRequestBuilder().SetConfig(config).SetKey(key).Build();
+    };
+    const auto chinrai = request("ちんらい");
+    Segments segments;
+    ASSERT_TRUE(converter->StartConversion(chinrai, &segments));
+    EXPECT_EQ(contains(segments, "珍来"), enabled);
+    EXPECT_EQ(contains(segments, "珍來"), enabled);
+    if (enabled) {
+      EXPECT_EQ(segments.conversion_segment(0).candidate(0).value, "珍来");
+    }
+    segments.Clear();
+    ASSERT_TRUE(converter->StartConversion(request("いちらん"), &segments));
+    EXPECT_EQ(segments.conversion_segment(0).candidate(0).value, "一覧");
+    EXPECT_EQ(contains(segments, "一蘭"), enabled);
+
+    segments.Clear();
+    // The full reading can predict the same text from shorter base words.
+    // Use a prefix to distinguish the actual pack entry.
+    composer::Composer composer;
+    composer.SetPreeditTextForTestOnly("ちんら");
+    auto prediction = ConversionRequestBuilder()
+                          .SetComposer(composer)
+                          .SetConfig(config)
+                          .SetRequestType(ConversionRequest::PREDICTION)
+                          .SetKey("ちんら")
+                          .Build();
+    const auto& dict = engine_->GetModulesForTesting().GetDictionary();
+    bool found = false;
+    dictionary::InlineCallback callback;
+    callback.OnToken([&](auto, auto, const auto& token) {
+      if (token.key == "ちんらい" && token.value == "珍来") found = true;
+      return dictionary::DictionaryInterface::Callback::TRAVERSE_CONTINUE;
+    });
+    dict.LookupPredictive("ちんら", prediction.options(), &callback);
+    EXPECT_EQ(found, enabled);
+    ASSERT_TRUE(converter->StartPrediction(prediction, &segments));
+    EXPECT_EQ(contains(segments, "珍来"), enabled);
+    segments.Clear();
+    ASSERT_TRUE(converter->StartReverseConversionWithOptions(
+        &segments, "珍来", chinrai.options()));
+    EXPECT_EQ(contains(segments, "ちんらい"), enabled);
+  }
+}
 
 TEST_F(EngineTest, ReloadModulesTest) {
   std::unique_ptr<Modules> modules =

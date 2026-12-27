@@ -208,7 +208,12 @@ class DictionaryPredictor : public PredictorInterface {
   //          Decode(Decode(Decode("AB"), "C"), "D")) ...
   // These variables work as a cache of previous results to prevent recursive
   // and expensive functional calls.
-  mutable AtomicSharedPtr<Result> prev_top_result_;
+  // Publish the mask and its result together for concurrent sessions.
+  struct CachedTop {
+    uint64_t packs;
+    Result result;
+  };
+  mutable AtomicSharedPtr<CachedTop> prev_top_result_;
   mutable std::atomic<int32_t> prev_top_key_length_ = 0;
 
   const RealtimeDecoder& decoder_;

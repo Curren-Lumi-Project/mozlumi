@@ -378,9 +378,12 @@ bool EngineConverter::GetReadingText(absl::string_view source_text,
   DCHECK(reading);
   reading->clear();
   Segments reverse_segments;
-  // TODO(team): Replace with StartReverseConversionForRequest()
-  // once it is implemented.
-  if (!converter_->StartReverseConversion(&reverse_segments, source_text)) {
+  ConversionOptions options;
+  options.enabled_dictionary_packs = config_->enabled_dictionary_packs();
+  options.incognito_mode =
+      config_->incognito_mode() || request_->is_incognito_mode();
+  if (!converter_->StartReverseConversionWithOptions(&reverse_segments,
+                                                   source_text, options)) {
     return false;
   }
   if (reverse_segments.segments_size() == 0) {
@@ -4960,6 +4963,10 @@ void EngineConverter::SetRequest(
 
 void EngineConverter::SetConfig(std::shared_ptr<const config::Config> config) {
   DCHECK(config);
+  if (config_ && config_->enabled_dictionary_packs() !=
+                     config->enabled_dictionary_packs()) {
+    previous_suggestions_.clear();
+  }
   config_ = std::move(config);
   updated_command_ = converter::Candidate::DEFAULT_COMMAND;
   selection_shortcut_ = config_->selection_shortcut();

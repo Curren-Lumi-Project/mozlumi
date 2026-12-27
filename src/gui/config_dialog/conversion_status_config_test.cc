@@ -115,6 +115,40 @@ void Apply(ConfigDialog& dialog) {
   EXPECT_FALSE(apply->isEnabled());
 }
 
+void CheckDictionaryPacks() {
+  Config legacy = ConfigHandler::GetProductDefaultConfig();
+  legacy.clear_enabled_dictionary_packs();
+  legacy.set_incognito_mode(true);
+  ConfigHandler::SetConfig(legacy);
+  {
+    ConfigDialog dialog;
+    auto* box = dialog.findChild<QCheckBox*>("dictionaryPack4");
+    ASSERT_NE(box, nullptr);
+    EXPECT_FALSE(box->isChecked());
+    EXPECT_EQ(dialog.findChild<QCheckBox*>("dictionaryPack1"), nullptr);
+    box->click();
+    ASSERT_NO_FATAL_FAILURE(Apply(dialog));
+    ConfigHandler::Reload();
+    const auto saved = ConfigHandler::GetSharedConfig();
+    EXPECT_EQ(saved->enabled_dictionary_packs(), 1ULL << 4);
+    EXPECT_TRUE(saved->incognito_mode());
+  }
+  legacy.set_enabled_dictionary_packs((1ULL << 63) | (1ULL << 4));
+  ConfigHandler::SetConfig(legacy);
+  {
+    ConfigDialog dialog;
+    auto* box = dialog.findChild<QCheckBox*>("dictionaryPack4");
+    ASSERT_NE(box, nullptr);
+    EXPECT_TRUE(box->isChecked());
+    box->click();
+    ASSERT_NO_FATAL_FAILURE(Apply(dialog));
+    ConfigHandler::Reload();
+    EXPECT_EQ(ConfigHandler::GetSharedConfig()->enabled_dictionary_packs(),
+              1ULL << 63);
+  }
+  ConfigHandler::SetConfig(ConfigHandler::GetProductDefaultConfig());
+}
+
 // Exercise the same editor in both the scrollable and Linux layouts.
 void CheckCandidatePlacement() {
   Config original = ConfigHandler::GetProductDefaultConfig();
@@ -279,6 +313,7 @@ TEST_F(ConversionStatusConfigTest, LinuxOnlyOffersAvailableFeatures) {
   char* argv[] = {program, nullptr};
   QApplication app(argc, argv);
   LocalConfigClientFactory factory;
+  ASSERT_NO_FATAL_FAILURE(CheckDictionaryPacks());
   ASSERT_NO_FATAL_FAILURE(CheckCandidatePlacement());
   ConfigDialog dialog;
   for (const char* name : {"aiConversionCheckBox", "aiCandidateFirstCheckBox",
@@ -330,6 +365,7 @@ TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
   char* argv[] = {program, nullptr};
   QApplication app(argc, argv);
   LocalConfigClientFactory factory;
+  ASSERT_NO_FATAL_FAILURE(CheckDictionaryPacks());
   ASSERT_NO_FATAL_FAILURE(CheckCandidatePlacement());
 
   // A file from a prior build has the existing colors and geometry, but no

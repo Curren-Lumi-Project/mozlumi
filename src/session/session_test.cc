@@ -1270,6 +1270,37 @@ TEST_F(SessionTest, TestOfTestForSetup) {
   }
 }
 
+TEST_F(SessionTest, PackSwitchKeepsInputButDiscardsOldConversion) {
+  MockEngine engine;
+  auto converter = CreateEngineConverterMock(&engine);
+  Session session(engine);
+  InitSessionToPrecomposition(&session);
+  config::Config config;
+  config.set_use_ai_conversion(false);
+  session.SetConfig(config);
+  commands::Command command;
+  InsertCharacterChars("aiueo", &session, &command);
+  Segments segments;
+  SetAiueo(&segments);
+  FillT13Ns(CreateConversionRequest(session), &segments);
+  EXPECT_CALL(*converter, StartConversion(_, _))
+      .Times(2)
+      .WillRepeatedly(DoAll(SetArgPointee<1>(segments), Return(true)));
+  for (bool enabled : {true, false}) {
+    command.Clear();
+    ASSERT_TRUE(SendKey("Space", &session, &command));
+    ASSERT_EQ(session.context().state(), ImeContext::CONVERSION);
+    EXPECT_CALL(*converter, CancelConversion(_)).Times(1);
+    config.set_enabled_dictionary_packs(enabled ? (1ULL << 4) : 0);
+    session.SetConfig(config);
+    EXPECT_EQ(session.context().state(), ImeContext::COMPOSITION);
+    EXPECT_FALSE(session.context().converter().IsActive());
+    EXPECT_EQ(session.context().composer().GetQueryForConversion(), "あいうえお");
+    EXPECT_EQ(CreateConversionRequest(session).options().enabled_dictionary_packs,
+              config.enabled_dictionary_packs());
+  }
+}
+
 TEST_F(SessionTest, KeymapCommandSequenceCommitAndImeOffFromComposition) {
   MockEngine engine;
   std::shared_ptr<MockConverter> converter = CreateEngineConverterMock(&engine);

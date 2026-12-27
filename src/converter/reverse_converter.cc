@@ -108,8 +108,8 @@ ReverseConverter::ReverseConverter(
     const ImmutableConverterInterface& immutable_converter)
     : immutable_converter_(immutable_converter) {}
 
-bool ReverseConverter::ReverseConvert(absl::string_view key,
-                                      Segments* segments) const {
+bool ReverseConverter::ReverseConvert(absl::string_view key, Segments* segments,
+                                      const ConversionOptions& source) const {
   // Check if |key| looks like a math expression.  In such case, there's no
   // chance to get the correct reading by the immutable converter.  Rather,
   // simply returns normalized value.
@@ -127,7 +127,10 @@ bool ReverseConverter::ReverseConvert(absl::string_view key,
       ConversionRequestBuilder()
           .SetOptions({.request_type = ConversionRequest::REVERSE_CONVERSION})
           .Build();
-  if (!immutable_converter_.Convert(default_request.options(), segments)) {
+  ConversionOptions options = default_request.options();
+  options.enabled_dictionary_packs = source.enabled_dictionary_packs;
+  options.incognito_mode = source.incognito_mode;
+  if (!immutable_converter_.Convert(options, segments)) {
     return false;
   }
   if (segments->segments_size() == 0) {

@@ -300,6 +300,8 @@ class ConversionRequestBuilder {
     // Populate decoupled ConversionOptions fields from commands::Request and
     // config::Config.
     request_.options_.incognito_mode = request_.incognito_mode();
+    request_.options_.enabled_dictionary_packs =
+        request_.config().enabled_dictionary_packs();
     request_.options_.kana_modifier_insensitive_conversion =
         request_.IsKanaModifierInsensitiveConversion();
     request_.options_.use_spelling_correction =

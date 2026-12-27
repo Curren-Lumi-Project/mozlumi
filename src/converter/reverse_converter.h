@@ -42,7 +42,8 @@ class ReverseConverter {
   explicit ReverseConverter(
       const ImmutableConverterInterface& immutable_converter);
 
-  bool ReverseConvert(absl::string_view key, Segments* segments) const;
+  bool ReverseConvert(absl::string_view key, Segments* segments,
+                      const ConversionOptions& source = {}) const;
 
  private:
   const ImmutableConverterInterface& immutable_converter_;

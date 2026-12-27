@@ -129,6 +129,7 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   // script reads.
   QCheckBox *update_check_checkbox_ = nullptr;
   // Mozlumi: "make the AI conversion the top candidate" (ai_candidate_first).
+  std::map<uint64_t, QCheckBox *> dictionary_pack_checkboxes_;
   QCheckBox *ai_candidate_first_checkbox_ = nullptr;
   // Mozlumi: "make the AI conversion the top candidate when it fits the
   // preceding text better" (ai_candidate_auto_first). Zenz scores both

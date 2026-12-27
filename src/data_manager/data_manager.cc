@@ -215,6 +215,14 @@ absl::Status DataManager::InitFromReader(const DataSetReader& reader) {
   if (!reader.Get("dict", &dictionary_data_)) {
     return absl::NotFoundError("Cannot find a dictionary data");
   }
+  // Packs are optional, including in older, mobile and test datasets.
+  dictionary_packs_.clear();
+  for (int number = 1; number <= 63; ++number) {
+    absl::string_view data;
+    if (reader.Get(absl::StrCat("dict_pack_", number), &data)) {
+      dictionary_packs_.push_back({number, data});
+    }
+  }
   if (!reader.Get("sugg", &suggestion_filter_data_)) {
     return absl::NotFoundError("Cannot find a suggestion filter data");
   }

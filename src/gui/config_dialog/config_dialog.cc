@@ -102,6 +102,7 @@
 #include "base/system_util.h"
 #include "client/client.h"
 #include "config/config_handler.h"
+#include "data_manager/oss/dictionary_pack_info.h"
 #include "zenz/zenz_cpu.h"
 #include "gui/base/util.h"
 #include "gui/config_dialog/keymap_editor.h"
@@ -414,6 +415,50 @@ ConfigDialog::ConfigDialog()
                       inputSupportScrollAreaWidgetContents);
   prepare_scroll_area(inputAppearanceScrollArea,
                       inputAppearanceScrollAreaWidgetContents);
+
+  if (!dictionary::kPacks.empty()) {
+    auto *group = new QGroupBox(
+        StatusUiText("Additional dictionaries", "追加辞書"), dictionaryTab);
+    auto *layout = new QVBoxLayout(group);
+    auto *notice = new QLabel(
+        StatusUiText("Choose the dictionaries you want. All are built in and "
+                     "work offline.",
+                     "使いたい辞書だけオンにできます。辞書はアプリに入っているので、通信はしません"),
+        group);
+    notice->setWordWrap(true);
+    layout->addWidget(notice);
+
+    auto *contents = new QWidget(group);
+    auto *rows = new QVBoxLayout(contents);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(2);
+    for (const auto &pack : dictionary::kPacks) {
+      auto *box = new QCheckBox(StatusUiText(pack.name_en, pack.name_ja),
+                                contents);
+      box->setObjectName(QStringLiteral("dictionaryPack%1").arg(pack.number));
+      dictionary_pack_checkboxes_.emplace(uint64_t{1} << pack.number, box);
+      rows->addWidget(box);
+      InsertDescriptionAfter(
+          box, StatusUiText(pack.description_en, pack.description_ja));
+    }
+    // Keep the dialog height independent of the number of bundled packs.
+    if (dictionary::kPacks.size() > 2) {
+      auto *area = new QScrollArea(group);
+      area->setWidgetResizable(true);
+      area->setWidget(contents);
+      prepare_scroll_area(area, contents);
+      // Fit two complete entries, including both descriptions.
+      int height = 3 * rows->spacing();
+      for (int i = 0; i < 4; ++i) {
+        height += rows->itemAt(i)->sizeHint().height();
+      }
+      area->setFixedHeight(height);
+      layout->addWidget(area);
+    } else {
+      layout->addWidget(contents);
+    }
+    InsertWidgetAfter(userDictionaryGroup, group);
+  }
 
   // Keep short dialog windows usable on every tab. The Advanced and
   // Appearance pages already have scroll areas in the .ui file; the other
@@ -6808,6 +6853,9 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
 
 void ConfigDialog::ConvertFromProto(const config::Config &config) {
   base_config_ = config;
+  for (const auto &[bit, box] : dictionary_pack_checkboxes_) {
+    box->setChecked((config.enabled_dictionary_packs() & bit) != 0);
+  }
   // tab1
   SetComboboxForPreeditMethod(config, inputModeComboBox);
   SET_COMBOBOX(punctuationsSettingComboBox, PunctuationMethod,
@@ -7281,6 +7329,14 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
 
 void ConfigDialog::ConvertToProto(config::Config *config) const {
   *config = base_config_;
+  // Preserve bits from other versions and leave absent fields absent.
+  uint64_t packs = config->enabled_dictionary_packs();
+  for (const auto &[bit, box] : dictionary_pack_checkboxes_) {
+    packs = box->isChecked() ? (packs | bit) : (packs & ~bit);
+  }
+  if (packs != config->enabled_dictionary_packs()) {
+    config->set_enabled_dictionary_packs(packs);
+  }
 
   // tab1
   GetComboboxForPreeditMethod(inputModeComboBox, config);

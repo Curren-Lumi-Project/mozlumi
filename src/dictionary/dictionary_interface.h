@@ -209,6 +209,10 @@ class DictionaryInterface {
   // TODO(noriyukit): These cache initialize/finalize mechanism shouldn't be a
   // part of the interface.
   virtual void PopulateReverseLookupCache(absl::string_view str) const {}
+  virtual void PopulateReverseLookupCache(
+      absl::string_view str, const ConversionOptions& options) const {
+    PopulateReverseLookupCache(str);
+  }
   virtual void ClearReverseLookupCache() const {}
 
  protected:

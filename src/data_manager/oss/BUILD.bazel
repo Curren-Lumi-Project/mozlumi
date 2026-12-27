@@ -70,6 +70,8 @@ mozc_dataset(
         "//data/dictionary_oss:collocation_suppression.txt"
     ),
     connection_single_column_src = "//data/dictionary_oss:connection_single_column.txt",
+    # Keep these numbers stable. Each is a bit index in Config.
+    dictionary_packs = {4: "chains"},
     dictionary_srcs = [
         "//data/dictionary_oss:dictionary_data",
         "//data/dictionary_oss:reading_correction.tsv",
@@ -126,6 +128,11 @@ mozc_dataset(
     zero_query_number_def = (
         "//data/zero_query:zero_query_number.def"
     ),
+)
+
+mozc_cc_library(
+    name = "dictionary_pack_info",
+    hdrs = [":mozc_dataset_for_oss@pack_info"],
 )
 
 mozc_cc_library(

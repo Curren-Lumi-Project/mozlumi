@@ -161,6 +161,9 @@ struct ConversionOptions {
   // the incognito_mode per client request.
   bool incognito_mode = false;
 
+  // Per-request selection. Bit zero is reserved.
+  uint64_t enabled_dictionary_packs = 0;
+
   // Overrides the bos_id to a specific POS id to specify the context
   // information. Note that the bos_id must be in the valid range.
   // POS id 0 is reserved for the default BOS/EOS.

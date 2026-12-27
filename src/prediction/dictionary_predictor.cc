@@ -809,7 +809,10 @@ std::shared_ptr<Result> DictionaryPredictor::MaybeGetPreviousTopResult(
     return nullptr;
   }
 
-  std::shared_ptr<Result> prev_top_result = prev_top_result_.load();
+  const uint64_t packs = request.options().enabled_dictionary_packs;
+  const auto cached = prev_top_result_.load();
+  Result* prev_top_result =
+      cached && cached->packs == packs ? &cached->result : nullptr;
 
   // Updates the key length.
   const int cur_top_key_length = request.key().size();
@@ -832,11 +835,12 @@ std::shared_ptr<Result> DictionaryPredictor::MaybeGetPreviousTopResult(
       prev_top_result->key.starts_with(current_top_result.key)) {
     // Do not need to remember the previous key as `prev_top_result` is still
     // top result.
-    return prev_top_result;
+    return std::shared_ptr<Result>(cached, prev_top_result);
   }
 
   // Remembers the top result.
-  prev_top_result_.store(std::make_shared<Result>(current_top_result));
+  prev_top_result_.store(
+      std::make_shared<CachedTop>(CachedTop{packs, current_top_result}));
 
   return nullptr;
 }

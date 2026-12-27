@@ -4199,6 +4199,22 @@ void Session::SetTable(std::shared_ptr<const composer::Table> table) {
 
 void Session::SetConfig(std::shared_ptr<const config::Config> config) {
   DCHECK(config);
+  if (context_->GetConfig().enabled_dictionary_packs() !=
+      config->enabled_dictionary_packs()) {
+    // Do not reuse a held suggestion, pending callback or prediction page
+    // after the dictionary selection changes. Keep the composing text.
+    composition_holds_passive_suggestion_ = false;
+    ClearConversionAiState();
+    ClearLiveConversionState();
+    if (context_->converter().IsActive()) {
+      context_->mutable_converter()->Cancel();
+      if (context_->state() == ImeContext::CONVERSION) {
+        context_->set_state(context_->composer().Empty()
+                                ? ImeContext::PRECOMPOSITION
+                                : ImeContext::COMPOSITION);
+      }
+    }
+  }
   g_zenz_debug_log_enabled.store(config->mozlumi_debug_log(),
                                  std::memory_order_relaxed);
   ClearUndoContext();

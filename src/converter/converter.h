@@ -90,6 +90,10 @@ class Converter final : public ConverterInterface {
   bool StartReverseConversion(Segments* segments,
                               absl::string_view key) const override;
   [[nodiscard]]
+  bool StartReverseConversionWithOptions(
+      Segments* segments, absl::string_view key,
+      const ConversionOptions& options) const override;
+  [[nodiscard]]
   bool StartPrediction(const ConversionRequest& request,
                        Segments* segments) const override;
 
