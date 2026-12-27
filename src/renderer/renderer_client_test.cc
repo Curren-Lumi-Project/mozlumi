@@ -50,6 +50,8 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+
+#include "base/process.h"
 #elif defined(__APPLE__)
 #include <unistd.h>
 #endif
@@ -329,6 +331,44 @@ TEST_F(RendererClientTest, DesktopRestartDoesNotDuplicateLivingProcess) {
   EXPECT_TRUE(client->ExecCommand(Update(false)));
   EXPECT_EQ(client_params_.visible, std::vector<bool>({true, false}));
 }
+
+#if defined(_WIN32)
+TEST_F(RendererClientTest, RestartAfterExitWithOpenProcessHandle) {
+  wchar_t exe[32768] = {};
+  const DWORD n = ::GetModuleFileNameW(nullptr, exe, 32768);
+  ASSERT_GT(n, 0u);
+  ASSERT_LT(n, 32768u);
+  std::wstring command = L"\"" + std::wstring(exe) +
+      L"\" --gtest_filter=RendererClientTest.InitialState --gtest_output=";
+  STARTUPINFOW startup = {};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process = {};
+  ASSERT_TRUE(::CreateProcessW(exe, command.data(), nullptr, nullptr, FALSE, 0,
+                               nullptr, nullptr, &startup, &process));
+  ::CloseHandle(process.hThread);
+  // Keep the process object alive so OpenProcess can still succeed.
+  std::unique_ptr<void, decltype(&::CloseHandle)> child(process.hProcess,
+                                                       ::CloseHandle);
+  ASSERT_EQ(::WaitForSingleObject(child.get(), 30000), WAIT_OBJECT_0);
+  DWORD code = 0;
+  ASSERT_TRUE(::GetExitCodeProcess(child.get(), &code));
+  ASSERT_EQ(code, 0u);
+  EXPECT_FALSE(Process::IsProcessAlive(process.dwProcessId, true));
+
+  auto client = RendererClient::CreateForTesting(
+      kTestServiceName, &factory_, nullptr,
+      RendererClient::RendererPathCheckMode::DISABLED);
+  client_params_.pid = process.dwProcessId;
+  client->SetLaunchingForTesting(true);
+  client_params_.connected = true;
+  ASSERT_TRUE(client->ExecCommand(Update(true)));
+  client->SetLaunchingForTesting(false);
+  ASSERT_TRUE(client->IsAvailable());
+  client_params_.connected = false;
+  ASSERT_TRUE(client->ExecCommand(Update(true)));
+  EXPECT_FALSE(client->IsAvailable());  // Restart has begun.
+}
+#endif
 
 TEST_F(RendererClientTest, DesktopRestartFailureRetainsHide) {
   ScopedClockMock clock(absl::UnixEpoch());

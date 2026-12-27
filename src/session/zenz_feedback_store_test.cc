@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -295,8 +296,8 @@ TEST(ZenzFeedbackStoreTest, EncryptedMigrationMergesAndRetriesOnce) {
   const std::filesystem::path old(profile.feedback_path());
   const auto tmp = std::filesystem::path(old).concat(".tmp");
   const std::string row = "v2\taccepted\tはるかぜ\tempty\t春風\t\n";
-  std::ofstream(old) << row << row;
-  std::ofstream(tmp) << row;
+  std::ofstream(old, std::ios::binary) << row << row;
+  std::ofstream(tmp, std::ios::binary) << row;
   EXPECT_EQ(store.Decide("はるかぜ", "empty", "春風").accepted_count, 2);
   EXPECT_FALSE(std::filesystem::exists(old));
   EXPECT_FALSE(std::filesystem::exists(tmp));
@@ -305,7 +306,7 @@ TEST(ZenzFeedbackStoreTest, EncryptedMigrationMergesAndRetriesOnce) {
   EXPECT_EQ(bytes.find("はるかぜ"), std::string::npos);
   EXPECT_EQ(bytes.find("春風"), std::string::npos);
   // Simulate a crash between publishing the verified DB and unlinking TSV.
-  std::ofstream(old) << row << row;
+  std::ofstream(old, std::ios::binary) << row << row;
   ZenzFeedbackStore reopened;
   EXPECT_EQ(reopened.Decide("はるかぜ", "empty", "春風").accepted_count, 2);
   EXPECT_EQ(reopened.Decide("ふゆ", "empty", "冬").accepted_count, 1);
@@ -322,7 +323,7 @@ TEST(ZenzFeedbackStoreTest, EncryptedMigrationPreservesOriginalOnFailure) {
   const auto blocked = std::filesystem::path(db).concat(".new.tmp");
   ASSERT_TRUE(std::filesystem::create_directory(blocked));
   const std::string row = "v2\taccepted\tとり\tempty\t鳥\t\n";
-  std::ofstream(profile.feedback_path()) << row;
+  std::ofstream(profile.feedback_path(), std::ios::binary) << row;
   EXPECT_FALSE(store.RecordAccepted("そら", "empty", "空"));
   EXPECT_EQ(ReadBytes(db), before);
   EXPECT_EQ(ReadBytes(profile.feedback_path()), row);
@@ -369,7 +370,7 @@ TEST(ZenzFeedbackStoreTest, EncryptedDamageRequiresExplicitClear) {
   std::ofstream(db, std::ios::binary) << broken;
   EXPECT_TRUE(store.HasUnreadableRecords());
   const auto import_path = profile.temp_file_path("recovery.tsv");
-  std::ofstream(import_path) << "v2\taccepted\tとり\tempty\t鳥\t\n";
+  std::ofstream(import_path, std::ios::binary) << "v2\taccepted\tとり\tempty\t鳥\t\n";
   EXPECT_FALSE(store.ImportFromFile(import_path,
                                     ZenzFeedbackImportMode::kReplace));
   EXPECT_TRUE(store.ListEntries().empty());
@@ -381,7 +382,83 @@ TEST(ZenzFeedbackStoreTest, EncryptedDamageRequiresExplicitClear) {
   EXPECT_EQ(store.ListEntries().size(), 1);
 }
 
-#if defined(__APPLE__)
+#if defined(_WIN32)
+using TestHandle = std::unique_ptr<void, decltype(&::CloseHandle)>;
+constexpr wchar_t kWorkerReady[] = L"MOZC_TEST_FEEDBACK_READY";
+
+TEST(ZenzFeedbackStoreTest, EncryptedProcessWorker) {
+  wchar_t event_name[128] = {};
+  const DWORD length = ::GetEnvironmentVariableW(kWorkerReady, event_name, 128);
+  if (length == 0) return;  // Only the child has a ready event.
+  ASSERT_LT(length, 128u);
+  TestHandle ready(::OpenEventW(EVENT_MODIFY_STATE, FALSE, event_name),
+                   ::CloseHandle);
+  ASSERT_NE(ready.get(), nullptr);
+
+  // The parent replaced USERPROFILE before spawning us. The encryption
+  // key is in a separate temporary directory, passed via a test-only file.
+  wchar_t root[MAX_PATH] = {};
+  const DWORD n = ::GetEnvironmentVariableW(L"USERPROFILE", root, MAX_PATH);
+  ASSERT_GT(n, 0u);
+  ASSERT_LT(n, static_cast<DWORD>(MAX_PATH));
+  const auto dir = std::filesystem::path(root) / L"AppData\\LocalLow\\Mozlumi";
+  ASSERT_TRUE(std::filesystem::equivalent(dir, std::filesystem::current_path()));
+  const std::string key_dir = ReadBytes(dir / "test-only");
+  ASSERT_FALSE(key_dir.empty());
+  SystemUtil::SetUserProfileDirectory(key_dir);
+  ASSERT_TRUE(::SetEvent(ready.get()));
+  for (int i = 0; i < 30; ++i) {
+    ASSERT_TRUE(ZenzFeedbackStore().RecordAccepted("うみ", "empty", "海"));
+  }
+}
+
+TEST(ZenzFeedbackStoreTest, EncryptedConcurrentProcesses) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  ZenzFeedbackStore store;
+  ASSERT_TRUE(store.RecordAccepted("うみ", "empty", "海"));
+  const auto dir = DatabasePath(profile).parent_path();
+  const auto marker = dir / "test-only";
+  std::ofstream(marker, std::ios::binary) << SystemUtil::GetUserProfileDirectory();
+  const std::wstring name = L"Local\\MozlumiFeedbackReady-" +
+                            std::to_wstring(::GetCurrentProcessId());
+  TestHandle ready(::CreateEventW(nullptr, TRUE, FALSE, name.c_str()),
+                   ::CloseHandle);
+  ASSERT_NE(ready.get(), nullptr);
+  wchar_t exe[32768] = {};
+  const DWORD n = ::GetModuleFileNameW(nullptr, exe, 32768);
+  ASSERT_GT(n, 0u);
+  ASSERT_LT(n, 32768u);
+  std::wstring command = L"\"" + std::wstring(exe) +
+      L"\" --gtest_filter=ZenzFeedbackStoreTest.EncryptedProcessWorker"
+      L" --gtest_output=";
+  STARTUPINFOW startup = {};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process = {};
+  ASSERT_TRUE(::SetEnvironmentVariableW(kWorkerReady, name.c_str()));
+  const BOOL started = ::CreateProcessW(exe, command.data(), nullptr, nullptr,
+                                        FALSE, 0, nullptr, dir.c_str(),
+                                        &startup, &process);
+  EXPECT_TRUE(::SetEnvironmentVariableW(kWorkerReady, nullptr));
+  ASSERT_TRUE(started);
+  ::CloseHandle(process.hThread);
+  TestHandle child(process.hProcess, ::CloseHandle);
+  // Wait for the worker, not a fixed delay, before issuing our own writes.
+  const HANDLE handles[] = {ready.get(), child.get()};
+  EXPECT_EQ(::WaitForMultipleObjects(2, handles, FALSE, 30000), WAIT_OBJECT_0);
+  for (int i = 0; i < 30; ++i) {
+    EXPECT_TRUE(store.RecordAccepted("やま", "empty", "山"));
+  }
+  ASSERT_EQ(::WaitForSingleObject(child.get(), 30000), WAIT_OBJECT_0);
+  DWORD code = 0;
+  ASSERT_TRUE(::GetExitCodeProcess(child.get(), &code));
+  EXPECT_EQ(code, 0u);
+  EXPECT_TRUE(std::filesystem::remove(marker));
+  EXPECT_EQ(store.Decide("うみ", "empty", "海").accepted_count, 31);
+  EXPECT_EQ(store.Decide("やま", "empty", "山").accepted_count, 30);
+  EXPECT_FALSE(std::filesystem::exists(profile.feedback_path()));
+}
+#elif defined(__APPLE__)
 TEST(ZenzFeedbackStoreTest, EncryptedProcessWorker) {
   const char* dir = std::getenv("MOZC_TEST_FEEDBACK_DIR");
   if (!dir) return;  // Only the child below has a worker directory.
