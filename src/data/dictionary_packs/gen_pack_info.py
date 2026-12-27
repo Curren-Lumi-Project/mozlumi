@@ -32,7 +32,7 @@ def check_words(path, pos_ids):
     key, left, right, cost, value = fields
     if (not re.fullmatch('[ぁ-ゖー]+', key) or not value.strip()
         or '\x00' in value or left not in pos_ids or right not in pos_ids
-        or not re.fullmatch('-?[0-9]+', cost) or not -32768 <= int(cost) <= 32767
+        or not re.fullmatch('[0-9]+', cost) or not 0 <= int(cost) <= 32767
         or line in seen):
       raise ValueError(f'{path}:{i}: invalid or duplicate dictionary row')
     seen.add(line)
