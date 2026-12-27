@@ -1,5 +1,6 @@
 #include "session/zenz_feedback_store.h"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -66,11 +67,13 @@ class ScopedUserProfileForZenzFeedbackStoreTest {
       return;
     }
 
+    static std::atomic<uint64_t> next_profile_id{1};
     profile_dir_ =
         std::wstring(temp_path, temp_len) +
         L"mozc_zenz_feedback_store_test_" +
         std::to_wstring(::GetCurrentProcessId()) + L"_" +
-        std::to_wstring(::GetTickCount64());
+        std::to_wstring(::GetTickCount64()) + L"_" +
+        std::to_wstring(next_profile_id.fetch_add(1, std::memory_order_relaxed));
 
     const std::wstring app_data_dir = JoinPath(profile_dir_, L"AppData");
     const std::wstring local_low_dir = JoinPath(app_data_dir, L"LocalLow");
@@ -271,6 +274,7 @@ TEST(ZenzFeedbackStoreTest, LegacyOrphansAndExplicitClearUseExactNames) {
   };
   for (const auto& path : keep) std::ofstream(path) << "keep";
   for (int i = 0; i < 2; ++i) {
+    SCOPED_TRACE(i);
     std::ofstream(fixed) << "obsolete";
     std::ofstream(pid) << "obsolete";
     if (i == 0) {
