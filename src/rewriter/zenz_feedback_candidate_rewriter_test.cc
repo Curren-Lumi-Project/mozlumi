@@ -3,6 +3,9 @@
 #include <string>
 #include <utility>
 
+#include "base/file/temp_dir.h"
+#include "base/system_util.h"
+#include "testing/mozctest.h"
 #include "converter/attribute.h"
 #include "converter/candidate.h"
 #include "converter/segments.h"
@@ -69,9 +72,11 @@ class ScopedUserProfileForZenzFeedbackCandidateRewriterTest {
     }
 
     ok_ = ::SetEnvironmentVariableW(L"USERPROFILE", profile_dir_.c_str());
+    SystemUtil::SetUserProfileDirectory(key_dir_.path());
   }
 
   ~ScopedUserProfileForZenzFeedbackCandidateRewriterTest() {
+    SystemUtil::SetUserProfileDirectory(old_key_dir_);
     if (has_old_profile_) {
       ::SetEnvironmentVariableW(L"USERPROFILE", old_profile_.c_str());
     } else {
@@ -81,9 +86,10 @@ class ScopedUserProfileForZenzFeedbackCandidateRewriterTest {
     const std::wstring app_data_dir = JoinPath(profile_dir_, L"AppData");
     const std::wstring local_low_dir = JoinPath(app_data_dir, L"LocalLow");
     const std::wstring mozc_dir = JoinPath(local_low_dir, L"Mozlumi");
-    const std::wstring feedback_path = JoinPath(mozc_dir, L"zenz_feedback.tsv");
+    const std::wstring feedback_path = JoinPath(mozc_dir, L"zenz_feedback.db");
 
     ::DeleteFileW(feedback_path.c_str());
+    ::DeleteFileW((mozc_dir + L"\\zenz_feedback.lock").c_str());
     ::RemoveDirectoryW(mozc_dir.c_str());
     ::RemoveDirectoryW(local_low_dir.c_str());
     ::RemoveDirectoryW(app_data_dir.c_str());
@@ -95,6 +101,8 @@ class ScopedUserProfileForZenzFeedbackCandidateRewriterTest {
  private:
   bool ok_ = false;
   bool has_old_profile_ = false;
+  const std::string old_key_dir_ = SystemUtil::GetUserProfileDirectory();
+  TempDirectory key_dir_ = mozc::testing::MakeTempDirectoryOrDie();
   std::wstring old_profile_;
   std::wstring profile_dir_;
 };

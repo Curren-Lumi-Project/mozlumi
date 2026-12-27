@@ -2890,7 +2890,7 @@ void ShowZenzFeedbackManagementDialog(QWidget* parent,
             .arg(min_key_status));
 
     export_button->setEnabled(!entries.empty());
-    clear_button->setEnabled(!entries.empty());
+    clear_button->setEnabled(!entries.empty() || store.HasUnreadableRecords());
     update_selection_buttons();
   };
 

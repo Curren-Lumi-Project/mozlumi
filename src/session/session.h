@@ -35,6 +35,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -696,7 +697,10 @@ class Session {
 
     // Only a successfully flushed accepted record requires Undo compensation.
     // Do not compensate earlier accepted records if this append failed.
-    bool feedback_acceptance_write_succeeded = false;
+    std::shared_future<bool> acceptance_write;
+    bool FeedbackAcceptanceWriteSucceeded() const {
+      return acceptance_write.valid() && acceptance_write.get();
+    }
     bool mozc_history_learning_requested = false;
 
     // Phase 2: generalized Mozc history may be applied at the same explicit

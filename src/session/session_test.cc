@@ -253,9 +253,10 @@ class ScopedUserProfileForZenzFeedbackSessionTest {
     const std::wstring mozc_dir =
         JoinPathForZenzFeedbackSessionTest(local_low_dir, L"Mozlumi");
     const std::wstring feedback_path =
-        JoinPathForZenzFeedbackSessionTest(mozc_dir, L"zenz_feedback.tsv");
+        JoinPathForZenzFeedbackSessionTest(mozc_dir, L"zenz_feedback.db");
 
     ::DeleteFileW(feedback_path.c_str());
+    ::DeleteFileW((mozc_dir + L"\\zenz_feedback.lock").c_str());
     ::RemoveDirectoryW(mozc_dir.c_str());
     ::RemoveDirectoryW(local_low_dir.c_str());
     ::RemoveDirectoryW(app_data_dir.c_str());
@@ -271,7 +272,7 @@ class ScopedUserProfileForZenzFeedbackSessionTest {
                 JoinPathForZenzFeedbackSessionTest(profile_dir_, L"AppData"),
                 L"LocalLow"),
             L"Mozlumi"),
-        L"zenz_feedback.tsv");
+        L"zenz_feedback.db");
   }
 
  private:
@@ -2268,7 +2269,7 @@ TEST_F(SessionTest, FailedAcceptedAppendUndoPreservesPriorFeedback) {
     EXPECT_EQ(converter->learn_call_count, 0);
     ASSERT_TRUE(peer.pending_zenz_feedback_().pending);
     EXPECT_FALSE(peer.pending_zenz_feedback_()
-                     .feedback_acceptance_write_succeeded);
+                     .FeedbackAcceptanceWriteSucceeded());
     ::CloseHandle(lock);
 
     peer.DiscardPendingZenzFeedback("failed_append_undo");
@@ -2282,7 +2283,7 @@ TEST_F(SessionTest, FailedAcceptedAppendUndoPreservesPriorFeedback) {
     peer.SetPendingZenzFeedbackAccepted(kKey, "empty", kValue);
     ASSERT_TRUE(peer.pending_zenz_feedback_().pending);
     EXPECT_TRUE(peer.pending_zenz_feedback_()
-                    .feedback_acceptance_write_succeeded);
+                    .FeedbackAcceptanceWriteSucceeded());
     peer.DiscardPendingZenzFeedback("successful_append_undo");
     const ZenzFeedbackDecision after_success =
         peer.zenz_feedback_store_().Decide(kKey, "empty", kValue);
@@ -2327,7 +2328,7 @@ TEST_F(SessionTest, IndependentZenzLearningControlsAllEightCombinations) {
       continue;
     }
     EXPECT_EQ(peer.pending_zenz_feedback_()
-                  .feedback_acceptance_write_succeeded, record);
+                  .FeedbackAcceptanceWriteSucceeded(), record);
     EXPECT_EQ(peer.pending_zenz_feedback_()
                   .mozc_history_learning_requested, learn);
     peer.ApplyPendingZenzAcceptedMozcHistoryLearning();

@@ -57,6 +57,9 @@ mozc_cc_library(
         "//base:file_stream",
         "//base:file_util",
         "//base:system_util",
+        "//storage:encrypted_string_storage",
+        "@com_google_absl//absl/crc:crc32c",
+        "@com_google_absl//absl/status",
         "@com_google_absl//absl/strings",
     ],
 )

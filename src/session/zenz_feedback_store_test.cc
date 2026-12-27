@@ -1,5 +1,6 @@
 #include "session/zenz_feedback_store.h"
 
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -12,6 +13,13 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <spawn.h>
+#include <sys/wait.h>
+
+#include <cstdlib>
+
 #endif
 
 namespace mozc {
@@ -70,9 +78,11 @@ class ScopedUserProfileForZenzFeedbackStoreTest {
     }
 
     ok_ = ::SetEnvironmentVariableW(L"USERPROFILE", profile_dir_.c_str());
+    SystemUtil::SetUserProfileDirectory(key_dir_.path());
   }
 
   ~ScopedUserProfileForZenzFeedbackStoreTest() {
+    SystemUtil::SetUserProfileDirectory(old_key_dir_);
     if (has_old_profile_) {
       ::SetEnvironmentVariableW(L"USERPROFILE", old_profile_.c_str());
     } else {
@@ -85,6 +95,8 @@ class ScopedUserProfileForZenzFeedbackStoreTest {
     const std::wstring feedback_path = JoinPath(mozc_dir, L"zenz_feedback.tsv");
 
     ::DeleteFileW(feedback_path.c_str());
+    ::DeleteFileW((mozc_dir + L"\\zenz_feedback.lock").c_str());
+    ::DeleteFileW((mozc_dir + L"\\zenz_feedback.db").c_str());
     ::RemoveDirectoryW(mozc_dir.c_str());
     ::RemoveDirectoryW(local_low_dir.c_str());
     ::RemoveDirectoryW(app_data_dir.c_str());
@@ -107,6 +119,8 @@ class ScopedUserProfileForZenzFeedbackStoreTest {
  private:
   bool ok_ = false;
   bool has_old_profile_ = false;
+  const std::string old_key_dir_ = SystemUtil::GetUserProfileDirectory();
+  TempDirectory key_dir_ = mozc::testing::MakeTempDirectoryOrDie();
   std::wstring old_profile_;
   std::wstring profile_dir_;
 };
@@ -147,6 +161,152 @@ class ScopedUserProfileForZenzFeedbackStoreTest {
 #endif  // defined(_WIN32) || defined(__APPLE__)
 
 #if defined(_WIN32) || defined(__APPLE__)
+
+using Profile = ScopedUserProfileForZenzFeedbackStoreTest;
+
+std::filesystem::path DatabasePath(const Profile& profile) {
+  return std::filesystem::path(profile.feedback_path()).replace_extension(".db");
+}
+
+std::string ReadBytes(const std::filesystem::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(input), {});
+}
+
+TEST(ZenzFeedbackStoreTest, EncryptedMigrationMergesAndRetriesOnce) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  ZenzFeedbackStore store;
+  ASSERT_TRUE(store.RecordAccepted("ふゆ", "empty", "冬"));
+  const auto db = DatabasePath(profile);
+  const std::filesystem::path old(profile.feedback_path());
+  const auto tmp = std::filesystem::path(old).concat(".tmp");
+  const std::string row = "v2\taccepted\tはるかぜ\tempty\t春風\t\n";
+  std::ofstream(old) << row << row;
+  std::ofstream(tmp) << row;
+  EXPECT_EQ(store.Decide("はるかぜ", "empty", "春風").accepted_count, 2);
+  EXPECT_FALSE(std::filesystem::exists(old));
+  EXPECT_FALSE(std::filesystem::exists(tmp));
+  const auto bytes = ReadBytes(db);
+  ASSERT_FALSE(bytes.empty());
+  EXPECT_EQ(bytes.find("はるかぜ"), std::string::npos);
+  EXPECT_EQ(bytes.find("春風"), std::string::npos);
+  // Simulate a crash between publishing the verified DB and unlinking TSV.
+  std::ofstream(old) << row << row;
+  ZenzFeedbackStore reopened;
+  EXPECT_EQ(reopened.Decide("はるかぜ", "empty", "春風").accepted_count, 2);
+  EXPECT_EQ(reopened.Decide("ふゆ", "empty", "冬").accepted_count, 1);
+  EXPECT_FALSE(std::filesystem::exists(old));
+}
+
+TEST(ZenzFeedbackStoreTest, EncryptedMigrationPreservesOriginalOnFailure) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  ZenzFeedbackStore store;
+  ASSERT_TRUE(store.RecordAccepted("き", "empty", "木"));
+  const auto db = DatabasePath(profile);
+  const auto before = ReadBytes(db);
+  const auto blocked = std::filesystem::path(db).concat(".new.tmp");
+  ASSERT_TRUE(std::filesystem::create_directory(blocked));
+  const std::string row = "v2\taccepted\tとり\tempty\t鳥\t\n";
+  std::ofstream(profile.feedback_path()) << row;
+  EXPECT_FALSE(store.RecordAccepted("そら", "empty", "空"));
+  EXPECT_EQ(ReadBytes(db), before);
+  EXPECT_EQ(ReadBytes(profile.feedback_path()), row);
+  ASSERT_TRUE(std::filesystem::remove(blocked));
+  EXPECT_EQ(store.Decide("とり", "empty", "鳥").accepted_count, 1);
+  EXPECT_FALSE(std::filesystem::exists(profile.feedback_path()));
+  EXPECT_EQ(store.ListEntries().size(), 2);
+}
+
+TEST(ZenzFeedbackStoreTest, EncryptedWritesAreOrderedAndUndoSeesFailure) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  ZenzFeedbackStore store;
+  auto first = store.RecordAcceptedAsync("はな", "empty", "花");
+  store.RecordRejectedAsync("はな", "empty", "花", "explicit_reject");
+  const auto decision = ZenzFeedbackStore().Decide("はな", "empty", "花");
+  ASSERT_TRUE(first.valid());
+  EXPECT_TRUE(first.get());
+  EXPECT_EQ(decision.accepted_count, 1);
+  EXPECT_EQ(decision.rejected_count, 1);
+  const auto blocked =
+      std::filesystem::path(DatabasePath(profile)).concat(".new.tmp");
+  ASSERT_TRUE(std::filesystem::create_directory(blocked));
+  auto failure = store.RecordAcceptedAsync("はな", "empty", "花");
+  ASSERT_TRUE(failure.valid());
+  EXPECT_FALSE(failure.get());
+  ASSERT_TRUE(std::filesystem::remove(blocked));
+  EXPECT_EQ(store.Decide("はな", "empty", "花").accepted_count, 1);
+  EXPECT_FALSE(std::filesystem::exists(profile.feedback_path()));
+}
+
+TEST(ZenzFeedbackStoreTest, EncryptedDamageRequiresExplicitClear) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  ZenzFeedbackStore store;
+  ASSERT_TRUE(store.RecordAccepted("あき", "empty", "秋"));
+  const auto db = DatabasePath(profile);
+  ASSERT_FALSE(std::filesystem::exists(profile.feedback_path()));
+  EXPECT_FALSE(store.HasUnreadableRecords());
+  EXPECT_FALSE(store.ExportToFile(db.native()));
+  EXPECT_FALSE(store.ExportToFile(profile.feedback_path()));
+  const auto broken = ReadBytes(db).substr(0, 9);
+  ASSERT_TRUE(std::filesystem::remove(db));
+  std::ofstream(db, std::ios::binary) << broken;
+  EXPECT_TRUE(store.HasUnreadableRecords());
+  const auto import_path = profile.temp_file_path("recovery.tsv");
+  std::ofstream(import_path) << "v2\taccepted\tとり\tempty\t鳥\t\n";
+  EXPECT_FALSE(store.ImportFromFile(import_path,
+                                    ZenzFeedbackImportMode::kReplace));
+  EXPECT_TRUE(store.ListEntries().empty());
+  EXPECT_FALSE(store.RecordAccepted("はる", "empty", "春"));
+  EXPECT_EQ(ReadBytes(db), broken);
+  EXPECT_FALSE(std::filesystem::exists(profile.feedback_path()));
+  ASSERT_TRUE(store.ClearAll());
+  EXPECT_TRUE(store.RecordAccepted("なつ", "empty", "夏"));
+  EXPECT_EQ(store.ListEntries().size(), 1);
+}
+
+#if defined(__APPLE__)
+TEST(ZenzFeedbackStoreTest, EncryptedProcessWorker) {
+  const char* dir = std::getenv("MOZC_TEST_FEEDBACK_DIR");
+  if (!dir) return;  // Only the child below has a worker directory.
+  ASSERT_EQ(ReadBytes(std::filesystem::path(dir) / "test-only"), "worker");
+  SystemUtil::SetUserProfileDirectory(dir);
+  for (int i = 0; i < 30; ++i) {
+    ASSERT_TRUE(ZenzFeedbackStore().RecordAccepted("うみ", "empty", "海"));
+  }
+}
+
+TEST(ZenzFeedbackStoreTest, EncryptedConcurrentProcesses) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  const auto db = DatabasePath(profile);
+  std::ofstream(db.parent_path() / "test-only") << "worker";
+  std::string dir = "MOZC_TEST_FEEDBACK_DIR=" + db.parent_path().string();
+  char binary[4096];
+  uint32_t size = sizeof(binary);
+  ASSERT_EQ(_NSGetExecutablePath(binary, &size), 0);
+  char filter[] = "--gtest_filter=ZenzFeedbackStoreTest.EncryptedProcessWorker";
+  char* args[] = {binary, filter, nullptr};
+  char* env[] = {dir.data(), nullptr};
+  pid_t child;
+  ZenzFeedbackStore store;
+  ASSERT_TRUE(store.RecordAccepted("うみ", "empty", "海"));
+  ASSERT_EQ(posix_spawn(&child, binary, nullptr, nullptr, args, env), 0);
+  for (int i = 0; i < 30; ++i) {
+    EXPECT_TRUE(store.RecordAccepted("やま", "empty", "山"));
+  }
+  int status;
+  ASSERT_EQ(waitpid(child, &status, 0), child);
+  ASSERT_TRUE(WIFEXITED(status));
+  ASSERT_EQ(WEXITSTATUS(status), 0);
+  EXPECT_EQ(store.Decide("うみ", "empty", "海").accepted_count, 31);
+  EXPECT_EQ(store.Decide("やま", "empty", "山").accepted_count, 30);
+  EXPECT_FALSE(std::filesystem::exists(profile.feedback_path()));
+}
+#endif
 
 TEST(ZenzFeedbackStoreTest, GetAcceptedCandidatesAllowsSingleAcceptedAndSorts) {
   ScopedUserProfileForZenzFeedbackStoreTest profile;
@@ -772,7 +932,7 @@ TEST(ZenzFeedbackStoreTest, AcceptedAppendReportsExclusiveFileLockFailure) {
   ZenzFeedbackStore store;
   ASSERT_TRUE(store.RecordAccepted("k", "empty", "v"));
 
-  const std::wstring path = profile.feedback_path();
+  const std::wstring path = DatabasePath(profile).native();
   HANDLE lock = ::CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr,
                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   ASSERT_NE(lock, INVALID_HANDLE_VALUE);

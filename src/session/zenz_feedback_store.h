@@ -2,6 +2,7 @@
 #define MOZC_SESSION_ZENZ_FEEDBACK_STORE_H_
 
 #include <cstdint>
+#include <future>
 #include <string>
 #include <vector>
 
@@ -84,11 +85,22 @@ struct ZenzFeedbackEntry {
 //
 // This store does not own segment-local or lexical-unit learning.  If an
 // accepted full-sequence correction is later decomposed into safe local units,
-// those units belong to Mozc history/user-segment learning, not to this TSV.
+// those units belong to Mozc history/user-segment learning, not to this store.
 // The context dimension is also a coarse, non-reversible class.  Raw left
 // context must never be persisted here.
 class ZenzFeedbackStore {
  public:
+  ~ZenzFeedbackStore();
+
+  // Only the conversion path queues writes. Undo must check the returned
+  // result before compensating an observation. Management stays synchronous.
+  std::shared_future<bool> RecordAcceptedAsync(absl::string_view key,
+                                               absl::string_view context_class,
+                                               absl::string_view value);
+  void RecordRejectedAsync(absl::string_view key,
+                           absl::string_view context_class,
+                           absl::string_view value, absl::string_view reason);
+
   ZenzFeedbackDecision Decide(absl::string_view key,
                               absl::string_view context_class,
                               absl::string_view value) const;
@@ -182,6 +194,9 @@ class ZenzFeedbackStore {
                    absl::string_view context_class,
                    absl::string_view value);
 
+  // Permit explicit recovery even when the managed list cannot be opened.
+  bool HasUnreadableRecords() const;
+
   // Removes all persisted zenz feedback data.
   [[nodiscard]]
   bool ClearAll();
@@ -214,6 +229,9 @@ class ZenzFeedbackStore {
   [[nodiscard]] bool RecordManualBlock(absl::string_view key,
                                        absl::string_view context_class,
                                        absl::string_view value);
+
+ private:
+  std::shared_future<bool> last_write_;
 };
 
 }  // namespace session
