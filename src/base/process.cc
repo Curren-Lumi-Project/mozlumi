@@ -316,9 +316,10 @@ bool Process::IsProcessAlive(size_t pid, bool default_result) {
       return false;  // not running
     }
 
-    if (WAIT_TIMEOUT == ::WaitForSingleObject(handle.get(), 0)) {
-      return true;  // running
-    }
+    // Another open handle can keep the process object alive after exit.
+    const DWORD result = ::WaitForSingleObject(handle.get(), 0);
+    if (result == WAIT_OBJECT_0) return false;
+    if (result == WAIT_TIMEOUT) return true;
   }  // release handle
 
   return default_result;  // unknown
