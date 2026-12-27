@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <istream>
 #include <map>
@@ -805,17 +806,42 @@ std::string FeedbackDirectory() {
 #endif
 }
 
+std::filesystem::path NativePath(const std::string& utf8) {
+#ifdef _WIN32
+  return Utf8ToWide(utf8);
+#else
+  return utf8;
+#endif
+}
+
+// Reserve case variants for export on case-insensitive volumes, but
+// only delete exact filenames produced by the old writers.
+bool IsLegacyTempName(absl::string_view name, bool for_export) {
+  constexpr absl::string_view base = "zenz_feedback.tsv.tmp";
+  if (for_export ? !absl::StartsWithIgnoreCase(name, base)
+                 : !absl::StartsWith(name, base)) {
+    return false;
+  }
+  name.remove_prefix(base.size());
+  if (name.empty()) return true;
+  return name.size() > 1 && name.front() == '.' &&
+         name.find_first_not_of("0123456789", 1) == absl::string_view::npos;
+}
+
 // Explicit exports are plaintext. Never export over the managed files.
 bool IsStorePath(absl::string_view path) {
   const std::string dir = FeedbackDirectory();
   if (dir.empty() || path.empty()) return true;
-  const std::string parent = FileUtil::Dirname(path);
+  const std::string normalized = FileUtil::NormalizeDirectorySeparator(path);
+  const std::string parent = FileUtil::Dirname(normalized);
+  const std::string basename = FileUtil::Basename(normalized);
   const bool same_dir = FileUtil::IsEquivalent(
       parent.empty() ? "." : parent, dir).value_or(false);
+  if (same_dir && IsLegacyTempName(basename, /*for_export=*/true)) return true;
   for (const char* name : {"zenz_feedback.db", "zenz_feedback.tsv",
                            "zenz_feedback.tsv.tmp", "zenz_feedback.db.new",
                            "zenz_feedback.db.new.tmp", "zenz_feedback.lock"}) {
-    if ((same_dir && absl::EqualsIgnoreCase(FileUtil::Basename(path), name)) ||
+    if ((same_dir && absl::EqualsIgnoreCase(basename, name)) ||
         FileUtil::IsEquivalent(path, FileUtil::JoinPath(dir, name))
             .value_or(false)) {
       return true;
@@ -919,6 +945,10 @@ struct ReadCache {
 
 ReadCache g_read_cache;
 
+// Accessed only by serialized transactions. Sweep orphaned snapshots on
+// first use of the profile, even if the old writer never published a TSV.
+std::string g_swept_db;
+
 class FeedbackFiles {
  public:
   explicit FeedbackFiles(const std::string& dir)
@@ -930,8 +960,34 @@ class FeedbackFiles {
            absl::IsNotFound(FileUtil::FileExists(legacy_));
   }
 
+  bool Swept() const { return g_swept_db == db_; }
+
+  bool RemoveLegacyTemps() const {
+    namespace fs = std::filesystem;
+    g_swept_db.clear();
+    std::error_code ec;
+    const auto dir = NativePath(legacy_).parent_path();
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end;
+         it.increment(ec)) {
+#ifdef _WIN32
+      const std::string name = WideToUtf8(it->path().filename().native());
+#else
+      const std::string name = it->path().filename().native();
+#endif
+      if (!IsLegacyTempName(name, /*for_export=*/false)) continue;
+      const auto status = it->symlink_status(ec);
+      if (ec) return false;
+      if (!fs::is_regular_file(status)) continue;
+      fs::remove(it->path(), ec);
+      if (ec) return false;
+    }
+    if (ec) return false;
+    g_swept_db = db_;
+    return true;
+  }
+
   bool Clear() const {
-    return FileUtil::UnlinkIfExists(legacy_ + ".tmp").ok() &&
+    return RemoveLegacyTemps() &&
            FileUtil::UnlinkIfExists(legacy_).ok() &&
            FileUtil::UnlinkIfExists(db_ + ".new.tmp").ok() &&
            FileUtil::UnlinkIfExists(db_ + ".new").ok() &&
@@ -954,7 +1010,7 @@ class FeedbackFiles {
   bool Load(Records* records, bool reading) const {
     const auto exists = FileUtil::FileExists(db_);
     const auto old = FileUtil::FileExists(legacy_);
-    if (reading && exists.ok() && absl::IsNotFound(old) &&
+    if (reading && Swept() && exists.ok() && absl::IsNotFound(old) &&
         g_read_cache.Matches(db_)) {
       *records = g_read_cache.records;
       return true;
@@ -970,20 +1026,30 @@ class FeedbackFiles {
     }
 
     if (absl::IsNotFound(old)) {
-      if (exists.ok()) {
-        FileUtil::UnlinkIfExists(legacy_ + ".tmp").IgnoreError();
-        if (reading) {
-          auto bytes = FileUtil::GetContents(db_);
-          if (bytes.ok()) g_read_cache = {db_, *std::move(bytes), *records};
-        }
+      if (!Swept()) RemoveLegacyTemps();
+      if (exists.ok() && reading) {
+        auto bytes = FileUtil::GetContents(db_);
+        if (bytes.ok()) g_read_cache = {db_, *std::move(bytes), *records};
       }
       return true;
     }
     if (!old.ok()) return false;
     Records incoming;
     {
-      InputFileStream input(legacy_, std::ios::in | std::ios::binary);
-      if (!input || !LoadRecordsFromStream(&input, true, &incoming)) return false;
+      // Match the original TSV reader for malformed rows, but never
+      // migrate a partial read. Some file streams report I/O errors as EOF.
+      std::error_code ec;
+      if (!std::filesystem::is_regular_file(NativePath(legacy_), ec)) {
+        return false;
+      }
+      InputFileStream input(legacy_, std::ios::binary | std::ios::ate);
+      const auto size = input.tellg();
+      if (size < 0 || !input.seekg(0) ||
+          !LoadRecordsFromStream(&input, /*strict=*/false, &incoming)) {
+        return false;
+      }
+      input.clear();
+      if (input.tellg() != size) return false;
     }
     std::string source;
     if (!Serialize(incoming, &source)) return false;
@@ -1000,8 +1066,7 @@ class FeedbackFiles {
         payload != Envelope(expected, source.size())) {
       return false;
     }
-    return FileUtil::UnlinkIfExists(legacy_ + ".tmp").ok() &&
-           FileUtil::UnlinkIfExists(legacy_).ok();
+    return RemoveLegacyTemps() && FileUtil::UnlinkIfExists(legacy_).ok();
   }
 
  private:
@@ -1019,7 +1084,7 @@ template <typename Callback>
 bool Transact(const std::string& dir, Operation op, Callback callback) {
   if (dir.empty()) return false;
   const FeedbackFiles files(dir);
-  if (op == Operation::kRead && files.Empty()) return true;
+  if (op == Operation::kRead && files.Swept() && files.Empty()) return true;
   const FeedbackLock lock(FileUtil::JoinPath(dir, "zenz_feedback.lock"));
   if (!lock.locked()) return false;
   if (op == Operation::kClear) {

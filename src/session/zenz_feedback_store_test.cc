@@ -173,6 +173,119 @@ std::string ReadBytes(const std::filesystem::path& path) {
   return std::string(std::istreambuf_iterator<char>(input), {});
 }
 
+TEST(ZenzFeedbackStoreTest, LegacyMigrationKeepsReadableRowsExactlyOnce) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  ZenzFeedbackStore store;
+  const std::filesystem::path old(profile.feedback_path());
+  std::filesystem::create_directories(old.parent_path());
+  const auto tmp = old.parent_path() / "zenz_feedback.tsv.tmp.123";
+  const std::string mixed =
+      "\xef\xbb\xbfv2\taccepted\tはる\tempty\t春\t\n"
+      "broken\n"
+      "v2\trejected\tなつ\tempty\t夏\tspace_revert_zenz_to_mozc\n"
+      "v2\taccev2\taccepted\tとり\tempty\t鳥\t\n"
+      "v2\trejected\tあき\tempty\t秋\thard_reject\n"
+      "v2\taccepted\tそら\tempty\t空\t\r\n"
+      "accepted\tふゆ\told context\t冬\t\n"
+      "v2\taccepted\tはる\tempty\t春\t\n"
+      "v2\taccepted\tうみ";
+  // Repeat the same input as if the process stopped after publishing the DB.
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    std::ofstream(old, std::ios::binary) << mixed;
+    std::ofstream(tmp, std::ios::binary) << mixed;
+    const auto spring = store.Decide("はる", "empty", "春");
+    EXPECT_EQ(spring.accepted_count, 2);
+    EXPECT_EQ(spring.action, ZenzFeedbackAction::kPrefer);
+    const auto summer = store.Decide("なつ", "empty", "夏");
+    EXPECT_EQ(summer.rejected_count, 1);
+    EXPECT_EQ(summer.action, ZenzFeedbackAction::kNeutral);
+    EXPECT_TRUE(store.IsManuallyBlocked("あき", "empty", "秋"));
+    EXPECT_EQ(store.Decide("ふゆ", "empty", "冬").accepted_count, 1);
+    // The old binary reader rejected CR in the reason field.
+    EXPECT_EQ(store.Decide("そら", "empty", "空").accepted_count, 0);
+    EXPECT_EQ(store.ListEntries().size(), 4);
+    EXPECT_FALSE(std::filesystem::exists(old));
+    EXPECT_FALSE(std::filesystem::exists(tmp));
+    EXPECT_TRUE(std::filesystem::exists(DatabasePath(profile)));
+  }
+  const auto path = profile.temp_file_path("manual.tsv");
+  std::ofstream(path, std::ios::binary) << mixed;
+  EXPECT_FALSE(store.ImportFromFile(path, ZenzFeedbackImportMode::kReplace));
+  EXPECT_EQ(store.Decide("はる", "empty", "春").accepted_count, 2);
+  std::filesystem::remove(path);
+}
+
+TEST(ZenzFeedbackStoreTest, LegacyMigrationSkipsAllMalformedRows) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  ZenzFeedbackStore store;
+  const std::filesystem::path old(profile.feedback_path());
+  std::filesystem::create_directories(old.parent_path());
+  std::ofstream(old, std::ios::binary) << "bad\nv2\taccepted\t";
+  EXPECT_FALSE(store.HasUnreadableRecords());
+  EXPECT_FALSE(std::filesystem::exists(old));
+  EXPECT_TRUE(store.RecordAccepted("はな", "empty", "花"));
+  EXPECT_EQ(store.Decide("はな", "empty", "花").accepted_count, 1);
+}
+
+TEST(ZenzFeedbackStoreTest, LegacyUnreadableSourceLeavesFilesForRetry) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  ZenzFeedbackStore store;
+  const std::filesystem::path old(profile.feedback_path());
+  ASSERT_TRUE(std::filesystem::create_directories(old));
+  const auto tmp = old.parent_path() / "zenz_feedback.tsv.tmp.456";
+  std::ofstream(tmp) << "pending";
+  EXPECT_TRUE(store.HasUnreadableRecords());
+  EXPECT_TRUE(std::filesystem::is_directory(old));
+  EXPECT_EQ(ReadBytes(tmp), "pending");
+  EXPECT_FALSE(std::filesystem::exists(DatabasePath(profile)));
+  ASSERT_TRUE(std::filesystem::remove(old));
+  std::ofstream(old, std::ios::binary) << "v2\taccepted\tゆき\tempty\t雪\t\n";
+  EXPECT_EQ(store.Decide("ゆき", "empty", "雪").accepted_count, 1);
+  EXPECT_FALSE(std::filesystem::exists(tmp));
+}
+
+TEST(ZenzFeedbackStoreTest, LegacyOrphansAndExplicitClearUseExactNames) {
+  Profile profile;
+  ASSERT_TRUE(profile.ok());
+  ZenzFeedbackStore store;
+  const auto dir = DatabasePath(profile).parent_path();
+  std::filesystem::create_directories(dir);
+  const auto fixed = dir / "zenz_feedback.tsv.tmp";
+  const auto pid = dir / "zenz_feedback.tsv.tmp.007";
+  const auto subdir = dir / "zenz_feedback.tsv.tmp.8";
+  ASSERT_TRUE(std::filesystem::create_directory(subdir));
+  const std::vector<std::filesystem::path> keep = {
+      dir / "zenz_feedback.tsv.tmp.1a", dir / "zenz_feedback.tsv.tmp.+5",
+      dir / "zenz_feedback.tsv.tmp.3.4", dir / "other.tsv.tmp.12",
+      subdir / "zenz_feedback.tsv.tmp.9",
+#ifndef _WIN32
+      dir / "zenz_feedback.tsv.tmp.",
+#endif
+  };
+  for (const auto& path : keep) std::ofstream(path) << "keep";
+  for (int i = 0; i < 2; ++i) {
+    std::ofstream(fixed) << "obsolete";
+    std::ofstream(pid) << "obsolete";
+    if (i == 0) {
+      EXPECT_TRUE(store.ListEntries().empty());
+      EXPECT_FALSE(std::filesystem::exists(DatabasePath(profile)));
+    } else {
+      EXPECT_TRUE(store.ClearAll());
+    }
+    EXPECT_FALSE(std::filesystem::exists(fixed));
+    EXPECT_FALSE(std::filesystem::exists(pid));
+    for (const auto& path : keep) EXPECT_EQ(ReadBytes(path), "keep");
+  }
+  EXPECT_FALSE(store.ExportToFile(pid.native()));
+  EXPECT_FALSE(store.ExportToFile((dir / "ZENZ_FEEDBACK.TSV.TMP.5").native()));
+  EXPECT_FALSE(store.ExportToFile(fixed.native()));
+  for (const auto& path : keep) std::filesystem::remove(path);
+  std::filesystem::remove(subdir);
+}
+
 TEST(ZenzFeedbackStoreTest, EncryptedMigrationMergesAndRetriesOnce) {
   Profile profile;
   ASSERT_TRUE(profile.ok());
