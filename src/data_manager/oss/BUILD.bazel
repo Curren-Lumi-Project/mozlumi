@@ -71,7 +71,19 @@ mozc_dataset(
     ),
     connection_single_column_src = "//data/dictionary_oss:connection_single_column.txt",
     # Keep these numbers stable. Each is a bit index in Config.
-    dictionary_packs = {4: "chains"},
+    dictionary_packs = {
+        1: "works",
+        2: "net",
+        3: "music",
+        4: "chains",
+        5: "audio",
+        6: "instrument",
+        7: "vehicle",
+        8: "photo_pc",
+        9: "model",
+        10: "table",
+        11: "outdoor",
+    },
     dictionary_srcs = [
         "//data/dictionary_oss:dictionary_data",
         "//data/dictionary_oss:reading_correction.tsv",
