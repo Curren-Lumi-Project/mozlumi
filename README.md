@@ -35,6 +35,7 @@ Mozlumi は 3-Clause BSD License です。組み込みや作り変えはでき�
 - **AI変換（カレン）**: Space で変換すると、パソコンの中で動く AI「カレン」（Curren v2 small）が同じ文を変換し、違う部分があれば「AI」の印付きで候補に加えます。Option+Tab（Windows・Linux は Ctrl+Tab）で、文全体を AI で変換し直せます
 - **AI による補正の見直し**: 誤入力補正の候補を、AI が前の文の流れから見直し、合わないものを外したり、足したりします（「AI補正」の印）。前の文を返さないアプリでは、直前に確定した文を使います（メモリの中だけに置き、保存しません）
 - **入力履歴からの文のサジェスト**: 確定した文（句読点で終わる文も）を覚えて、次に打ち始めたときに候補に出します
+- **追加辞書**: アニメ・漫画・ゲーム、地元チェーン店、オーディオなど 11 種類の辞書から、使いたいものだけオンにできます（設定の「辞書」タブ。初期設定は全部オフ）。辞書はアプリに入っているので、通信はしません
 - **候補の窓の位置**: 候補と予測の窓を、入力中の文字の下と上のどちらに優先して出すかと、文字とのすき間を選べます（設定の「入力外観」タブ。初期設定は下・すき間なし）
 
 | 入力 | 補正候補の例 |
@@ -130,6 +131,7 @@ Mozc・Mozkey と同じく 3-Clause BSD License です（サードパーティ�
 - [Mozc](https://github.com/google/mozc) — Google
 - [Mozkey](https://github.com/koyasi777/mozkey) — koyasi777
 - AI のモデル [Curren v2 small](https://huggingface.co/Curren-Lumi-Project/curren-v2-small-gguf) — Miwa-Keita の [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small) を Curren Lumi Project が再学習（CC BY-SA 4.0）
+- [追加辞書](src/data/dictionary_packs/LICENSE.md) — 日本語版ウィキペディアと Wikidata の情報をもとに Curren Lumi Project が選んで作成（CC BY-SA 4.0）
 
 ---
 
@@ -160,6 +162,7 @@ We also ask the following (these are requests, not license conditions):
 - **AI conversion (Curren)**: on Space conversion, Curren (Curren v2 small), an AI running on your computer, converts the same text and, where it differs, adds its result marked "AI". Option+Tab (Ctrl+Tab on Windows and Linux) reconverts the whole sentence with the AI
 - **AI review of corrections**: the AI reviews typing corrections with the preceding text, removing those that do not fit and adding others (marked 「AI補正」). In apps that do not provide the preceding text, the text committed just before is used (kept only in memory, never saved)
 - **Sentence suggestions from input history**: committed sentences (including those ending with punctuation) are offered when you start typing them again
+- **Additional dictionaries**: 11 optional dictionaries, such as anime, manga and games, local chains, and audio. Turn on only the ones you want (「辞書」 tab of the settings; all off by default). They are built into the app and work offline
 - **Position of the candidate window**: choose whether the candidate and suggestion windows prefer below or above the text you are typing, and the gap from the text (「入力外観」 tab of the settings; below with no gap by default)
 
 | Input | Example correction |
@@ -255,3 +258,4 @@ The deb is built in a Debian 13 container and checked in another one. See [tools
 - [Mozc](https://github.com/google/mozc) — Google
 - [Mozkey](https://github.com/koyasi777/mozkey) — koyasi777
 - AI model [Curren v2 small](https://huggingface.co/Curren-Lumi-Project/curren-v2-small-gguf) — fine-tuned by Curren Lumi Project from Miwa-Keita’s [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small) (CC BY-SA 4.0)
+- [Additional dictionaries](src/data/dictionary_packs/LICENSE.md) — selected by Curren Lumi Project based on information from Japanese Wikipedia and Wikidata (CC BY-SA 4.0)
