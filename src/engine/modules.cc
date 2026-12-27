@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "absl/log/check.h"
 #include "absl/log/log.h"
@@ -124,9 +125,16 @@ absl::Status Modules::Init(std::unique_ptr<const DataManager> data_manager) {
                                                        (*sysdic)->value_trie());
     RETURN_IF_NULL(user_dictionary_);
     RETURN_IF_NULL(pos_matcher_);
+    std::vector<DictionaryImpl::Pack> packs;
+    for (const auto& pack : data_manager_->GetDictionaryPacks()) {
+      auto dict = SystemDictionary::Builder(pack.data.data(), pack.data.size())
+                      .Build();
+      if (!dict.ok()) return dict.status();
+      packs.push_back({pack.number, *std::move(dict)});
+    }
     dictionary_ = std::make_unique<DictionaryImpl>(
         *std::move(sysdic), std::move(value_dic), *user_dictionary_,
-        *pos_matcher_);
+        *pos_matcher_, std::move(packs));
     RETURN_IF_NULL(dictionary_);
   }
 

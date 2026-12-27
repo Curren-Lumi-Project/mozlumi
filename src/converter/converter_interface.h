@@ -80,6 +80,15 @@ class ConverterInterface {
   virtual bool StartReverseConversion(Segments* segments,
                                       absl::string_view key) const = 0;
 
+  // Reconversion must use the same optional dictionaries as conversion.
+  // Lightweight converters without dictionary packs keep the old entry point.
+  [[nodiscard]]
+  virtual bool StartReverseConversionWithOptions(
+      Segments* segments, absl::string_view key,
+      const ConversionOptions& options) const {
+    return StartReverseConversion(segments, key);
+  }
+
   // Starts prediction for given request.
   [[nodiscard]]
   virtual bool StartPrediction(const ConversionRequest& request,

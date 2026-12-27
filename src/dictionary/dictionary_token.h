@@ -55,6 +55,7 @@ struct Token {
     // Explicit user-dictionary POS provenance. This is intentionally distinct
     // from generic symbols even though both currently share the same lid/rid.
     EMOTICON = 1 << 2,
+    DICTIONARY_PACK = 1 << 3,  // Preserve the registered spelling only.
     SUFFIX_DICTIONARY = 1 << 6,
     USER_DICTIONARY = 1 << 7,
   };

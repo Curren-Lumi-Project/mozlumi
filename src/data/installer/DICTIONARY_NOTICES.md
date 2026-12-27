@@ -107,3 +107,22 @@ Before publication, separately verify the terms applying to the final
 third-party dictionary data (especially scraped data and Wikipedia use) and
 any Qt LGPLv3 distribution obligations. Providing a notice document alone does
 not establish compliance with all applicable license conditions.
+
+## Mozlumi additional dictionary packs
+
+The eleven word lists in `src/data/dictionary_packs/` are `works`, `net`,
+`music`, `chains`, `audio`, `instrument`, `vehicle`, `photo_pc`, `model`,
+`table` and `outdoor`.
+
+Names, readings and abbreviations come from [Japanese Wikipedia](https://ja.wikipedia.org/)
+(Wikipedia contributors, retrieved 2026-12-27), Wikidata (CC0) and original
+contributions by the Mozlumi project. The project selected entries, normalized
+spellings and readings, and assigned conversion costs.
+
+These eleven lists are distributed separately from the rest of the application
+under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+The source lists are available in `src/data/dictionary_packs/` in the Mozlumi
+repository.
+
+Titles, company names and product names belong to their respective rights
+holders. Inclusion does not imply affiliation with or endorsement of Mozlumi.

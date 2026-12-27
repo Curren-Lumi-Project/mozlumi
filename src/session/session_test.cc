@@ -253,9 +253,10 @@ class ScopedUserProfileForZenzFeedbackSessionTest {
     const std::wstring mozc_dir =
         JoinPathForZenzFeedbackSessionTest(local_low_dir, L"Mozlumi");
     const std::wstring feedback_path =
-        JoinPathForZenzFeedbackSessionTest(mozc_dir, L"zenz_feedback.tsv");
+        JoinPathForZenzFeedbackSessionTest(mozc_dir, L"zenz_feedback.db");
 
     ::DeleteFileW(feedback_path.c_str());
+    ::DeleteFileW((mozc_dir + L"\\zenz_feedback.lock").c_str());
     ::RemoveDirectoryW(mozc_dir.c_str());
     ::RemoveDirectoryW(local_low_dir.c_str());
     ::RemoveDirectoryW(app_data_dir.c_str());
@@ -271,7 +272,7 @@ class ScopedUserProfileForZenzFeedbackSessionTest {
                 JoinPathForZenzFeedbackSessionTest(profile_dir_, L"AppData"),
                 L"LocalLow"),
             L"Mozlumi"),
-        L"zenz_feedback.tsv");
+        L"zenz_feedback.db");
   }
 
  private:
@@ -1270,6 +1271,37 @@ TEST_F(SessionTest, TestOfTestForSetup) {
   }
 }
 
+TEST_F(SessionTest, PackSwitchKeepsInputButDiscardsOldConversion) {
+  MockEngine engine;
+  auto converter = CreateEngineConverterMock(&engine);
+  Session session(engine);
+  InitSessionToPrecomposition(&session);
+  config::Config config;
+  config.set_use_ai_conversion(false);
+  session.SetConfig(config);
+  commands::Command command;
+  InsertCharacterChars("aiueo", &session, &command);
+  Segments segments;
+  SetAiueo(&segments);
+  FillT13Ns(CreateConversionRequest(session), &segments);
+  EXPECT_CALL(*converter, StartConversion(_, _))
+      .Times(2)
+      .WillRepeatedly(DoAll(SetArgPointee<1>(segments), Return(true)));
+  for (bool enabled : {true, false}) {
+    command.Clear();
+    ASSERT_TRUE(SendKey("Space", &session, &command));
+    ASSERT_EQ(session.context().state(), ImeContext::CONVERSION);
+    EXPECT_CALL(*converter, CancelConversion(_)).Times(1);
+    config.set_enabled_dictionary_packs(enabled ? (1ULL << 4) : 0);
+    session.SetConfig(config);
+    EXPECT_EQ(session.context().state(), ImeContext::COMPOSITION);
+    EXPECT_FALSE(session.context().converter().IsActive());
+    EXPECT_EQ(session.context().composer().GetQueryForConversion(), "あいうえお");
+    EXPECT_EQ(CreateConversionRequest(session).options().enabled_dictionary_packs,
+              config.enabled_dictionary_packs());
+  }
+}
+
 TEST_F(SessionTest, KeymapCommandSequenceCommitAndImeOffFromComposition) {
   MockEngine engine;
   std::shared_ptr<MockConverter> converter = CreateEngineConverterMock(&engine);
@@ -2237,7 +2269,7 @@ TEST_F(SessionTest, FailedAcceptedAppendUndoPreservesPriorFeedback) {
     EXPECT_EQ(converter->learn_call_count, 0);
     ASSERT_TRUE(peer.pending_zenz_feedback_().pending);
     EXPECT_FALSE(peer.pending_zenz_feedback_()
-                     .feedback_acceptance_write_succeeded);
+                     .FeedbackAcceptanceWriteSucceeded());
     ::CloseHandle(lock);
 
     peer.DiscardPendingZenzFeedback("failed_append_undo");
@@ -2251,7 +2283,7 @@ TEST_F(SessionTest, FailedAcceptedAppendUndoPreservesPriorFeedback) {
     peer.SetPendingZenzFeedbackAccepted(kKey, "empty", kValue);
     ASSERT_TRUE(peer.pending_zenz_feedback_().pending);
     EXPECT_TRUE(peer.pending_zenz_feedback_()
-                    .feedback_acceptance_write_succeeded);
+                    .FeedbackAcceptanceWriteSucceeded());
     peer.DiscardPendingZenzFeedback("successful_append_undo");
     const ZenzFeedbackDecision after_success =
         peer.zenz_feedback_store_().Decide(kKey, "empty", kValue);
@@ -2296,7 +2328,7 @@ TEST_F(SessionTest, IndependentZenzLearningControlsAllEightCombinations) {
       continue;
     }
     EXPECT_EQ(peer.pending_zenz_feedback_()
-                  .feedback_acceptance_write_succeeded, record);
+                  .FeedbackAcceptanceWriteSucceeded(), record);
     EXPECT_EQ(peer.pending_zenz_feedback_()
                   .mozc_history_learning_requested, learn);
     peer.ApplyPendingZenzAcceptedMozcHistoryLearning();

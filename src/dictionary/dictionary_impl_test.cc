@@ -29,11 +29,13 @@
 
 #include "dictionary/dictionary_impl.h"
 
+#include <cstdint>
 #include <cstring>
 #include <iterator>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "absl/strings/string_view.h"
 #include "base/container/tuple.h"
@@ -64,7 +66,8 @@ struct DictionaryData {
   std::unique_ptr<DictionaryInterface> dictionary;
 };
 
-std::unique_ptr<DictionaryData> CreateDictionaryData() {
+std::unique_ptr<DictionaryData> CreateDictionaryData(
+    std::vector<DictionaryImpl::Pack> packs = {}) {
   auto ret = std::make_unique<DictionaryData>();
   testing::MockDataManager data_manager;
   ret->pos_matcher =
@@ -84,7 +87,7 @@ std::unique_ptr<DictionaryData> CreateDictionaryData() {
       std::move(user_pos), *ret->pos_matcher);
   ret->dictionary = std::make_unique<DictionaryImpl>(
       std::move(sys_dict), std::move(val_dict), *ret->user_dictionary,
-      *ret->pos_matcher);
+      *ret->pos_matcher, std::move(packs));
   return ret;
 }
 
@@ -212,6 +215,136 @@ class DictionaryImplTest : public ::testing::Test {
 
   config::Config config_;
 };
+
+TEST_F(DictionaryImplTest, PackPreservesLatinSpellingWithoutTransliteration) {
+  class LatinPack final : public DictionaryInterface {
+   public:
+    void LookupExact(absl::string_view key, Callback* cb) const override {
+      cb->OnToken(key, key, Token(key, "ExamplePack"));
+    }
+  };
+  class Capture final : public DictionaryInterface::Callback {
+   public:
+    ResultType OnToken(absl::string_view, absl::string_view,
+                       Token token) override {
+      if (token.value == "ExamplePack") {
+        found = true;
+        EXPECT_TRUE(token.attributes & Token::DICTIONARY_PACK);
+        EXPECT_FALSE(token.attributes & Token::USER_DICTIONARY);
+      }
+      return TRAVERSE_CONTINUE;
+    }
+    bool found = false;
+  };
+  std::vector<DictionaryImpl::Pack> packs;
+  packs.push_back({2, std::make_unique<LatinPack>()});
+  auto data = CreateDictionaryData(std::move(packs));
+  for (bool enabled : {false, true}) {
+    for (bool t13n : {false, true}) {
+      config_.set_enabled_dictionary_packs(enabled ? 1 << 2 : 0);
+      config_.set_use_t13n_conversion(t13n);
+      Capture capture;
+      data->dictionary->LookupExact("ぱっくえいじけんさ",
+                                    ConvReq(config_).options(), &capture);
+      EXPECT_EQ(capture.found, enabled);
+    }
+  }
+}
+
+TEST_F(DictionaryImplTest, PackKeyAndLatinValueFollowOptions) {
+  class PackOnly final : public DictionaryInterface {
+   public:
+    bool HasKey(absl::string_view key) const override {
+      return key == "ぱっくえいじけんさ";
+    }
+    bool HasValue(absl::string_view value) const override {
+      return value == "ExamplePackWord";
+    }
+  };
+
+  std::vector<DictionaryImpl::Pack> packs;
+  packs.push_back({4, std::make_unique<PackOnly>()});
+  auto data = CreateDictionaryData(std::move(packs));
+  const DictionaryInterface& dict = *data->dictionary;
+  constexpr absl::string_view kKey = "ぱっくえいじけんさ";
+  constexpr absl::string_view kValue = "ExamplePackWord";
+  constexpr uint64_t kPack = uint64_t{1} << 4;
+  for (uint64_t mask : {uint64_t{0}, kPack, kPack << 1}) {
+    config_.set_enabled_dictionary_packs(mask);
+    const auto request = ConvReq(config_);
+    const bool enabled = (mask & kPack) != 0;
+    EXPECT_EQ(dict.HasKey(kKey, request.options()), enabled);
+    EXPECT_EQ(dict.HasValue(kValue, request.options()), enabled);
+    EXPECT_FALSE(dict.HasKey(kKey));
+    EXPECT_FALSE(dict.HasValue(kValue));
+  }
+}
+
+TEST_F(DictionaryImplTest, IndependentPacksAndIncognito) {
+  class OneWord final : public DictionaryInterface {
+   public:
+    explicit OneWord(std::string value) : value_(std::move(value)) {}
+    bool HasKey(absl::string_view key) const override { return key == "ぱっく"; }
+    bool HasValue(absl::string_view value) const override {
+      return value == value_;
+    }
+    void LookupExact(absl::string_view key, Callback* cb) const override {
+      if (!HasKey(key)) return;
+      Token token;
+      token.key = std::string(key);
+      token.value = value_;
+      cb->OnToken(key, key, token);
+    }
+    void PopulateReverseLookupCache(absl::string_view) const override {
+      ++populated;
+    }
+    mutable int populated = 0;
+
+   private:
+    std::string value_;
+  };
+
+  auto a = std::make_unique<OneWord>("追加甲");
+  auto b = std::make_unique<OneWord>("追加乙");
+  const OneWord* first = a.get();
+  const OneWord* last = b.get();
+  std::vector<DictionaryImpl::Pack> packs;
+  packs.push_back({1, std::move(a)});
+  packs.push_back({63, std::move(b)});
+  auto data = CreateDictionaryData(std::move(packs));
+  const DictionaryInterface& dict = *data->dictionary;
+  user_dictionary::UserDictionaryStorage storage;
+  UserEntry* entry = storage.add_dictionaries()->add_entries();
+  entry->set_key("ぱっく");
+  entry->set_value("利用者");
+  entry->set_pos(user_dictionary::UserDictionary::NOUN);
+  ASSERT_TRUE(data->user_dictionary->Load(storage));
+
+  constexpr uint64_t kFirst = uint64_t{1} << 1;
+  constexpr uint64_t kLast = uint64_t{1} << 63;
+  EXPECT_FALSE(dict.HasValue("追加甲"));
+  CheckKeyValueExistenceCallback plain("ぱっく", "追加甲");
+  dict.LookupExact("ぱっく", &plain);
+  EXPECT_FALSE(plain.found());
+  for (bool incognito : {false, true}) {
+    for (uint64_t mask : {uint64_t{0}, kFirst, kLast, kFirst | kLast}) {
+      config_.set_incognito_mode(incognito);
+      config_.set_enabled_dictionary_packs(mask);
+      const auto request = ConvReq(config_);
+      const auto found = [&](absl::string_view value) {
+        CheckKeyValueExistenceCallback cb("ぱっく", value);
+        dict.LookupExact("ぱっく", request.options(), &cb);
+        return cb.found();
+      };
+      EXPECT_EQ(found("追加甲"), (mask & kFirst) != 0);
+      EXPECT_EQ(found("追加乙"), (mask & kLast) != 0);
+      EXPECT_EQ(found("利用者"), !incognito);
+      dict.PopulateReverseLookupCache("追加甲", request.options());
+    }
+  }
+  EXPECT_EQ(first->populated, 4);
+  EXPECT_EQ(last->populated, 4);
+}
 
 TEST_F(DictionaryImplTest, WordSuppressionTest) {
   std::unique_ptr<DictionaryData> data = CreateDictionaryData();

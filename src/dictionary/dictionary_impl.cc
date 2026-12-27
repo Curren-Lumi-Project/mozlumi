@@ -53,13 +53,19 @@ DictionaryImpl::DictionaryImpl(
     std::unique_ptr<const DictionaryInterface> system_dictionary,
     std::unique_ptr<const DictionaryInterface> value_dictionary,
     const UserDictionaryInterface& user_dictionary,
-    const PosMatcher& pos_matcher)
-    : pos_matcher_(pos_matcher),
+    const PosMatcher& pos_matcher, std::vector<Pack> packs)
+    : packs_(std::move(packs)),
+      pos_matcher_(pos_matcher),
       system_dictionary_(std::move(system_dictionary)),
       value_dictionary_(std::move(value_dictionary)),
       user_dictionary_(user_dictionary) {
   CHECK(system_dictionary_.get());
   CHECK(value_dictionary_.get());
+  for (const Pack& pack : packs_) {
+    CHECK(pack.dictionary);
+    CHECK_GE(pack.number, 1);
+    CHECK_LE(pack.number, 63);
+  }
   dics_.push_back(system_dictionary_.get());
   dics_.push_back(value_dictionary_.get());
   dics_.push_back(&user_dictionary_);
@@ -79,6 +85,24 @@ bool DictionaryImpl::HasValue(absl::string_view value) const {
   });
 }
 
+bool DictionaryImpl::HasKey(absl::string_view key,
+                            const ConversionOptions& options) const {
+  return HasKey(key) ||
+         (options.enabled_dictionary_packs != 0 &&
+          absl::c_any_of(packs_, [&](const Pack& pack) {
+            return pack.Enabled(options) && pack.dictionary->HasKey(key);
+          }));
+}
+
+bool DictionaryImpl::HasValue(absl::string_view value,
+                              const ConversionOptions& options) const {
+  return HasValue(value) ||
+         (options.enabled_dictionary_packs != 0 &&
+          absl::c_any_of(packs_, [&](const Pack& pack) {
+            return pack.Enabled(options) && pack.dictionary->HasValue(value);
+          }));
+}
+
 namespace {
 
 class CallbackWithFilter : public DictionaryInterface::Callback {
@@ -93,6 +117,8 @@ class CallbackWithFilter : public DictionaryInterface::Callback {
         has_suppressed_entries_(user_dictionary_.HasSuppressedEntries()),
         callback_(callback) {}
 
+  void set_is_pack(bool is_pack) { is_pack_ = is_pack; }
+
   ResultType OnKey(absl::string_view key) override {
     return callback_->OnKey(key);
   }
@@ -104,6 +130,7 @@ class CallbackWithFilter : public DictionaryInterface::Callback {
 
   ResultType OnToken(absl::string_view key, absl::string_view actual_key,
                      Token token) override {
+    if (is_pack_) token.attributes |= Token::DICTIONARY_PACK;
     if (!(token.attributes & Token::USER_DICTIONARY)) {
       if (!options_.use_spelling_correction &&
           (token.attributes & Token::SPELLING_CORRECTION)) {
@@ -113,7 +140,7 @@ class CallbackWithFilter : public DictionaryInterface::Callback {
           pos_matcher_.IsZipcode(token.lid)) {
         return TRAVERSE_CONTINUE;
       }
-      if (!options_.use_t13n_conversion &&
+      if (!is_pack_ && !options_.use_t13n_conversion &&
           Util::IsEnglishTransliteration(token.value)) {
         return TRAVERSE_CONTINUE;
       }
@@ -137,6 +164,7 @@ class CallbackWithFilter : public DictionaryInterface::Callback {
   // IsSuppressedEntry() has some latency because of mutex lock even when
   // the entry is empty.
   const bool has_suppressed_entries_ = false;
+  bool is_pack_ = false;
   DictionaryInterface::Callback* callback_ = nullptr;
 };
 
@@ -240,10 +268,10 @@ void DictionaryImpl::LookupPredictive(absl::string_view key,
                                       Callback* callback) const {
   CallbackWithFilter callback_with_filter(options, pos_matcher_,
                                           user_dictionary_, callback);
-  for (const DictionaryInterface* dic :
-       GetDictionaries(options.incognito_mode)) {
-    dic->LookupPredictive(key, &callback_with_filter);
-  }
+  ForEachDictionary(options, [&](const DictionaryInterface& dic, bool is_pack) {
+    callback_with_filter.set_is_pack(is_pack);
+    dic.LookupPredictive(key, &callback_with_filter);
+  });
   LookupZipcodeAlias(*this, key, options, pos_matcher_, callback,
                      /*allow_trailing_text=*/false);
 }
@@ -253,10 +281,10 @@ void DictionaryImpl::LookupPrefix(absl::string_view key,
                                   Callback* callback) const {
   CallbackWithFilter callback_with_filter(options, pos_matcher_,
                                           user_dictionary_, callback);
-  for (const DictionaryInterface* dic :
-       GetDictionaries(options.incognito_mode)) {
-    dic->LookupPrefix(key, &callback_with_filter);
-  }
+  ForEachDictionary(options, [&](const DictionaryInterface& dic, bool is_pack) {
+    callback_with_filter.set_is_pack(is_pack);
+    dic.LookupPrefix(key, &callback_with_filter);
+  });
   LookupZipcodeAlias(*this, key, options, pos_matcher_, callback,
                      /*allow_trailing_text=*/true);
 }
@@ -266,10 +294,10 @@ void DictionaryImpl::LookupExact(absl::string_view key,
                                  Callback* callback) const {
   CallbackWithFilter callback_with_filter(options, pos_matcher_,
                                           user_dictionary_, callback);
-  for (const DictionaryInterface* dic :
-       GetDictionaries(options.incognito_mode)) {
-    dic->LookupExact(key, &callback_with_filter);
-  }
+  ForEachDictionary(options, [&](const DictionaryInterface& dic, bool is_pack) {
+    callback_with_filter.set_is_pack(is_pack);
+    dic.LookupExact(key, &callback_with_filter);
+  });
   LookupZipcodeAlias(*this, key, options, pos_matcher_, callback,
                      /*allow_trailing_text=*/false);
 }
@@ -279,22 +307,25 @@ void DictionaryImpl::LookupReverse(absl::string_view str,
                                    Callback* callback) const {
   CallbackWithFilter callback_with_filter(options, pos_matcher_,
                                           user_dictionary_, callback);
-  for (const DictionaryInterface* dic :
-       GetDictionaries(options.incognito_mode)) {
-    dic->LookupReverse(str, &callback_with_filter);
-  }
+  ForEachDictionary(options, [&](const DictionaryInterface& dic, bool is_pack) {
+    callback_with_filter.set_is_pack(is_pack);
+    dic.LookupReverse(str, &callback_with_filter);
+  });
 }
 
 bool DictionaryImpl::LookupComment(absl::string_view key,
                                    absl::string_view value,
                                    const ConversionOptions& options,
                                    std::string* comment) const {
-  auto dics = GetDictionaries(options.incognito_mode);
-  // Access dics in reverse order to prefer UserDictionary (if not in incognito)
-  return std::any_of(dics.rbegin(), dics.rend(),
-                     [&](const DictionaryInterface* dic) {
-                       return dic->LookupComment(key, value, comment);
-                     });
+  // Same precedence as before, in reverse lookup order.
+  auto lookup = [&](const DictionaryInterface& dic) {
+    return dic.LookupComment(key, value, comment);
+  };
+  if (!options.incognito_mode && lookup(user_dictionary_)) return true;
+  for (auto it = packs_.rbegin(); it != packs_.rend(); ++it) {
+    if (it->Enabled(options) && lookup(*it->dictionary)) return true;
+  }
+  return lookup(*value_dictionary_) || lookup(*system_dictionary_);
 }
 
 void DictionaryImpl::LookupPredictive(absl::string_view key,
@@ -341,18 +372,20 @@ void DictionaryImpl::PopulateReverseLookupCache(absl::string_view str) const {
   }
 }
 
+void DictionaryImpl::PopulateReverseLookupCache(
+    absl::string_view str, const ConversionOptions& options) const {
+  ForEachDictionary(options, [&](const DictionaryInterface& dic, bool) {
+    dic.PopulateReverseLookupCache(str);
+  });
+}
+
 void DictionaryImpl::ClearReverseLookupCache() const {
   for (const DictionaryInterface* dic : dics_) {
     dic->ClearReverseLookupCache();
   }
-}
-
-absl::Span<const DictionaryInterface* const> DictionaryImpl::GetDictionaries(
-    bool incognito_mode) const {
-  // Removes the last user dictionary when incognito_mode.
-  DCHECK_EQ(dics_.back(), &user_dictionary_);
-  const int size = (incognito_mode && !dics_.empty()) ? 1 : 0;
-  return absl::MakeConstSpan(dics_).first(dics_.size() - size);
+  for (const Pack& pack : packs_) {
+    pack.dictionary->ClearReverseLookupCache();
+  }
 }
 
 }  // namespace dictionary

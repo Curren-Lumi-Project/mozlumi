@@ -1674,6 +1674,16 @@ TEST_F(DictionaryPredictorTest, MaybeGetPreviousTopResultTest) {
     EXPECT_EQ(result->value, "志賀高原");
   }
 
+  // A cached prediction must not cross pack selections.
+  {
+    config_->set_enabled_dictionary_packs(1ULL << 4);
+    EXPECT_FALSE(predictor_peer.MaybeGetPreviousTopResult(
+        pre_top, create_request("しがこう")));
+    config_->clear_enabled_dictionary_packs();
+    EXPECT_FALSE(predictor_peer.MaybeGetPreviousTopResult(
+        cur_top, create_request("しがこうげ")));
+  }
+
   // top is partial
   {
     EXPECT_FALSE(predictor_peer.MaybeGetPreviousTopResult(

@@ -1,0 +1,23 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+
+package(default_visibility = ["//data_manager/oss:__pkg__"])
+
+exports_files(["packs.tsv"] + glob(["*.txt"]))
+
+filegroup(
+    name = "word_lists",
+    srcs = glob(["*.txt"]),
+)
+
+py_binary(
+    name = "gen_pack_info",
+    srcs = ["gen_pack_info.py"],
+)
+
+py_test(
+    name = "gen_pack_info_test",
+    srcs = [
+        "gen_pack_info.py",
+        "gen_pack_info_test.py",
+    ],
+)

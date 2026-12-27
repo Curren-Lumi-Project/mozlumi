@@ -66,6 +66,7 @@ def mozc_dataset(
         suggestion_filter_safe_def_srcs = [],
         usage_dict = None,
         mozlumi_reading_correction_src = None,
+        dictionary_packs = None,
         extra_data = []):
     """Macro for Mozc data set.
 
@@ -140,6 +141,7 @@ def mozc_dataset(
       zero_query_number_def: rule-based zero query number suggestion data file.
       suggestion_filter_safe_def_srcs: safe list for suggestion filter.
       usage_dict: usage dictionary data.
+      dictionary_packs: Optional map of stable pack numbers to word list IDs.
       extra_data: a list of any data files to include.
     """
     sources = [
@@ -219,6 +221,44 @@ def mozc_dataset(
             "usage_item_array:32:$(@D)/usage_item_array.data " +
             "usage_string_array:32:$(@D)/usage_string_array.data "
         )
+
+    if dictionary_packs != None:
+        # The same list drives dataset entries, validation and the settings UI.
+        # Missing packs never contribute a dictionary or a checkbox.
+        registry = "//data/dictionary_packs:packs.tsv"
+        words = "//data/dictionary_packs:word_lists"
+        generator = "//data/dictionary_packs:gen_pack_info"
+        info = name + "@pack_info"
+        native.genrule(
+            name = info,
+            srcs = [registry, words, id_def],
+            outs = ["dictionary_pack_info.h"],
+            tools = [generator],
+            cmd = (
+                "$(location %s) --output $@ " % generator +
+                "--catalog $(location %s) --pos $(location %s) " % (registry, id_def) +
+                "--active " + " ".join(["%d=%s" % (n, pack) for n, pack in dictionary_packs.items()]) +
+                " --files $(locations %s)" % words
+            ),
+        )
+        for number, pack in dictionary_packs.items():
+            section = "dict_pack_%d" % number
+            src = "//data/dictionary_packs:%s.txt" % pack
+            target = name + "@" + section
+            pos = ":" + name + "@user_pos_manager_data"
+            native.genrule(
+                name = target,
+                srcs = [src, pos, ":" + info],
+                outs = [section + ".data"],
+                tools = ["//dictionary:gen_system_dictionary_data_main"],
+                cmd = (
+                    "$(location //dictionary:gen_system_dictionary_data_main) " +
+                    "--input=$(location %s) " % src +
+                    "--user_pos_manager_data=$(location %s) --output=$@" % pos
+                ),
+            )
+            sources.append(":" + target)
+            arguments += "%s:32:$(location :%s) " % (section, target)
 
     for value in extra_data:
         key, alignment, target = value.split(":", 2)

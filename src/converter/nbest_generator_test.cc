@@ -56,6 +56,18 @@ namespace mozc {
 
 using ::mozc::converter::Candidate;
 
+TEST(PackSpellingTest, NodeKeepsSpellingWithoutUserPriority) {
+  dictionary::Token token("ぱっく", "Pack18!");
+  Node node;
+  token.attributes = dictionary::Token::DICTIONARY_PACK;
+  node.InitFromToken(token);
+  EXPECT_TRUE(node.attributes & Node::NO_VARIANTS_EXPANSION);
+  EXPECT_FALSE(node.attributes & Node::USER_DICTIONARY);
+  token.attributes = dictionary::Token::NONE;
+  node.InitFromToken(token);
+  EXPECT_FALSE(node.attributes & Node::NO_VARIANTS_EXPANSION);
+}
+
 class NBestGeneratorTestPeer
     : public testing::TestPeer<NBestGenerator<CachingConnector<true>>> {
  public:

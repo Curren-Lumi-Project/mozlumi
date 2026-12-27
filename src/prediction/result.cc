@@ -134,7 +134,8 @@ void Result::SetTypesAndTokenAttributes(PredictionTypes prediction_types,
                                         Token::AttributesBitfield token_attr) {
   attributes = prediction_types;
   ranking_constraints = RankingConstraint::NONE;
-  if (attributes & Attribute::REALTIME_TOP) {
+  if ((attributes & Attribute::REALTIME_TOP) ||
+      (token_attr & Token::DICTIONARY_PACK)) {
     attributes |= Attribute::NO_VARIANTS_EXPANSION;
   }
   if (token_attr & Token::SPELLING_CORRECTION) {

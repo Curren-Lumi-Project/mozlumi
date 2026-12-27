@@ -135,6 +135,29 @@ class RendererLauncher : public RendererLauncherInterface {
                                kMaxErrorTimes)) return;
       renderer_status_ = RendererStatus::RENDERER_LAUNCHING;
     }
+#elif defined(_WIN32) || defined(__APPLE__)
+    {
+      absl::MutexLock l(mu_);
+      if (renderer_status_ == RendererStatus::RENDERER_LAUNCHING ||
+          renderer_status_ == RendererStatus::RENDERER_FATAL) {
+        return;
+      }
+      const absl::Time now = Clock::GetAbslTime();
+      // Losing one IPC connection is not evidence that the peer exited.
+      if (pid_ != 0 && Process::IsProcessAlive(pid_, /*default_result=*/true)) {
+        return;
+      }
+      if (renderer_status_ != RendererStatus::RENDERER_UNKNOWN) {
+        if (retries_ >= kMaxErrorTimes || now - last_retry_ < kRetryIntervalTime) {
+          return;
+        }
+        last_retry_ = now;
+        ++retries_;
+      }
+      ready_since_ = absl::InfiniteFuture();
+      renderer_status_ = RendererStatus::RENDERER_LAUNCHING;
+      if (simulate_launch_) return;
+    }
 #else
     if (Status() == RendererStatus::RENDERER_LAUNCHING ||
         Status() == RendererStatus::RENDERER_READY ||
@@ -163,6 +186,24 @@ class RendererLauncher : public RendererLauncherInterface {
     pending_command_.reset();
     renderer_status_ = RendererStatus::RENDERER_READY;
   }
+#elif defined(_WIN32) || defined(__APPLE__)
+  void OnConnected(uint32_t pid) override ABSL_LOCKS_EXCLUDED(mu_) {
+    absl::MutexLock l(mu_);
+    ConnectedLocked(pid);
+  }
+
+  // Enqueue and decide ownership atomically. Testing CanConnect again after
+  // queueing could send the very same update twice as startup completes.
+  bool QueueWhileLaunching(const commands::RendererCommand& command)
+      ABSL_LOCKS_EXCLUDED(mu_) {
+    absl::MutexLock l(mu_);
+    if (renderer_status_ != RendererStatus::RENDERER_LAUNCHING) return false;
+    if (command.type() == commands::RendererCommand::UPDATE) {
+      pending_command_ = command;
+    }
+    return true;
+  }
+
 #endif
 
   bool ForceTerminateRenderer(absl::string_view name) override {
@@ -204,12 +245,18 @@ class RendererLauncher : public RendererLauncherInterface {
         return false;
       case RendererStatus::RENDERER_TIMEOUT:
       case RendererStatus::RENDERER_TERMINATED:
+#if defined(_WIN32) || defined(__APPLE__)
+        // Probe a late or independently restarted renderer. StartRenderer
+        // limits actual process creation, not successful reconnections.
+        return true;
+#else
         if (error_times_ <= kMaxErrorTimes &&
             Clock::GetAbslTime() - last_launch_time_ >= kRetryIntervalTime) {
           return true;
         }
         MOZC_VLOG(1) << "never re-launch renderer";
         return false;
+#endif
       case RendererStatus::RENDERER_FATAL:
         MOZC_VLOG(1) << "never re-launch renderer";
         return false;
@@ -257,8 +304,61 @@ class RendererLauncher : public RendererLauncherInterface {
     renderer_status_ = status;
   }
 
+#if defined(_WIN32) || defined(__APPLE__)
+  void ConnectedLocked(uint32_t pid) ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
+    if (pid != 0) pid_ = pid;
+    if (renderer_status_ == RendererStatus::RENDERER_LAUNCHING ||
+        ready_since_ == absl::InfiniteFuture()) {
+      ready_since_ = Clock::GetAbslTime();
+    }
+    if (Clock::GetAbslTime() - ready_since_ >= kRetryIntervalTime) {
+      retries_ = 0;
+      last_retry_ = absl::InfinitePast();
+    }
+    pending_command_.reset();
+    renderer_status_ = RendererStatus::RENDERER_READY;
+  }
+
+  void FlushDesktopClient(IPCClientInterface* client) ABSL_LOCKS_EXCLUDED(mu_) {
+    absl::MutexLock l(mu_);
+    if (!client || !client->Connected() ||
+        client->GetServerProtocolVersion() != IPC_PROTOCOL_VERSION ||
+        Version::CompareVersion(client->GetServerProductVersion(),
+                                Version::GetMozcVersion()) ||
+        (pending_command_ && !CallCommand(client, *pending_command_))) {
+      if (last_retry_ == absl::InfinitePast()) last_retry_ = Clock::GetAbslTime();
+      renderer_status_ = RendererStatus::RENDERER_TIMEOUT;
+      ready_since_ = absl::InfiniteFuture();
+      return;
+    }
+    ConnectedLocked(client->GetServerProcessId());
+  }
+
+  void LaunchFailed(RendererStatus status) ABSL_LOCKS_EXCLUDED(mu_) {
+    absl::MutexLock l(mu_);
+    // Failed initial launches also have a cooldown.
+    if (last_retry_ == absl::InfinitePast()) last_retry_ = Clock::GetAbslTime();
+    renderer_status_ = status;
+  }
+#endif
+
   void ThreadMain() {
+#if defined(_WIN32) || defined(__APPLE__)
+    // Another client may have started the renderer while we were queued.
+    if (auto client = CreateIPCClient(); client) {
+      if (client->Connected()) {
+        // Reuse the connection: opening another pipe may itself time out.
+        FlushDesktopClient(client.get());
+        return;
+      }
+      if (client->GetLastIPCError() == IPC_TIMEOUT_ERROR) {
+        LaunchFailed(RendererStatus::RENDERER_TIMEOUT);
+        return;
+      }
+    }
+#else
     last_launch_time_ = Clock::GetAbslTime();
+#endif
 
     NamedEventListener listener(name_.c_str());
     const bool listener_is_available = listener.IsAvailable();
@@ -290,10 +390,20 @@ class RendererLauncher : public RendererLauncherInterface {
 
     if (!result) {
       LOG(ERROR) << "Can't start process";
+#if defined(_WIN32) || defined(__APPLE__)
+      LaunchFailed(RendererStatus::RENDERER_TERMINATED);
+#else
       SetStatus(RendererStatus::RENDERER_FATAL);
+#endif
       return;
     }
 
+#if defined(_WIN32) || defined(__APPLE__)
+    {
+      absl::MutexLock l(mu_);
+      pid_ = pid;
+    }
+#endif
 #if defined(__linux__) && !defined(__ANDROID__)
     {
       absl::MutexLock l(mu_);
@@ -314,8 +424,13 @@ class RendererLauncher : public RendererLauncherInterface {
         case NamedEventListener::TIMEOUT:
           LOG(ERROR) << "seems that mozc_renderer is not ready within "
                      << kRendererWaitTimeout << " msec";
+#if defined(_WIN32) || defined(__APPLE__)
+          // A missed notification need not mean the IPC peer is down.
+          FlushPendingCommand();
+#else
           SetStatus(RendererStatus::RENDERER_TIMEOUT);
           ++error_times_;
+#endif
           break;
         case NamedEventListener::EVENT_SIGNALED:
           MOZC_VLOG(1) << "mozc_renderer is launched successfully within "
@@ -325,8 +440,12 @@ class RendererLauncher : public RendererLauncherInterface {
           break;
         case NamedEventListener::PROCESS_SIGNALED:
           LOG(ERROR) << "Mozc renderer is terminated";
+#if defined(_WIN32) || defined(__APPLE__)
+          LaunchFailed(RendererStatus::RENDERER_TERMINATED);
+#else
           SetStatus(RendererStatus::RENDERER_TERMINATED);
           ++error_times_;
+#endif
           break;
         default:
           LOG(ERROR) << "Unknown status";
@@ -381,6 +500,8 @@ class RendererLauncher : public RendererLauncherInterface {
         return;
       }
     }
+#elif defined(_WIN32) || defined(__APPLE__)
+    FlushDesktopClient(CreateIPCClient().get());
 #else
     absl::MutexLock l(mu_);
     if (ipc_client_factory_interface_ != nullptr &&
@@ -413,10 +534,18 @@ class RendererLauncher : public RendererLauncherInterface {
 #if defined(__linux__) && !defined(__ANDROID__)
   std::atomic<bool> stopping_ = false;
   LinuxRendererRestart restart_ ABSL_GUARDED_BY(mu_);
+#elif defined(_WIN32) || defined(__APPLE__)
+  uint32_t pid_ ABSL_GUARDED_BY(mu_) = 0;
+  size_t retries_ ABSL_GUARDED_BY(mu_) = 0;
+  absl::Time last_retry_ ABSL_GUARDED_BY(mu_) = absl::InfinitePast();
+  absl::Time ready_since_ ABSL_GUARDED_BY(mu_) = absl::InfiniteFuture();
+  bool simulate_launch_ = false;
 #endif
   std::string name_;
   std::string path_;
+#if !defined(_WIN32) && !defined(__APPLE__)
   absl::Time last_launch_time_ = absl::UnixEpoch();
+#endif
   std::atomic<size_t> error_times_ = 0;
   IPCClientFactoryInterface* ipc_client_factory_interface_ = nullptr;
   mutable absl::Mutex mu_;
@@ -460,6 +589,9 @@ void RendererClient::SetLaunchingForTesting(bool launching) {
       static_cast<RendererLauncher*>(default_renderer_launcher_.get());
   if (launching) {
     launcher->ipc_client_factory_interface_ = ipc_client_factory_for_testing_;
+#if defined(_WIN32) || defined(__APPLE__)
+    launcher->simulate_launch_ = true;
+#endif
     launcher->SetStatus(RendererLauncher::RendererStatus::RENDERER_LAUNCHING);
   } else {
     launcher->FlushPendingCommand();
@@ -539,6 +671,13 @@ bool RendererClient::ExecCommandInternal(
   RendererLauncherInterface* absl_nonnull renderer_launcher =
       GetRendererLauncher();
 
+#if defined(_WIN32) || defined(__APPLE__)
+  if (renderer_launcher_for_testing_ == nullptr &&
+      static_cast<RendererLauncher*>(renderer_launcher)->QueueWhileLaunching(
+          command)) {
+    return true;
+  }
+#endif
   if (!renderer_launcher->CanConnect()) {
     renderer_launcher->SetPendingCommand(command);
     // Check CanConnect() again, as the status might be changed
@@ -630,6 +769,9 @@ bool RendererClient::ExecCommandInternal(
   renderer_launcher->OnConnected(client->GetServerProcessId());
 #endif
   const bool sent = CallCommand(client.get(), command);
+#if defined(_WIN32) || defined(__APPLE__)
+  if (sent) renderer_launcher->OnConnected(client->GetServerProcessId());
+#endif
   return sent || !report_send_failure;
 }
 

@@ -224,7 +224,8 @@ std::optional<Result> RealtimeDecoder::DecodeSuffix(
     absl::string_view suffix) const {
   if (suffix.empty()) return std::nullopt;
 
-  const uint64_t hash = absl::HashOf(prefix_rid, suffix);
+  const uint64_t hash = absl::HashOf(prefix_rid, suffix,
+                                     request.options().enabled_dictionary_packs);
 
   Result result;
   if (suffix_cache_.Lookup(hash, &result)) {

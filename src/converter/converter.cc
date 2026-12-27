@@ -196,13 +196,19 @@ bool Converter::StartConversion(const ConversionRequest& request,
 
 bool Converter::StartReverseConversion(Segments* segments,
                                        const absl::string_view key) const {
+  return StartReverseConversionWithOptions(segments, key, {});
+}
+
+bool Converter::StartReverseConversionWithOptions(
+    Segments* segments, absl::string_view key,
+    const ConversionOptions& options) const {
   segments->Clear();
   if (key.empty()) {
     return false;
   }
   segments->InitForConvert(key);
 
-  return reverse_converter_.ReverseConvert(key, segments);
+  return reverse_converter_.ReverseConvert(key, segments, options);
 }
 
 // static
@@ -1114,7 +1120,8 @@ bool Converter::ResolveExternalConversionSegments(
   // Candidate rank is useful evidence, but it must not choose a persistent
   // boundary when another exact reading-boundary explanation also round-trips.
   Segments reverse_segments;
-  if (!StartReverseConversion(&reverse_segments, value)) {
+  if (!StartReverseConversionWithOptions(&reverse_segments, value,
+                                         request.options())) {
     return false;
   }
   const size_t reverse_size = reverse_segments.conversion_segments_size();

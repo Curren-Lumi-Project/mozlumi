@@ -1,7 +1,11 @@
 #include "session/zenz_feedback_store.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
+#include <filesystem>
 #include <fstream>
 #include <istream>
 #include <map>
@@ -9,20 +13,27 @@
 #include <ostream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include "absl/crc/crc32c.h"
+#include "absl/status/status.h"
 #include "absl/strings/match.h"
+#include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "base/file_stream.h"
 #include "base/file_util.h"
 #include "base/system_util.h"
+#include "storage/encrypted_string_storage.h"
 
 #if defined(_WIN32)
 #include <windows.h>
 #elif defined(__APPLE__)
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -121,8 +132,6 @@ std::wstring RedactedWidePathStats(const wchar_t* label,
 }
 
 bool EnsureDirectoryExists(const std::wstring& dir);
-bool IsWritableDirectory(const std::wstring& dir);
-
 std::wstring GetUserProfileDir() {
   wchar_t buffer[MAX_PATH] = {};
   const DWORD n = ::GetEnvironmentVariableW(L"USERPROFILE", buffer, MAX_PATH);
@@ -138,53 +147,6 @@ std::wstring GetLocalLowAppDataDir() {
     return L"";
   }
   return user_profile + L"\\AppData\\LocalLow";
-}
-
-bool IsWritableDirectory(const std::wstring& dir) {
-  if (dir.empty()) {
-    return false;
-  }
-
-  const DWORD attr = ::GetFileAttributesW(dir.c_str());
-  if (attr == INVALID_FILE_ATTRIBUTES ||
-      !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
-    StoreDebugOutputWide(
-        std::wstring(L"writable probe failed: not directory ")
-            .append(RedactedWidePathStats(L"dir", dir)));
-    return false;
-  }
-
-  const std::wstring probe_path =
-      dir + L"\\mozc_zenz_feedback_probe_" +
-      std::to_wstring(::GetCurrentProcessId()) + L".tmp";
-
-  HANDLE file = ::CreateFileW(
-      probe_path.c_str(),
-      GENERIC_WRITE,
-      0,
-      nullptr,
-      CREATE_ALWAYS,
-      FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
-      nullptr);
-
-  if (file == INVALID_HANDLE_VALUE) {
-    const DWORD error = ::GetLastError();
-    StoreDebugOutputWide(
-      std::wstring(L"writable probe failed error=")
-          .append(std::to_wstring(error))
-          .append(L" ")
-          .append(RedactedWidePathStats(L"dir", dir))
-          .append(L" ")
-          .append(RedactedWidePathStats(L"probe", probe_path)));
-    return false;
-  }
-
-  ::CloseHandle(file);
-
-  StoreDebugOutputWide(
-    std::wstring(L"writable probe ok ")
-        .append(RedactedWidePathStats(L"dir", dir)));
-  return true;
 }
 
 std::wstring GetFeedbackDirWide() {
@@ -205,29 +167,7 @@ std::wstring GetFeedbackDirWide() {
     return L"";
   }
 
-  if (!IsWritableDirectory(dir)) {
-    StoreDebugOutputWide(
-      std::wstring(L"LocalLow Mozc dir not writable ")
-          .append(RedactedWidePathStats(L"dir", dir)));
-    return L"";
-  }
-
-  StoreDebugOutputWide(
-    std::wstring(L"selected LocalLow Mozc dir ")
-        .append(RedactedWidePathStats(L"dir", dir)));
   return dir;
-}
-
-std::wstring GetFeedbackPathWideFromDir(const std::wstring& dir) {
-  if (dir.empty()) {
-    return L"";
-  }
-
-  return dir + L"\\zenz_feedback.tsv";
-}
-
-std::wstring GetFeedbackPathWide() {
-  return GetFeedbackPathWideFromDir(GetFeedbackDirWide());
 }
 
 bool EnsureDirectoryExists(const std::wstring& dir) {
@@ -293,13 +233,6 @@ std::string GetFeedbackDir() {
   return dir;
 }
 
-std::string GetFeedbackPath() {
-  const std::string dir = GetFeedbackDir();
-  if (dir.empty()) {
-    return "";
-  }
-  return FileUtil::JoinPath(dir, "zenz_feedback.tsv");
-}
 #endif  // defined(__APPLE__)
 
 std::string EscapeTsv(absl::string_view s) {
@@ -701,112 +634,6 @@ void ApplyAutoBlockDecision(
 
 using FeedbackKey = std::tuple<std::string, std::string, std::string>;
 
-#if defined(_WIN32)
-struct FeedbackFileStamp {
-  bool exists = false;
-  FILETIME last_write_time = {};
-  uint64_t file_size = 0;
-};
-
-struct FeedbackRecordsCache {
-  bool valid = false;
-  std::wstring path;
-  FeedbackFileStamp stamp;
-  std::vector<ParsedFeedbackRecord> records;
-};
-
-std::mutex g_feedback_records_cache_mutex;
-FeedbackRecordsCache g_feedback_records_cache;
-
-bool SameFileTime(const FILETIME& lhs, const FILETIME& rhs) {
-  return ::CompareFileTime(&lhs, &rhs) == 0;
-}
-
-bool SameFeedbackFileStamp(const FeedbackFileStamp& lhs,
-                           const FeedbackFileStamp& rhs) {
-  return lhs.exists == rhs.exists &&
-         lhs.file_size == rhs.file_size &&
-         SameFileTime(lhs.last_write_time, rhs.last_write_time);
-}
-
-FeedbackFileStamp GetFeedbackFileStamp(const std::wstring& path) {
-  FeedbackFileStamp stamp;
-
-  if (path.empty()) {
-    return stamp;
-  }
-
-  WIN32_FILE_ATTRIBUTE_DATA data = {};
-  if (!::GetFileAttributesExW(
-          path.c_str(), GetFileExInfoStandard, &data)) {
-    return stamp;
-  }
-
-  stamp.exists = true;
-  stamp.last_write_time = data.ftLastWriteTime;
-  stamp.file_size =
-      (static_cast<uint64_t>(data.nFileSizeHigh) << 32) |
-      static_cast<uint64_t>(data.nFileSizeLow);
-  return stamp;
-}
-
-void InvalidateFeedbackRecordsCache() {
-  std::lock_guard<std::mutex> lock(g_feedback_records_cache_mutex);
-  g_feedback_records_cache = FeedbackRecordsCache();
-}
-#elif defined(__APPLE__)
-struct FeedbackFileStamp {
-  bool exists = false;
-  time_t last_write_seconds = 0;
-  long last_write_nanoseconds = 0;
-  uint64_t file_size = 0;
-};
-
-struct FeedbackRecordsCache {
-  bool valid = false;
-  std::string path;
-  FeedbackFileStamp stamp;
-  std::vector<ParsedFeedbackRecord> records;
-};
-
-std::mutex g_feedback_records_cache_mutex;
-FeedbackRecordsCache g_feedback_records_cache;
-
-bool SameFeedbackFileStamp(const FeedbackFileStamp& lhs,
-                           const FeedbackFileStamp& rhs) {
-  return lhs.exists == rhs.exists &&
-         lhs.file_size == rhs.file_size &&
-         lhs.last_write_seconds == rhs.last_write_seconds &&
-         lhs.last_write_nanoseconds == rhs.last_write_nanoseconds;
-}
-
-FeedbackFileStamp GetFeedbackFileStamp(absl::string_view path) {
-  FeedbackFileStamp stamp;
-  if (path.empty()) {
-    return stamp;
-  }
-
-  const std::string path_string(path);
-  struct stat info = {};
-  if (::stat(path_string.c_str(), &info) != 0) {
-    return stamp;
-  }
-
-  stamp.exists = true;
-  stamp.last_write_seconds = info.st_mtimespec.tv_sec;
-  stamp.last_write_nanoseconds = info.st_mtimespec.tv_nsec;
-  stamp.file_size = static_cast<uint64_t>(info.st_size);
-  return stamp;
-}
-
-void InvalidateFeedbackRecordsCache() {
-  std::lock_guard<std::mutex> lock(g_feedback_records_cache_mutex);
-  g_feedback_records_cache = FeedbackRecordsCache();
-}
-#else
-void InvalidateFeedbackRecordsCache() {}
-#endif
-
 bool IsSensitiveFeedbackContextClass(absl::string_view context_class) {
   return context_class == "sensitive_like";
 }
@@ -965,106 +792,409 @@ bool LoadRecordsFromStream(std::istream* input,
     records->push_back(std::move(record));
   }
 
-  return ok || !strict;
+  return input->eof() && !input->bad() && (ok || !strict);
 }
 
-std::vector<ParsedFeedbackRecord> LoadFeedbackRecords() {
-#if defined(_WIN32)
-  const std::wstring path_w = GetFeedbackPathWide();
-  const FeedbackFileStamp stamp = GetFeedbackFileStamp(path_w);
+using Records = std::vector<ParsedFeedbackRecord>;
 
-  StoreDebugOutputWide(
-      std::wstring(L"load feedback file ")
-          .append(RedactedWidePathStats(L"path", path_w)));
-
-  std::lock_guard<std::mutex> lock(g_feedback_records_cache_mutex);
-
-  if (g_feedback_records_cache.valid &&
-      g_feedback_records_cache.path == path_w &&
-      SameFeedbackFileStamp(g_feedback_records_cache.stamp, stamp)) {
-    return g_feedback_records_cache.records;
-  }
-
-  std::vector<ParsedFeedbackRecord> records;
-
-  if (path_w.empty()) {
-    g_feedback_records_cache.valid = true;
-    g_feedback_records_cache.path = path_w;
-    g_feedback_records_cache.stamp = stamp;
-    g_feedback_records_cache.records.clear();
-    return records;
-  }
-
-  if (!stamp.exists) {
-    StoreDebugOutput("load skipped: file not found");
-    g_feedback_records_cache.valid = true;
-    g_feedback_records_cache.path = path_w;
-    g_feedback_records_cache.stamp = stamp;
-    g_feedback_records_cache.records.clear();
-    return records;
-  }
-
-  std::ifstream file(path_w, std::ios::binary);
-  if (!file) {
-    StoreDebugOutput("load skipped: open failed");
-    return records;
-  }
-
-  LoadRecordsFromStream(&file, false, &records);
-
-  g_feedback_records_cache.valid = true;
-  g_feedback_records_cache.path = path_w;
-  g_feedback_records_cache.stamp = stamp;
-  g_feedback_records_cache.records = records;
-
-  return records;
-#elif defined(__APPLE__)
-  const std::string path = GetFeedbackPath();
-  const FeedbackFileStamp stamp = GetFeedbackFileStamp(path);
-
-  std::lock_guard<std::mutex> lock(g_feedback_records_cache_mutex);
-
-  if (g_feedback_records_cache.valid &&
-      g_feedback_records_cache.path == path &&
-      SameFeedbackFileStamp(g_feedback_records_cache.stamp, stamp)) {
-    return g_feedback_records_cache.records;
-  }
-
-  std::vector<ParsedFeedbackRecord> records;
-
-  if (path.empty()) {
-    g_feedback_records_cache.valid = true;
-    g_feedback_records_cache.path = path;
-    g_feedback_records_cache.stamp = stamp;
-    g_feedback_records_cache.records.clear();
-    return records;
-  }
-
-  if (!stamp.exists) {
-    g_feedback_records_cache.valid = true;
-    g_feedback_records_cache.path = path;
-    g_feedback_records_cache.stamp = stamp;
-    g_feedback_records_cache.records.clear();
-    return records;
-  }
-
-  InputFileStream file(path, std::ios::in | std::ios::binary);
-  if (!file) {
-    return records;
-  }
-
-  LoadRecordsFromStream(&file, false, &records);
-
-  g_feedback_records_cache.valid = true;
-  g_feedback_records_cache.path = path;
-  g_feedback_records_cache.stamp = stamp;
-  g_feedback_records_cache.records = records;
-  return records;
+#if defined(_WIN32) || defined(__APPLE__)
+std::string FeedbackDirectory() {
+#ifdef _WIN32
+  return WideToUtf8(GetFeedbackDirWide());
 #else
-  StoreDebugOutput(
-      "load skipped: zenz feedback store persistence is unsupported");
+  return GetFeedbackDir();
+#endif
+}
+
+std::filesystem::path NativePath(const std::string& utf8) {
+#ifdef _WIN32
+  return Utf8ToWide(utf8);
+#else
+  return utf8;
+#endif
+}
+
+// Reserve case variants for export on case-insensitive volumes, but
+// only delete exact filenames produced by the old writers.
+bool IsLegacyTempName(absl::string_view name, bool for_export) {
+  constexpr absl::string_view base = "zenz_feedback.tsv.tmp";
+  if (for_export ? !absl::StartsWithIgnoreCase(name, base)
+                 : !absl::StartsWith(name, base)) {
+    return false;
+  }
+  name.remove_prefix(base.size());
+  if (name.empty()) return true;
+  return name.size() > 1 && name.front() == '.' &&
+         name.find_first_not_of("0123456789", 1) == absl::string_view::npos;
+}
+
+// Explicit exports are plaintext. Never export over the managed files.
+bool IsStorePath(absl::string_view path) {
+  const std::string dir = FeedbackDirectory();
+  if (dir.empty() || path.empty()) return true;
+  const std::string normalized = FileUtil::NormalizeDirectorySeparator(path);
+  const std::string parent = FileUtil::Dirname(normalized);
+  const std::string basename = FileUtil::Basename(normalized);
+  const bool same_dir = FileUtil::IsEquivalent(
+      parent.empty() ? "." : parent, dir).value_or(false);
+  if (same_dir && IsLegacyTempName(basename, /*for_export=*/true)) return true;
+  for (const char* name : {"zenz_feedback.db", "zenz_feedback.tsv",
+                           "zenz_feedback.tsv.tmp", "zenz_feedback.db.new",
+                           "zenz_feedback.db.new.tmp", "zenz_feedback.lock"}) {
+    if ((same_dir && absl::EqualsIgnoreCase(basename, name)) ||
+        FileUtil::IsEquivalent(path, FileUtil::JoinPath(dir, name))
+            .value_or(false)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Lock a stable sibling, not the DB inode: each successful update replaces it.
+// The OS releases this lock on exit, including a crash during migration.
+class FeedbackLock {
+ public:
+  explicit FeedbackLock(const std::string& path) {
+#ifdef _WIN32
+    handle_ = ::CreateFileW(Utf8ToWide(path).c_str(), GENERIC_READ | GENERIC_WRITE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    OVERLAPPED offset = {};
+    locked_ = handle_ != INVALID_HANDLE_VALUE &&
+              ::LockFileEx(handle_, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &offset);
+#else
+    fd_ = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd_ < 0) return;
+    while (flock(fd_, LOCK_EX) != 0) {
+      if (errno != EINTR) return;
+    }
+    locked_ = true;
+#endif
+  }
+
+  ~FeedbackLock() {
+#ifdef _WIN32
+    OVERLAPPED offset = {};
+    if (locked_) ::UnlockFileEx(handle_, 0, 1, 0, &offset);
+    if (handle_ != INVALID_HANDLE_VALUE) ::CloseHandle(handle_);
+#else
+    if (fd_ >= 0) close(fd_);
+#endif
+  }
+
+  FeedbackLock(const FeedbackLock&) = delete;
+  FeedbackLock& operator=(const FeedbackLock&) = delete;
+  bool locked() const { return locked_; }
+
+ private:
+  bool locked_ = false;
+#ifdef _WIN32
+  HANDLE handle_ = INVALID_HANDLE_VALUE;
+#else
+  int fd_ = -1;
+#endif
+};
+
+bool Serialize(const Records& records, std::string* text) {
+  std::ostringstream out;
+  if (!WriteRecordsToStream(records, &out)) return false;
+  *text = std::move(out).str();
+  return true;
+}
+
+// Inside the encrypted payload only. The checksum detects accidental damage;
+// the migration length identifies a retried import without deduplicating
+// legitimate repeated observations within the old file.
+std::string Envelope(absl::string_view text, size_t migrated) {
+  const auto crc = static_cast<uint32_t>(absl::ComputeCrc32c(text));
+  return absl::StrCat("feedback-v1\t", migrated, "\t", crc, "\n", text);
+}
+
+bool Decode(const std::string& payload, Records* records, size_t* migrated) {
+  const auto nl = payload.find('\n');
+  if (nl == std::string::npos) return false;
+  const auto header = SplitTab(payload.substr(0, nl));
+  const std::string text = payload.substr(nl + 1);
+  if (header.size() != 3 || !absl::SimpleAtoi(header[1], migrated) ||
+      *migrated > text.size() || Envelope(text, *migrated) != payload) {
+    return false;
+  }
+  std::istringstream input(text);
+  return LoadRecordsFromStream(&input, true, records);
+}
+
+// Read-only reuse, serialized by the writer and the interprocess lock.
+// Compare actual ciphertext rather than timestamps. Writes always decrypt
+// again, so a lost key can never turn a cache hit into an overwrite.
+struct ReadCache {
+  std::string path;
+  std::string encrypted;
+  Records records;
+
+  bool Matches(const std::string& db) const {
+    if (path != db || encrypted.empty()) return false;
+    InputFileStream file(db, std::ios::binary | std::ios::ate);
+    if (!file || file.tellg() != static_cast<std::streamoff>(encrypted.size())) {
+      return false;
+    }
+    file.seekg(0);
+    std::string bytes(encrypted.size(), '\0');
+    return file.read(bytes.data(), bytes.size()) && bytes == encrypted;
+  }
+};
+
+ReadCache g_read_cache;
+
+// Accessed only by serialized transactions. Sweep orphaned snapshots on
+// first use of the profile, even if the old writer never published a TSV.
+std::string g_swept_db;
+
+class FeedbackFiles {
+ public:
+  explicit FeedbackFiles(const std::string& dir)
+      : db_(FileUtil::JoinPath(dir, "zenz_feedback.db")),
+        legacy_(FileUtil::JoinPath(dir, "zenz_feedback.tsv")) {}
+
+  bool Empty() const {
+    return absl::IsNotFound(FileUtil::FileExists(db_)) &&
+           absl::IsNotFound(FileUtil::FileExists(legacy_));
+  }
+
+  bool Swept() const { return g_swept_db == db_; }
+
+  bool RemoveLegacyTemps() const {
+    namespace fs = std::filesystem;
+    g_swept_db.clear();
+    std::error_code ec;
+    const auto dir = NativePath(legacy_).parent_path();
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end;
+         it.increment(ec)) {
+#ifdef _WIN32
+      const std::string name = WideToUtf8(it->path().filename().native());
+#else
+      const std::string name = it->path().filename().native();
+#endif
+      if (!IsLegacyTempName(name, /*for_export=*/false)) continue;
+      const auto status = it->symlink_status(ec);
+      if (ec) return false;
+      if (!fs::is_regular_file(status)) continue;
+      fs::remove(it->path(), ec);
+      if (ec) return false;
+    }
+    if (ec) return false;
+    g_swept_db = db_;
+    return true;
+  }
+
+  bool Clear() const {
+    return RemoveLegacyTemps() &&
+           FileUtil::UnlinkIfExists(legacy_).ok() &&
+           FileUtil::UnlinkIfExists(db_ + ".new.tmp").ok() &&
+           FileUtil::UnlinkIfExists(db_ + ".new").ok() &&
+           FileUtil::UnlinkIfExists(db_).ok();
+  }
+
+  bool Save(const Records& records, size_t migrated = 0) const {
+    std::string text;
+    if (!Serialize(records, &text)) return false;
+    const std::string payload = Envelope(text, migrated);
+    const std::string staging = db_ + ".new";
+    storage::EncryptedStringStorage file(staging);
+    std::string check;
+    // A short write or an unreadable encrypted file must never replace a
+    // good database. Only the encrypted staging file is ever written.
+    return file.Save(payload) && file.Load(&check) && check == payload &&
+           FileUtil::AtomicRename(staging, db_).ok();
+  }
+
+  bool Load(Records* records, bool reading) const {
+    const auto exists = FileUtil::FileExists(db_);
+    const auto old = FileUtil::FileExists(legacy_);
+    if (reading && Swept() && exists.ok() && absl::IsNotFound(old) &&
+        g_read_cache.Matches(db_)) {
+      *records = g_read_cache.records;
+      return true;
+    }
+    g_read_cache = {};
+    storage::EncryptedStringStorage file(db_);
+    size_t migrated = 0;
+    std::string payload;
+    if (!absl::IsNotFound(exists) &&
+        (!exists.ok() || !file.Load(&payload) ||
+         !Decode(payload, records, &migrated))) {
+      return false;
+    }
+
+    if (absl::IsNotFound(old)) {
+      if (!Swept()) RemoveLegacyTemps();
+      if (exists.ok() && reading) {
+        auto bytes = FileUtil::GetContents(db_);
+        if (bytes.ok()) g_read_cache = {db_, *std::move(bytes), *records};
+      }
+      return true;
+    }
+    if (!old.ok()) return false;
+    Records incoming;
+    {
+      // Match the original TSV reader for malformed rows, but never
+      // migrate a partial read. Some file streams report I/O errors as EOF.
+      std::error_code ec;
+      if (!std::filesystem::is_regular_file(NativePath(legacy_), ec)) {
+        return false;
+      }
+      InputFileStream input(legacy_, std::ios::binary | std::ios::ate);
+      const auto size = input.tellg();
+      if (size < 0 || !input.seekg(0) ||
+          !LoadRecordsFromStream(&input, /*strict=*/false, &incoming)) {
+        return false;
+      }
+      input.clear();
+      if (input.tellg() != size) return false;
+    }
+    std::string source;
+    if (!Serialize(incoming, &source)) return false;
+    if (payload.empty() || migrated != source.size() ||
+        !absl::EndsWith(payload, source)) {
+      records->insert(records->end(), incoming.begin(), incoming.end());
+      if (!Save(*records, source.size())) return false;
+    }
+
+    Records verified;
+    std::string expected;
+    if (!file.Load(&payload) || !Decode(payload, &verified, &migrated) ||
+        verified.size() != records->size() || !Serialize(*records, &expected) ||
+        payload != Envelope(expected, source.size())) {
+      return false;
+    }
+    return RemoveLegacyTemps() && FileUtil::UnlinkIfExists(legacy_).ok();
+  }
+
+ private:
+  const std::string db_;
+  const std::string legacy_;
+};
+#endif
+
+enum class Operation { kRead, kUpdate, kClear };
+
+#if defined(_WIN32) || defined(__APPLE__)
+// Serialize read/migrate/modify/replace with the settings dialog as well as
+// other sessions. The worker never takes the submission mutex.
+template <typename Callback>
+bool Transact(const std::string& dir, Operation op, Callback callback) {
+  if (dir.empty()) return false;
+  const FeedbackFiles files(dir);
+  if (op == Operation::kRead && files.Swept() && files.Empty()) return true;
+  const FeedbackLock lock(FileUtil::JoinPath(dir, "zenz_feedback.lock"));
+  if (!lock.locked()) return false;
+  if (op == Operation::kClear) {
+    g_read_cache = {};
+    return files.Clear();
+  }
+  Records records;
+  if (!files.Load(&records, op == Operation::kRead)) return false;
+  return !callback(records) || files.Save(records);
+}
+
+// One FIFO worker for the conversion process. A read, deletion or explicit
+// export must see the result of all earlier submissions, regardless of which
+// ZenzFeedbackStore instance submitted them.
+class FeedbackWriter {
+ public:
+  ~FeedbackWriter() {
+    {
+      const std::lock_guard<std::mutex> guard(mu_);
+      stop_ = true;
+    }
+    ready_.notify_one();
+    if (worker_.joinable()) worker_.join();
+  }
+
+  std::shared_future<bool> Submit(std::packaged_task<bool()> task) {
+    const std::lock_guard<std::mutex> guard(mu_);
+    if (!worker_.joinable()) worker_ = std::thread([this] { Run(); });
+    last_ = task.get_future().share();
+    writes_.push_back(std::move(task));
+    ready_.notify_one();
+    return last_;
+  }
+
+  void Drain() {
+    if (last_.valid()) last_.wait();
+  }
+
+ private:
+  void Run() {
+    for (;;) {
+      std::packaged_task<bool()> task;
+      {
+        std::unique_lock<std::mutex> lock(mu_);
+        ready_.wait(lock, [this] { return stop_ || !writes_.empty(); });
+        if (writes_.empty()) return;
+        task = std::move(writes_.front());
+        writes_.pop_front();
+      }
+      task();
+    }
+  }
+
+  std::mutex mu_;
+  std::condition_variable ready_;
+  bool stop_ = false;
+  std::deque<std::packaged_task<bool()>> writes_;
+  std::thread worker_;
+  std::shared_future<bool> last_;
+};
+
+std::mutex g_submission_mutex;
+FeedbackWriter& Writer() {
+  static FeedbackWriter writer;
+  return writer;
+}
+#endif
+
+template <typename Callback>
+bool WithFeedback(Operation op, Callback callback) {
+#if defined(_WIN32) || defined(__APPLE__)
+  const std::lock_guard<std::mutex> guard(g_submission_mutex);
+  Writer().Drain();
+  return Transact(FeedbackDirectory(), op, callback);
+#else
+  return false;
+#endif
+}
+
+std::shared_future<bool> QueueRecord(ParsedFeedbackRecord record) {
+#if defined(_WIN32) || defined(__APPLE__)
+  if (!IsSafeFeedbackRecord(record)) return {};
+  const std::lock_guard<std::mutex> guard(g_submission_mutex);
+  return Writer().Submit(std::packaged_task<bool()>(
+      [dir = FeedbackDirectory(), record = std::move(record)] {
+        return Transact(dir, Operation::kUpdate, [&](Records& records) {
+          records.push_back(record);
+          return true;
+        });
+      }));
+#else
   return {};
 #endif
+}
+
+Records LoadFeedbackRecords() {
+  Records result;
+  WithFeedback(Operation::kRead, [&](Records& records) {
+    result.swap(records);
+    return false;
+  });
+  return result;
+}
+
+bool ImportRecords(const Records& incoming, ZenzFeedbackImportMode mode) {
+  return WithFeedback(Operation::kUpdate, [&](Records& records) {
+    if (mode == ZenzFeedbackImportMode::kReplace) records.clear();
+    records.insert(records.end(), incoming.begin(), incoming.end());
+    return true;
+  });
 }
 
 std::map<FeedbackKey, Counts> LoadCounts() {
@@ -1115,65 +1245,6 @@ bool WriteRecordsToPath(const std::wstring& path,
   return WriteRecordsToStream(records, &file);
 }
 
-bool WriteFeedbackRecordsAtomically(
-    const std::vector<ParsedFeedbackRecord>& records) {
-  const std::wstring dir_w = GetFeedbackDirWide();
-  const std::wstring path_w = GetFeedbackPathWideFromDir(dir_w);
-
-  if (dir_w.empty() || path_w.empty()) {
-    StoreDebugOutput("atomic write failed: empty path");
-    return false;
-  }
-
-  if (records.empty()) {
-    if (::DeleteFileW(path_w.c_str())) {
-      StoreDebugOutput("clear ok: file removed");
-      InvalidateFeedbackRecordsCache();
-      return true;
-    }
-
-    const DWORD error = ::GetLastError();
-    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
-      StoreDebugOutput("clear ok: file already absent");
-      InvalidateFeedbackRecordsCache();
-      return true;
-    }
-
-    StoreDebugOutputWide(
-        std::wstring(L"clear failed error=")
-            .append(std::to_wstring(error))
-            .append(L" ")
-            .append(RedactedWidePathStats(L"path", path_w)));
-    return false;
-  }
-
-  const std::wstring tmp_path_w =
-      path_w + L".tmp." + std::to_wstring(::GetCurrentProcessId());
-
-  if (!WriteRecordsToPath(tmp_path_w, records)) {
-    ::DeleteFileW(tmp_path_w.c_str());
-    return false;
-  }
-
-  if (!::MoveFileExW(tmp_path_w.c_str(),
-                     path_w.c_str(),
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-    const DWORD error = ::GetLastError();
-    StoreDebugOutputWide(
-        std::wstring(L"atomic replace failed error=")
-            .append(std::to_wstring(error))
-            .append(L" ")
-            .append(RedactedWidePathStats(L"path", path_w)));
-    ::DeleteFileW(tmp_path_w.c_str());
-    return false;
-  }
-
-  StoreDebugOutputWide(
-      std::wstring(L"atomic write ok ")
-          .append(RedactedWidePathStats(L"path", path_w)));
-  InvalidateFeedbackRecordsCache();
-  return true;
-}
 #elif defined(__APPLE__)
 bool WriteRecordsToPath(
     absl::string_view path,
@@ -1189,42 +1260,6 @@ bool WriteRecordsToPath(
   return WriteRecordsToStream(records, &file);
 }
 
-bool WriteFeedbackRecordsAtomically(
-    const std::vector<ParsedFeedbackRecord>& records) {
-  const std::string path = GetFeedbackPath();
-  if (path.empty()) {
-    return false;
-  }
-
-  if (records.empty()) {
-    if (!FileUtil::UnlinkIfExists(path).ok()) {
-      return false;
-    }
-    InvalidateFeedbackRecordsCache();
-    return true;
-  }
-
-  const std::string tmp_path =
-      absl::StrCat(path, ".tmp.", static_cast<uint64_t>(::getpid()));
-  if (!WriteRecordsToPath(tmp_path, records)) {
-    FileUtil::UnlinkOrLogError(tmp_path);
-    return false;
-  }
-  if (!FileUtil::AtomicRename(tmp_path, path).ok()) {
-    FileUtil::UnlinkOrLogError(tmp_path);
-    return false;
-  }
-
-  InvalidateFeedbackRecordsCache();
-  return true;
-}
-#else
-bool WriteFeedbackRecordsAtomically(
-    const std::vector<ParsedFeedbackRecord>&) {
-  StoreDebugOutput(
-      "atomic write failed: zenz feedback store persistence is unsupported");
-  return false;
-}
 #endif
 
 bool AppendRecord(absl::string_view action,
@@ -1249,71 +1284,10 @@ bool AppendRecord(absl::string_view action,
     return false;
   }
 
-#if defined(_WIN32)
-  const std::wstring dir_w = GetFeedbackDirWide();
-  const std::wstring path_w = GetFeedbackPathWideFromDir(dir_w);
-
-  StoreDebugOutputWide(
-      std::wstring(L"append feedback dir ")
-          .append(RedactedWidePathStats(L"dir", dir_w)));
-  StoreDebugOutputWide(
-      std::wstring(L"append feedback path ")
-          .append(RedactedWidePathStats(L"path", path_w)));
-
-  if (dir_w.empty() || path_w.empty()) {
-    StoreDebugOutput("append failed: empty path");
-    return false;
-  }
-
-  const DWORD dir_attr = ::GetFileAttributesW(dir_w.c_str());
-  if (dir_attr == INVALID_FILE_ATTRIBUTES ||
-      !(dir_attr & FILE_ATTRIBUTE_DIRECTORY)) {
-    if (!EnsureDirectoryExists(dir_w)) {
-      StoreDebugOutput(
-          "append failed: directory does not exist and cannot be created");
-      return false;
-    }
-  }
-
-  std::ofstream file(path_w, std::ios::binary | std::ios::app);
-#elif defined(__APPLE__)
-  const std::string path = GetFeedbackPath();
-  if (path.empty()) {
-    return false;
-  }
-  OutputFileStream file(path, std::ios::out | std::ios::binary | std::ios::app);
-#else
-  std::ofstream file;
-#endif
-
-  if (!file) {
-#if defined(_WIN32)
-    StoreDebugOutputWide(
-        std::wstring(L"append open failed ")
-            .append(RedactedWidePathStats(L"path", path_w)));
-#else
-    StoreDebugOutput("append open failed");
-#endif
-    return false;
-  }
-
-  WriteRecordToStream(record, &file);
-  file.flush();
-
-  if (!file) {
-    StoreDebugOutput("append write/flush failed");
-    return false;
-  }
-
-  InvalidateFeedbackRecordsCache();
-
-  StoreDebugOutput(absl::StrCat(
-      "append ok action=", action,
-      " ", RedactedStats("key", key),
-      " context_class=", record.context_class,
-      " ", RedactedStats("value", value),
-      " reason=", reason));
-  return true;
+  return WithFeedback(Operation::kUpdate, [&](Records& records) {
+    records.push_back(std::move(record));
+    return true;
+  });
 }
 
 }  // namespace
@@ -1595,9 +1569,7 @@ bool ZenzFeedbackStore::ExportToFile(absl::string_view path) const {
 #if defined(_WIN32)
   return ExportToFile(Utf8ToWide(path));
 #elif defined(__APPLE__)
-  if (path.empty()) {
-    return false;
-  }
+  if (IsStorePath(path)) return false;
   const std::vector<ParsedFeedbackRecord> records = LoadFeedbackRecords();
   return WriteRecordsToPath(path, records);
 #else
@@ -1627,14 +1599,7 @@ bool ZenzFeedbackStore::ImportFromFile(
     return false;
   }
 
-  std::vector<ParsedFeedbackRecord> new_records;
-  if (mode == ZenzFeedbackImportMode::kAppend) {
-    new_records = LoadFeedbackRecords();
-  }
-  new_records.insert(new_records.end(),
-                     imported_records.begin(),
-                     imported_records.end());
-  return WriteFeedbackRecordsAtomically(new_records);
+  return ImportRecords(imported_records, mode);
 #else
   StoreDebugOutput(
       "import failed: zenz feedback store persistence is unsupported");
@@ -1644,6 +1609,7 @@ bool ZenzFeedbackStore::ImportFromFile(
 
 bool ZenzFeedbackStore::ExportToFile(const std::wstring& path) const {
 #if defined(_WIN32)
+  if (IsStorePath(WideToUtf8(path))) return false;
   const std::vector<ParsedFeedbackRecord> records = LoadFeedbackRecords();
   return WriteRecordsToPath(path, records);
 #else
@@ -1676,16 +1642,7 @@ bool ZenzFeedbackStore::ImportFromFile(
     return false;
   }
 
-  std::vector<ParsedFeedbackRecord> new_records;
-  if (mode == ZenzFeedbackImportMode::kAppend) {
-    new_records = LoadFeedbackRecords();
-  }
-
-  new_records.insert(new_records.end(),
-                     imported_records.begin(),
-                     imported_records.end());
-
-  return WriteFeedbackRecordsAtomically(new_records);
+  return ImportRecords(imported_records, mode);
 #else
   StoreDebugOutput("import failed: zenz feedback store is Windows-only");
   return false;
@@ -1695,31 +1652,50 @@ bool ZenzFeedbackStore::ImportFromFile(
 bool ZenzFeedbackStore::DeleteEntry(absl::string_view key,
                                     absl::string_view context_class,
                                     absl::string_view value) {
-  std::vector<ParsedFeedbackRecord> records = LoadFeedbackRecords();
-
-  const std::string normalized_key(key);
-  const std::string normalized_context_class =
-      NormalizeContextClass(context_class);
-  const std::string normalized_value(value);
-
-  const auto new_end =
-      std::remove_if(records.begin(), records.end(),
-                     [&](const ParsedFeedbackRecord& record) {
-                       return record.key == normalized_key &&
-                              record.context_class == normalized_context_class &&
-                              record.value == normalized_value;
-                     });
-
-  if (new_end == records.end()) {
+  const std::string normalized = NormalizeContextClass(context_class);
+  return WithFeedback(Operation::kUpdate, [&](Records& records) {
+    const auto end = std::remove_if(records.begin(), records.end(),
+                                    [&](const ParsedFeedbackRecord& record) {
+      return record.key == key && record.context_class == normalized &&
+             record.value == value;
+    });
+    if (end == records.end()) return false;
+    records.erase(end, records.end());
     return true;
-  }
+  });
+}
 
-  records.erase(new_end, records.end());
-  return WriteFeedbackRecordsAtomically(records);
+bool ZenzFeedbackStore::HasUnreadableRecords() const {
+#if defined(_WIN32) || defined(__APPLE__)
+  return !WithFeedback(Operation::kRead, [](Records&) { return false; });
+#else
+  return false;
+#endif
 }
 
 bool ZenzFeedbackStore::ClearAll() {
-  return WriteFeedbackRecordsAtomically({});
+  return WithFeedback(Operation::kClear, [](Records&) { return false; });
+}
+
+ZenzFeedbackStore::~ZenzFeedbackStore() {
+  if (last_write_.valid()) last_write_.wait();
+}
+
+std::shared_future<bool> ZenzFeedbackStore::RecordAcceptedAsync(
+    absl::string_view key, absl::string_view context_class,
+    absl::string_view value) {
+  last_write_ = QueueRecord({"accepted", std::string(key),
+                             NormalizeContextClass(context_class),
+                             std::string(value), ""});
+  return last_write_;
+}
+
+void ZenzFeedbackStore::RecordRejectedAsync(
+    absl::string_view key, absl::string_view context_class,
+    absl::string_view value, absl::string_view reason) {
+  last_write_ = QueueRecord({"rejected", std::string(key),
+                             NormalizeContextClass(context_class),
+                             std::string(value), std::string(reason)});
 }
 
 bool ZenzFeedbackStore::RecordAccepted(

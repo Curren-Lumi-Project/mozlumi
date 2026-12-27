@@ -2801,7 +2801,7 @@ bool ImmutableConverter::MakeLattice(const ConversionOptions& options,
   if (is_reverse) {
     // Reverse lookup for each prefix string in key is slow with current
     // implementation, so run it for them at once and cache the result.
-    dictionary_.PopulateReverseLookupCache(lattice->key());
+    dictionary_.PopulateReverseLookupCache(lattice->key(), options);
   }
 
   bool is_valid_lattice = true;

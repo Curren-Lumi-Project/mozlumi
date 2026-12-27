@@ -57,7 +57,8 @@ class RendererLauncherInterface {
       bool disable_renderer_path_check,
       IPCClientFactoryInterface* client_factory_intarface) = 0;
 
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(_WIN32) || defined(__APPLE__) || \
+    (defined(__linux__) && !defined(__ANDROID__))
   virtual void OnConnected(uint32_t /*pid*/) {}
 #endif
 

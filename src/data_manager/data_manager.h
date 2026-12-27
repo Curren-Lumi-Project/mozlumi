@@ -38,6 +38,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
@@ -91,6 +92,15 @@ class DataManager {
   virtual absl::string_view GetConnectorData() const;
 
   virtual absl::string_view GetSystemDictionaryData() const;
+
+  // Each view borrows a separately aligned section of the same dataset.
+  struct DictionaryPack {
+    int number;
+    absl::string_view data;
+  };
+  absl::Span<const DictionaryPack> GetDictionaryPacks() const {
+    return dictionary_packs_;
+  }
 
   virtual absl::Span<const uint32_t> GetSuggestionFilterData() const;
 
@@ -185,6 +195,7 @@ class DataManager {
   absl::string_view user_pos_string_array_data_;
   absl::string_view connection_data_;
   absl::string_view dictionary_data_;
+  std::vector<DictionaryPack> dictionary_packs_;
   absl::string_view suggestion_filter_data_;
   absl::string_view collocation_data_;
   absl::string_view collocation_suppression_data_;

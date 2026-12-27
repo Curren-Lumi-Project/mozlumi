@@ -30,6 +30,7 @@
 #ifndef MOZC_DICTIONARY_DICTIONARY_IMPL_H_
 #define MOZC_DICTIONARY_DICTIONARY_IMPL_H_
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -44,6 +45,14 @@ namespace dictionary {
 
 class DictionaryImpl : public DictionaryInterface {
  public:
+  struct Pack {
+    int number;
+    std::unique_ptr<const DictionaryInterface> dictionary;
+    bool Enabled(const ConversionOptions& options) const {
+      return (options.enabled_dictionary_packs & (uint64_t{1} << number)) != 0;
+    }
+  };
+
   // Initializes a dictionary with given dictionaries and POS data.  The system
   // and value dictionaries are owned by this class but the user dictionary is
   // just a reference and to be deleted by the caller. Note that the user
@@ -56,7 +65,7 @@ class DictionaryImpl : public DictionaryInterface {
   DictionaryImpl(std::unique_ptr<const DictionaryInterface> system_dictionary,
                  std::unique_ptr<const DictionaryInterface> value_dictionary,
                  const UserDictionaryInterface& user_dictionary,
-                 const PosMatcher& pos_matcher);
+                 const PosMatcher& pos_matcher, std::vector<Pack> packs = {});
 
   DictionaryImpl(const DictionaryImpl&) = delete;
   DictionaryImpl& operator=(const DictionaryImpl&) = delete;
@@ -65,6 +74,10 @@ class DictionaryImpl : public DictionaryInterface {
 
   bool HasKey(absl::string_view key) const override;
   bool HasValue(absl::string_view value) const override;
+  bool HasKey(absl::string_view key,
+              const ConversionOptions& options) const override;
+  bool HasValue(absl::string_view value,
+                const ConversionOptions& options) const override;
 
   void LookupPredictive(absl::string_view key,
                         Callback* callback) const override;
@@ -93,18 +106,26 @@ class DictionaryImpl : public DictionaryInterface {
                      const ConversionOptions& options,
                      std::string* comment) const override;
   void PopulateReverseLookupCache(absl::string_view str) const override;
+  void PopulateReverseLookupCache(
+      absl::string_view str, const ConversionOptions& options) const override;
   void ClearReverseLookupCache() const override;
 
  private:
-  absl::Span<const DictionaryInterface* const> GetDictionaries(
-      bool incognito_mode) const;
+  // Keep the user dictionary last. No temporary vector per prefix.
+  template <typename Lookup>
+  void ForEachDictionary(const ConversionOptions& options, Lookup lookup) const {
+    lookup(*system_dictionary_, /*is_pack=*/false);
+    lookup(*value_dictionary_, /*is_pack=*/false);
+    if (options.enabled_dictionary_packs != 0) {
+      for (const Pack& pack : packs_) {
+        if (pack.Enabled(options)) lookup(*pack.dictionary, /*is_pack=*/true);
+      }
+    }
+    if (!options.incognito_mode) lookup(user_dictionary_, /*is_pack=*/false);
+  }
 
-  enum LookupType {
-    PREDICTIVE,
-    PREFIX,
-    REVERSE,
-    EXACT,
-  };
+  // Only requests carrying options may use these dictionaries.
+  const std::vector<Pack> packs_;
 
   // Used to check POS IDs.
   const PosMatcher& pos_matcher_;

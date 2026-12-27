@@ -4199,6 +4199,22 @@ void Session::SetTable(std::shared_ptr<const composer::Table> table) {
 
 void Session::SetConfig(std::shared_ptr<const config::Config> config) {
   DCHECK(config);
+  if (context_->GetConfig().enabled_dictionary_packs() !=
+      config->enabled_dictionary_packs()) {
+    // Do not reuse a held suggestion, pending callback or prediction page
+    // after the dictionary selection changes. Keep the composing text.
+    composition_holds_passive_suggestion_ = false;
+    ClearConversionAiState();
+    ClearLiveConversionState();
+    if (context_->converter().IsActive()) {
+      context_->mutable_converter()->Cancel();
+      if (context_->state() == ImeContext::CONVERSION) {
+        context_->set_state(context_->composer().Empty()
+                                ? ImeContext::PRECOMPOSITION
+                                : ImeContext::COMPOSITION);
+      }
+    }
+  }
   g_zenz_debug_log_enabled.store(config->mozlumi_debug_log(),
                                  std::memory_order_relaxed);
   ClearUndoContext();
@@ -5931,7 +5947,7 @@ void Session::RecordZenzLiveCorrectionAccepted(
   // ZenzFeedbackStore owns only the full request/response pair.  More general
   // learning from an accepted correction is handled separately through Mozc
   // history below.
-  zenz_feedback_store_.RecordAccepted(key, context_class, value);
+  zenz_feedback_store_.RecordAcceptedAsync(key, context_class, value);
 
   ZenzDebugOutput("[zenz-feedback] RecordAccepted returned");
 }
@@ -6251,7 +6267,7 @@ void Session::SetPendingZenzFeedbackAccepted(
   pending_zenz_feedback_.final_committed_value.clear();
   pending_zenz_feedback_.require_final_committed_key_match = false;
   pending_zenz_feedback_.final_committed_key.clear();
-  pending_zenz_feedback_.feedback_acceptance_write_succeeded = false;
+  pending_zenz_feedback_.acceptance_write = {};
   pending_zenz_feedback_.mozc_history_learning_requested = learn_mozc_history;
   pending_zenz_feedback_.mozc_history_learning_applied = false;
   pending_zenz_feedback_.mozc_history_revert_ids.clear();
@@ -6259,8 +6275,8 @@ void Session::SetPendingZenzFeedbackAccepted(
   // A=ON/C=OFF records the full sequence without constructing generalized
   // Mozc-learning segments. A=OFF/C=ON does the converse.
   if (!learn_mozc_history) {
-    pending_zenz_feedback_.feedback_acceptance_write_succeeded =
-        zenz_feedback_store_.RecordAccepted(
+    pending_zenz_feedback_.acceptance_write =
+        zenz_feedback_store_.RecordAcceptedAsync(
             pending_zenz_feedback_.key,
             pending_zenz_feedback_.context_class,
             pending_zenz_feedback_.value);
@@ -6726,8 +6742,8 @@ void Session::SetPendingZenzFeedbackAccepted(
   // An explicit commit is authoritative positive evidence for A, independent
   // of whether C will add a Mozc history observation.
   if (record_feedback) {
-    pending_zenz_feedback_.feedback_acceptance_write_succeeded =
-        zenz_feedback_store_.RecordAccepted(
+    pending_zenz_feedback_.acceptance_write =
+        zenz_feedback_store_.RecordAcceptedAsync(
             pending_zenz_feedback_.key,
             pending_zenz_feedback_.context_class,
             pending_zenz_feedback_.value);
@@ -6790,7 +6806,7 @@ void Session::SetPendingZenzFeedbackComparison(
   pending_zenz_feedback_.final_committed_key.clear();
   pending_zenz_feedback_.reverse_learning_segments.clear();
   pending_zenz_feedback_.reverse_projected_learning_segments.clear();
-  pending_zenz_feedback_.feedback_acceptance_write_succeeded = false;
+  pending_zenz_feedback_.acceptance_write = {};
   pending_zenz_feedback_.mozc_history_learning_requested = false;
   pending_zenz_feedback_.mozc_history_learning_applied = false;
   pending_zenz_feedback_.mozc_history_revert_ids.clear();
@@ -6956,7 +6972,7 @@ void Session::ConfirmPendingZenzFeedback() {
       // but it is not an explicit Zenz commit. The normal conversion path has
       // already handled Mozc history learning, so update only the Zenz feedback
       // full-sequence observation here.
-      zenz_feedback_store_.RecordAccepted(
+      zenz_feedback_store_.RecordAcceptedAsync(
           pending_zenz_feedback_.key,
           pending_zenz_feedback_.context_class,
           pending_zenz_feedback_.value);
@@ -6970,7 +6986,7 @@ void Session::ConfirmPendingZenzFeedback() {
 
       // Mismatching feedback remains full-sequence scoped and must not create
       // segment-local negative evidence.
-      zenz_feedback_store_.RecordRejected(
+      zenz_feedback_store_.RecordRejectedAsync(
           pending_zenz_feedback_.key,
           pending_zenz_feedback_.context_class,
           pending_zenz_feedback_.value,
@@ -7009,8 +7025,8 @@ void Session::DiscardPendingZenzFeedback(absl::string_view reason) {
 
     // Only compensate an acceptance successfully appended by A. A failed
     // append must not subtract a previously accepted observation for this key.
-    // Incognito remains the exception: never write the TSV while active.
-    if (pending_zenz_feedback_.feedback_acceptance_write_succeeded &&
+    // Incognito remains the exception: never write feedback while active.
+    if (pending_zenz_feedback_.FeedbackAcceptanceWriteSucceeded() &&
         IsZenzPersistentPersonalizationContextAllowed(*context_)) {
       zenz_feedback_store_.RecordAcceptedRollback(
           pending_zenz_feedback_.key, pending_zenz_feedback_.context_class,
