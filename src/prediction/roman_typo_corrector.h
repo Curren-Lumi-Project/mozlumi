@@ -76,7 +76,8 @@ class RomanTypoCorrector {
       const ConversionRequest& request) const;
 
  private:
-  bool HasExactKey(absl::string_view key) const;
+  bool HasExactKey(absl::string_view key,
+                   const ConversionRequest& request) const;
   bool HasPredictiveKey(absl::string_view key,
                         const ConversionRequest& request) const;
   // Returns the smallest token cost of `key` (exact or predictive match).

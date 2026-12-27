@@ -173,8 +173,9 @@ bool RomanTypoCorrector::IsEnabled(const ConversionRequest& request) {
   return Util::CharsLen(request.key()) >= kMinKeyLength;
 }
 
-bool RomanTypoCorrector::HasExactKey(absl::string_view key) const {
-  return dictionary_.HasKey(key);
+bool RomanTypoCorrector::HasExactKey(
+    absl::string_view key, const ConversionRequest& request) const {
+  return dictionary_.HasKey(key, request.options());
 }
 
 bool RomanTypoCorrector::HasPredictiveKey(
@@ -223,7 +224,7 @@ std::vector<composer::TypeCorrectedQuery> RomanTypoCorrector::Correct(
     return {};
   }
   // The input is a valid word. Do not correct.
-  if (HasExactKey(original_key)) {
+  if (HasExactKey(original_key, request)) {
     return {};
   }
   // The input is a prefix of a common word; the user is probably still typing
@@ -293,7 +294,7 @@ std::vector<composer::TypeCorrectedQuery> RomanTypoCorrector::Correct(
         Util::CharsLen(key) < kMinKeyLength - 1 || !seen.insert(key).second) {
       return;
     }
-    if (HasExactKey(key)) {
+    if (HasExactKey(key, request)) {
       const int min_cost = GetMinCost(key, /*exact=*/true, request);
       accepted.push_back({std::move(key), candidate.cost,
                           candidate.cost + kFrequencyWeight * min_cost / 1000,

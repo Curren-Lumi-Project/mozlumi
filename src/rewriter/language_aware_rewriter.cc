@@ -102,8 +102,9 @@ int LanguageAwareRewriter::capability(const ConversionRequest& request) const {
 }
 
 namespace {
-bool IsRawQuery(const composer::ComposerData& composer,
+bool IsRawQuery(const ConversionRequest& request,
                 const DictionaryInterface* dictionary, int* rank) {
+  const auto& composer = request.composer();
   const std::string raw_text = composer.GetRawString();
 
   // Check if the length of text is less than or equal to three.
@@ -145,14 +146,14 @@ bool IsRawQuery(const composer::ComposerData& composer,
   // If the composition is storead as a key in the dictionary like
   // "はな" (hana), "たけ" (take), the query is not handled as a raw query.
   // It is a little conservative, but a safer way.
-  if (dictionary->HasKey(key)) {
+  if (dictionary->HasKey(key, request.options())) {
     return false;
   }
 
   // If the input text is stored in the dictionary, it is perhaps a raw query.
   // For example, the input characters of "れもヴぇ" (remove) is in the
   // dictionary, so it is treated as a raw text.
-  if (dictionary->HasValue(raw_text)) {
+  if (dictionary->HasValue(raw_text, request.options())) {
     *rank = 2;
     return true;
   }
@@ -192,7 +193,7 @@ bool LanguageAwareRewriter::FillRawText(const ConversionRequest& request,
   }
 
   int rank = 0;
-  if (!IsRawQuery(request.composer(), dictionary_, &rank)) {
+  if (!IsRawQuery(request, dictionary_, &rank)) {
     return false;
   }
 

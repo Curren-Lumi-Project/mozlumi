@@ -136,6 +136,16 @@ class DictionaryInterface {
   // Returns true if the dictionary has an entry for the given value.
   virtual bool HasValue(absl::string_view value) const { return false; }
 
+  // Dictionaries without optional packs keep their existing lookup behavior.
+  virtual bool HasKey(absl::string_view key,
+                      const ConversionOptions& options) const {
+    return HasKey(key);
+  }
+  virtual bool HasValue(absl::string_view value,
+                        const ConversionOptions& options) const {
+    return HasValue(value);
+  }
+
   // Looks up values whose keys start from the key.
   // (e.g. key = "abc" -> {"abc": "ABC", "abcd": "ABCD"})
   virtual void LookupPredictive(absl::string_view key,

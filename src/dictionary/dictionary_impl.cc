@@ -85,6 +85,24 @@ bool DictionaryImpl::HasValue(absl::string_view value) const {
   });
 }
 
+bool DictionaryImpl::HasKey(absl::string_view key,
+                            const ConversionOptions& options) const {
+  return HasKey(key) ||
+         (options.enabled_dictionary_packs != 0 &&
+          absl::c_any_of(packs_, [&](const Pack& pack) {
+            return pack.Enabled(options) && pack.dictionary->HasKey(key);
+          }));
+}
+
+bool DictionaryImpl::HasValue(absl::string_view value,
+                              const ConversionOptions& options) const {
+  return HasValue(value) ||
+         (options.enabled_dictionary_packs != 0 &&
+          absl::c_any_of(packs_, [&](const Pack& pack) {
+            return pack.Enabled(options) && pack.dictionary->HasValue(value);
+          }));
+}
+
 namespace {
 
 class CallbackWithFilter : public DictionaryInterface::Callback {

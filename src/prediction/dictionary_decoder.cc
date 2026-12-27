@@ -378,7 +378,7 @@ void DictionaryDecoder::CheckBigramResult(
   // ありがとうございました is not in the dictionary, but
   // ありがとう御座いました is in the dictionary.
   if (ctype == Util::HIRAGANA) {
-    if (!dictionary_.HasKey(key)) {
+    if (!dictionary_.HasKey(key, request.options())) {
       result->removed = true;
       MOZC_WORD_LOG(*result, "Removed. No keys are found.");
       return;

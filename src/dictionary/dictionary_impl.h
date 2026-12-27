@@ -74,6 +74,10 @@ class DictionaryImpl : public DictionaryInterface {
 
   bool HasKey(absl::string_view key) const override;
   bool HasValue(absl::string_view value) const override;
+  bool HasKey(absl::string_view key,
+              const ConversionOptions& options) const override;
+  bool HasValue(absl::string_view value,
+                const ConversionOptions& options) const override;
 
   void LookupPredictive(absl::string_view key,
                         Callback* callback) const override;

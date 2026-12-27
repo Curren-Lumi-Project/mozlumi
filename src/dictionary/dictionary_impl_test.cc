@@ -216,6 +216,35 @@ class DictionaryImplTest : public ::testing::Test {
   config::Config config_;
 };
 
+TEST_F(DictionaryImplTest, PackKeyAndLatinValueFollowOptions) {
+  class PackOnly final : public DictionaryInterface {
+   public:
+    bool HasKey(absl::string_view key) const override {
+      return key == "ぱっくえいじけんさ";
+    }
+    bool HasValue(absl::string_view value) const override {
+      return value == "ExamplePackWord";
+    }
+  };
+
+  std::vector<DictionaryImpl::Pack> packs;
+  packs.push_back({4, std::make_unique<PackOnly>()});
+  auto data = CreateDictionaryData(std::move(packs));
+  const DictionaryInterface& dict = *data->dictionary;
+  constexpr absl::string_view kKey = "ぱっくえいじけんさ";
+  constexpr absl::string_view kValue = "ExamplePackWord";
+  constexpr uint64_t kPack = uint64_t{1} << 4;
+  for (uint64_t mask : {uint64_t{0}, kPack, kPack << 1}) {
+    config_.set_enabled_dictionary_packs(mask);
+    const auto request = ConvReq(config_);
+    const bool enabled = (mask & kPack) != 0;
+    EXPECT_EQ(dict.HasKey(kKey, request.options()), enabled);
+    EXPECT_EQ(dict.HasValue(kValue, request.options()), enabled);
+    EXPECT_FALSE(dict.HasKey(kKey));
+    EXPECT_FALSE(dict.HasValue(kValue));
+  }
+}
+
 TEST_F(DictionaryImplTest, IndependentPacksAndIncognito) {
   class OneWord final : public DictionaryInterface {
    public:
