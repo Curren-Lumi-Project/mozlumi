@@ -1,0 +1,592 @@
+// Copyright 2026 Curren Lumi Project.
+// Licensed under the same terms as Mozc.
+#include "gui/config_dialog/settings_layout.h"
+
+#include <algorithm>
+#include <initializer_list>
+
+#include <QApplication>
+#include <QDialogButtonBox>
+#include <QEvent>
+#include <QFrame>
+#include <QGridLayout>
+#include <QLabel>
+#include <QListWidget>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPalette>
+#include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSignalBlocker>
+#include <QStackedWidget>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include "gui/config_dialog/toggle_switch.h"
+#include "gui/config_dialog/ui_config_dialog.h"
+
+namespace mozc::gui {
+namespace {
+QString Text(const char* en, const char* ja) {
+  const QString existing = QCoreApplication::translate("ConfigDialog", en);
+  if (existing != QString::fromUtf8(en)) return existing;
+  return QString::fromUtf8(QLocale().language() == QLocale::Japanese ? ja : en);
+}
+
+QIcon CategoryIcon(const QString& id, const QColor& ink) {
+  QPixmap pix(48, 48);
+  pix.fill(Qt::transparent);
+  QPainter p(&pix);
+  p.setRenderHint(QPainter::Antialiasing);
+  p.scale(2, 2);
+  p.setPen(QPen(ink, 1.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  if (id == "typing") {
+    p.drawLine(12, 20, 21, 20);
+    p.drawPolygon(QPolygonF{{3, 20}, {4, 15}, {17, 2}, {21, 6}, {8, 19}});
+    p.drawLine(14, 5, 18, 9);
+  } else if (id == "ai") {
+    p.drawPolygon(QPolygonF{{12, 1}, {15, 9}, {22, 12}, {15, 15}, {12, 23},
+                            {9, 15}, {2, 12}, {9, 9}});
+  } else if (id == "input") {
+    p.drawRoundedRect(QRectF(2, 5, 20, 14), 2, 2);
+    for (int x : {6, 10, 14, 18}) p.drawPoint(x, 10);
+    p.drawLine(8, 15, 16, 15);
+  } else if (id == "prediction") {
+    p.drawArc(QRectF(3, 3, 18, 18), 155*16, 315*16);
+    p.drawPolyline(QPolygonF{{3, 4}, {3, 9}, {8, 9}});
+    p.drawPolyline(QPolygonF{{12, 7}, {12, 12}, {16, 14}});
+  } else if (id == "dictionary") {
+    p.drawRoundedRect(QRectF(4, 3, 16, 18), 2, 2);
+    p.drawLine(5, 16, 20, 16);
+    p.drawLine(8, 3, 8, 16);
+  } else if (id == "keys") {
+    for (int i : {8,16}) {
+      p.drawLine(i, 5, i, 19);
+      p.drawLine(5, i, 19, i);
+    }
+    for (int i : {5,19}) for (int j : {5,19}) p.drawEllipse(QPoint(i,j), 3, 3);
+  } else if (id == "appearance") {
+    QPainterPath eye;
+    eye.moveTo(1, 12);
+    eye.cubicTo(7, 3, 17, 3, 23, 12);
+    eye.cubicTo(17, 21, 7, 21, 1, 12);
+    p.drawPath(eye);
+    p.drawEllipse(QPoint(12,12), 3, 3);
+  } else if (id == "other") {
+    for (int i : {5,12,19}) p.drawPoint(i,12);
+  } else {
+    p.drawEllipse(QPoint(12,12), 9, 9);
+    p.drawPoint(12,8);
+    p.drawLine(12,12,12,16);
+  }
+  p.end();
+  return QIcon(pix);
+}
+
+QVBoxLayout* Card(QVBoxLayout* page) {
+  auto* box = new QFrame;
+  box->setObjectName("settingsCard");
+  auto* layout = new QVBoxLayout(box);
+  layout->setContentsMargins(1,1,1,1);
+  layout->setSpacing(0);
+  page->addWidget(box);
+  return layout;
+}
+
+void Divider(QVBoxLayout* parent) {
+  if (parent->count() == 0) return;
+  auto* rule = new QFrame;
+  rule->setObjectName("settingsRule");
+  rule->setFixedHeight(1);
+  parent->addWidget(rule);
+}
+
+QLabel* Label(const QString& text, const char* role) {
+  auto* label = new QLabel(text);
+  label->setTextFormat(Qt::PlainText);
+  label->setObjectName(role);
+  label->setWordWrap(true);
+  label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  label->setContentsMargins(0, 0, 0, 2);
+  return label;
+}
+
+class SwitchTitle final : public QLabel {
+ public:
+  SwitchTitle(const QString& title, QCheckBox* box)
+      : QLabel(title), box_(box) {
+    setObjectName("settingTitle");
+    setWordWrap(true);
+    setCursor(Qt::PointingHandCursor);
+    setContentsMargins(0, 0, 0, 2);
+    box->setAccessibleName(title);
+    box->setText(title);
+    setBuddy(box);
+  }
+
+ protected:
+  void mouseReleaseEvent(QMouseEvent* e) override {
+    if (e->button() == Qt::LeftButton && rect().contains(e->pos())) box_->click();
+  }
+
+ private:
+  QCheckBox* box_;
+};
+
+QLabel* Row(QVBoxLayout* card, const QString& name,
+            std::initializer_list<QWidget*> controls, const QString& hint = {}) {
+  Divider(card);
+  auto* row = new QHBoxLayout;
+  row->setContentsMargins(16, 11, 16, 11);
+  row->setSpacing(12);
+  auto* text = new QVBoxLayout;
+  text->setSpacing(2);
+  auto* last = *(controls.end()-1);
+  auto* toggle = qobject_cast<QCheckBox*>(last);
+  QLabel* title = toggle ? new SwitchTitle(name, toggle) : Label(name, "settingTitle");
+  text->addWidget(title);
+  auto* desc = Label(hint, "settingNote");
+  if (hint.isEmpty()) desc->hide();
+  text->addWidget(desc);
+  row->addLayout(text, 1);
+  for (auto* widget : controls) {
+    if (widget->accessibleName().isEmpty()) widget->setAccessibleName(name);
+    row->addWidget(widget, 0, Qt::AlignVCenter);
+  }
+  card->addLayout(row);
+  return desc;
+}
+
+QVBoxLayout* Fold(QVBoxLayout* card, const char* name, const QString& title) {
+  Divider(card);
+  auto* button = new QToolButton;
+  button->setObjectName(name);
+  button->setProperty("disclosure", true);
+  button->setCheckable(true);
+  button->setArrowType(Qt::RightArrow);
+  button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  button->setText(title);
+  button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  button->setFixedHeight(44);
+  button->setCursor(Qt::PointingHandCursor);
+  card->addWidget(button);
+  auto* body = new QWidget;
+  auto* content = new QVBoxLayout(body);
+  content->setContentsMargins(16, 4, 16, 15);
+  content->setSpacing(10);
+  body->hide();
+  card->addWidget(body);
+  QObject::connect(button, &QToolButton::toggled, body, [=](bool open) {
+    button->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+    body->setVisible(open);
+  });
+  return content;
+}
+
+void Combo(QComboBox* combo, int width = 190) {
+  combo->setMinimumContentsLength(0);
+  combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  combo->setFixedWidth(width);
+  combo->setFixedHeight(32);
+}
+
+void EditCharacterForms(QDialog* parent, CharacterFormEditor* table) {
+  config::Config old;
+  table->Save(&old);
+  auto* home = table->parentWidget();
+  QDialog dialog(parent);
+  dialog.setWindowTitle(Text("Character forms", "全角・半角"));
+  auto* layout = new QVBoxLayout(&dialog);
+  layout->addWidget(table);
+  table->show();
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  layout->addWidget(buttons);
+  dialog.resize(590, 450);
+  if (dialog.exec() != QDialog::Accepted) table->Load(old);
+  table->setParent(home);
+  table->hide();
+}
+}  // namespace
+
+SettingsLayout::SettingsLayout(QDialog* dialog, Ui::ConfigDialog& ui)
+    : QObject(dialog), dialog_(dialog), ui_(ui),
+      nav_(new QListWidget(dialog)), stack_(new QStackedWidget(dialog)) {
+  // Keep the backing widgets of composite settings and platform-specific
+  // fields in the form. The visible controls move into their own pages.
+  ui_.settingsStorage->hide();
+  ui_.centralLayout->setContentsMargins(0, 0, 0, 0);
+  ui_.centralLayout->setSpacing(0);
+  ui_.configDialogTabLayout->setContentsMargins(0,0,0,0);
+  auto* main = new QHBoxLayout;
+  main->setSpacing(0);
+  nav_->setObjectName("settingsCategories");
+  nav_->setFixedWidth(188);
+  nav_->setIconSize(QSize(18,18));
+  nav_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  nav_->setSelectionMode(QAbstractItemView::SingleSelection);
+  nav_->setAccessibleName(Text("Categories", "分類"));
+  stack_->setObjectName("settingsPages");
+  main->addWidget(nav_);
+  main->addWidget(stack_, 1);
+  ui_.configDialogTabLayout->addLayout(main, 1);
+  auto* footer = new QFrame(dialog);
+  footer->setObjectName("settingsFooter");
+  ui_.centralLayout->removeItem(ui_.footerLayout);
+  footer->setLayout(ui_.footerLayout);
+  ui_.footerLayout->setContentsMargins(24,12,24,12);
+  ui_.footerLayout->setSpacing(10);
+  ui_.centralLayout->addWidget(footer);
+  ui_.centralLayout->setStretch(0,1);
+  auto* ok = ui_.configDialogButtonBox->button(QDialogButtonBox::Ok);
+  ok->setObjectName("settingsOk");
+  ok->setText("OK");
+  ok->setDefault(true);
+  ui_.resetToDefaultsButton->setMinimumWidth(0);
+  ui_.resetToDefaultsButton->setText(Text("Reset to defaults", "初期設定に戻す"));
+  Typing();
+  AI();
+  Input();
+  Prediction();
+  Dictionaries();
+  Keys();
+  ui_.inputAppearanceTabLayout->setContentsMargins(10, 8, 10, 8);
+  ui_.inputAppearanceScrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  AddPage("appearance", Text("Appearance", "見た目"), ui_.inputAppearanceTab);
+  Other();
+  About();
+  connect(nav_, &QListWidget::currentRowChanged, stack_, &QStackedWidget::setCurrentIndex);
+  nav_->setCurrentRow(0);
+  nav_->setFocus();
+  ApplyTheme();
+  qApp->installEventFilter(this);
+  dialog->setMinimumSize(710, 470);
+  const auto room = dialog->screen()->availableGeometry().size() - QSize(16, 36);
+  dialog->resize(QSize(900, 700).boundedTo(room));
+}
+
+void SettingsLayout::OpenAbout() { nav_->setCurrentRow(nav_->count() - 1); }
+
+void SettingsLayout::AddPage(const char* id, const QString& title, QWidget* page) {
+  auto* item = new QListWidgetItem(title, nav_);
+  item->setData(Qt::UserRole, QString::fromLatin1(id));
+  item->setSizeHint(QSize(165, 38));
+  page->setAccessibleName(title);
+  stack_->addWidget(page);
+}
+
+QVBoxLayout* SettingsLayout::Page(const char* id, const QString& title) {
+  auto* area = new QScrollArea;
+  area->setObjectName(QString::fromLatin1(id) + "Page");
+  area->setFrameShape(QFrame::NoFrame);
+  area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  area->setWidgetResizable(true);
+  area->setAutoFillBackground(false);
+  auto* content = new QWidget;
+  content->setObjectName("settingsContent");
+  auto* layout = new QVBoxLayout(content);
+  layout->setContentsMargins(24,20,24,20);
+  layout->setSpacing(14);
+  layout->setAlignment(Qt::AlignTop);
+  layout->addWidget(Label(title, "settingsHeading"));
+  area->setWidget(content);
+  AddPage(id, title, area);
+  return layout;
+}
+
+QWidget* SettingsLayout::Control(const char* name) const {
+  auto* control = dialog_->findChild<QWidget*>(QString::fromLatin1(name));
+  Q_ASSERT(control);
+  return control;
+}
+
+void SettingsLayout::Typing() {
+  auto* page = Page("typing", Text("Typing errors", "打ち間違い"));
+  auto* card = Card(page);
+  Row(card, Text("Correct romaji typing errors", "ローマ字の打ち間違いを補正する"),
+      {ui_.typingCorrectionCheckBox},
+      Text("Add corrected candidates for romaji input.",
+           "ローマ字入力だけで使います。直した言葉は、候補に加えて出します。"));
+  auto* strength = qobject_cast<QComboBox*>(Control("typoCorrectionStrengthComboBox"));
+  Combo(strength, 110);
+  strength->setItemText(0, Text("Weak", "控えめ"));
+  strength->setItemText(1, Text("Normal", "標準"));
+  strength->setItemText(2, Text("Strong", "強め"));
+  Row(card, Text("Correction strength", "補正の強さ"), {strength},
+      Text("Stronger correction offers more alternatives, even for correctly typed words.",
+           "強めにすると直した候補が増えますが、正しく打った文にも出やすくなります。"));
+  auto* learning = Control("typoLearningCheckBox");
+  Row(card, Text("Learn from typing and corrections", "打ち癖と打ち直しを覚える"),
+      {learning}, Text("Remember frequent corrections and retyped words for future input.",
+                       "よく選ぶ直し方や、打ち直した言葉を覚えて、次から使います。"));
+  auto* fold = Fold(Card(page), "typoDetails", Text("When to offer corrections", "直した候補を出す場面"));
+  auto option = [&](const char* name, const QString& title) {
+    auto* box = qobject_cast<QCheckBox*>(Control(name));
+    box->setText(title);
+    fold->addWidget(box);
+  };
+  option("typoSuggestionCheckBox", Text("Suggestions while typing", "入力中の予測の候補"));
+  option("typoConversionCheckBox", Text("Conversion candidates (Space)", "変換（Space）の候補"));
+  option("typoEnterCheckBox", Text("Correct trailing romaji on Enter", "Enter を押したとき最後に残ったローマ字を直す候補"));
+  for (QWidget* w : {learning, fold->parentWidget()}) {
+    w->setEnabled(ui_.typingCorrectionCheckBox->isChecked());
+    connect(ui_.typingCorrectionCheckBox, &QCheckBox::toggled, w, &QWidget::setEnabled);
+  }
+}
+
+void SettingsLayout::AI() {
+  auto* page = Page("ai", Text("AI conversion", "AI変換"));
+  auto* card = Card(page);
+  Row(card, Text("Use AI conversion", "AI変換を使う"), {ui_.aiConversionCheckBox},
+      ui_.aiConversionCheckBox->isEnabled()
+          ? Text("Add AI candidates. AI runs entirely on this computer.",
+                 "変換候補に AI の候補を追加します。AI はパソコンの中だけで動きます。")
+          : Text("This CPU does not support AI.", "この PC の CPU では AI を使えません"));
+  card->addWidget(Control("aiCandidateFirstCheckBox"));
+  card->addWidget(Control("aiCandidateAutoFirstCheckBox"));
+  card->addWidget(Control("aiAutoFirstStrengthComboBox"));
+  auto* enter = qobject_cast<QComboBox*>(Control("enterCommitCandidateComboBox"));
+  Combo(enter, 238);
+  enter->setItemText(0, Text("Wait for AI", "AI の判定を待って確定"));
+  enter->setItemText(1, Text("Use the displayed candidate", "見えていた候補で確定"));
+  auto* note = Row(card, Text("Commit on Enter", "Enter で確定する候補"), {enter});
+  auto explain = [note](int mode) {
+    note->setText(mode == 0
+        ? Text("Wait up to 0.3 seconds for AI before committing.",
+               "すぐに確定したときも、AI の答えを最大 0.3 秒待ちます。")
+        : Text("For 0.3 seconds after AI changes the first candidate, Enter keeps the previous one.",
+               "AI で 1 番目が入れ替わってから 0.3 秒以内は前の候補で確定します。"));
+    note->show();
+  };
+  explain(enter->currentIndex());
+  connect(enter, &QComboBox::currentIndexChanged, note, explain);
+#ifdef __APPLE__
+  Row(card, Text("Use text committed in other apps", "別のアプリで確定した文も使う"),
+      {Control("zenzContextAcrossAppsCheckBox")},
+      Text("Keep recent context in memory only. Forget it after five minutes of inactivity.",
+           "直前の文の流れに合わせます。文はメモリの中だけに置き、5 分で忘れます。"));
+#endif
+  ui_.editZenzFeedbackButton->setText(Text("Manage...", "管理..."));
+  card->addWidget(ui_.editZenzFeedbackButton);
+  auto* details = Fold(Card(page), "aiDetails", Text("Advanced settings", "詳しい設定"));
+  auto field = [&](const QString& name, QWidget* w) {
+    auto* line = new QHBoxLayout;
+    auto* title = Label(name, "settingTitle");
+    title->setBuddy(w);
+    w->setAccessibleName(name);
+    line->addWidget(title);
+    line->addWidget(w, qobject_cast<QLineEdit*>(w) ? 2 : 0);
+    details->addLayout(line);
+  };
+  field(Text("Profile", "プロファイル"), ui_.zenzLiveCorrectionProfileLineEdit);
+  field(Text("Topic", "トピック"), ui_.zenzLiveCorrectionTopicLineEdit);
+  field(Text("Style", "スタイル"), ui_.zenzLiveCorrectionStyleLineEdit);
+  field(Text("Settings", "設定"), ui_.zenzLiveCorrectionSettingsLineEdit);
+  auto option = [details](QCheckBox* box, const QString& name) {
+    box->setText(name);
+    details->addWidget(box);
+  };
+  option(ui_.zenzLiveCorrectionRightContextCheckBox, Text("Use following text", "右文脈を使う"));
+  field(Text("Following characters", "右文脈の長さ"), ui_.zenzLiveCorrectionRightContextLengthSpinBox);
+  option(ui_.zenzSuppressEmojiChangesCheckBox, Text("Suppress emoji conversion", "絵文字変換を抑制する"));
+  option(ui_.zenzStrictReadingPreservationCheckBox, Text("Strict reading preservation (experimental)", "厳密な読み保持（実験的）"));
+  option(ui_.zenzFeedbackRecordingCheckBox, Text("Record accepted and rejected AI candidates", "AI 補正の採用・却下を記録する"));
+  option(ui_.zenzFeedbackReuseCheckBox, Text("Use recorded feedback automatically", "記録したフィードバックを変換に自動利用する"));
+  option(ui_.zenzMozcHistoryLearningCheckBox, Text("Add accepted AI corrections to conversion history", "確定した AI 補正を通常の変換履歴に追加学習する"));
+  option(ui_.zenzFeedbackAutoBlockCheckBox, Text("Automatically block rejected corrections", "却下した AI 補正を自動ブロックする"));
+  field(Text("Minimum rejections", "最低拒否回数"), ui_.zenzFeedbackAutoBlockRejectThresholdSpinBox);
+  field(Text("Minimum rejection rate", "最低拒否割合"), ui_.zenzFeedbackAutoBlockMinimumRejectPercentageSpinBox);
+  option(ui_.zenzFeedbackMinKeyLengthCheckBox, Text("Skip automatic feedback for short readings", "短い読みではフィードバックを自動で使わない"));
+  field(Text("Minimum length", "自動利用する読みの長さ"), ui_.zenzFeedbackMinKeyLengthSpinBox);
+}
+
+void SettingsLayout::Input() {
+  auto* page = Page("input", Text("Input", "入力"));
+  auto* card = Card(page);
+  Combo(ui_.inputModeComboBox);
+  Row(card, Text("Input method", "入力方式"), {ui_.inputModeComboBox});
+  Combo(ui_.punctuationsSettingComboBox, 96);
+  Combo(ui_.symbolsSettingComboBox, 96);
+  Row(card, Text("Punctuation and symbols", "句読点・記号"),
+      {ui_.punctuationsSettingComboBox, ui_.symbolsSettingComboBox});
+  card->addWidget(ui_.useAutoConversion);
+  card->addWidget(ui_.useDirectCommit);
+  auto* marks = new QGridLayout;
+  int i = 0;
+  for (auto* box : {ui_.kutenCheckBox, ui_.toutenCheckBox, ui_.questionMarkCheckBox,
+                    ui_.exclamationMarkCheckBox, ui_.directCommitKutenCheckBox,
+                    ui_.directCommitToutenCheckBox, ui_.directCommitQuestionMarkCheckBox,
+                    ui_.directCommitExclamationMarkCheckBox, ui_.directCommitOpenParenthesisCheckBox,
+                    ui_.directCommitCloseParenthesisCheckBox, ui_.directCommitOpenBracketCheckBox,
+                    ui_.directCommitCloseBracketCheckBox, ui_.directCommitMiddleDotCheckBox}) {
+    marks->addWidget(box, i / 5, i % 5);
+    ++i;
+  }
+  card->addLayout(marks);
+  card = Card(page);
+  Combo(ui_.spaceCharacterFormComboBox, 215);
+  Row(card, Text("Space", "スペースの入力"), {ui_.spaceCharacterFormComboBox});
+  Combo(ui_.numpadCharacterFormComboBox, 215);
+  Row(card, Text("Numeric keypad", "テンキーからの入力"), {ui_.numpadCharacterFormComboBox});
+#ifdef __APPLE__
+  Combo(ui_.yenSignComboBox, 215);
+  Row(card, Text("Yen key", "¥キーで入力する文字"), {ui_.yenSignComboBox});
+#endif
+  auto* edit = new QPushButton(Text("Edit...", "編集..."));
+  edit->setObjectName("editCharacterForms");
+  Row(card, Text("Character width", "全角・半角"), {edit});
+  connect(edit, &QPushButton::clicked, this, [this] {
+    EditCharacterForms(dialog_, ui_.characterFormEditor);
+  });
+  card = Card(page);
+  Combo(ui_.shiftKeyModeSwitchComboBox, 215);
+  Row(card, Text("Switch input with Shift", "シフトキーでの入力切替"), {ui_.shiftKeyModeSwitchComboBox});
+  Row(card, Text("Automatic alphanumeric mode", "自動英数変換"), {ui_.autoSwitchCompositionMode});
+#ifdef __APPLE__
+  Row(card, Text("Always use the Japanese layout for Japanese input", "日本語入力では常に日本語キー配列を使う"), {ui_.useJapaneseLayout});
+#endif
+}
+
+void SettingsLayout::Prediction() {
+  auto* page = Page("prediction", Text("Prediction & learning", "予測と学習"));
+  auto* card = Card(page);
+  card->addWidget(ui_.presentationModeCheckBox);
+  Row(card, Text("Maximum suggestions", "予測の最大数"), {ui_.suggestionsSizeSpinBox});
+  auto* details = Fold(card, "suggestionDetails", Text("Suggestion sources", "予測のもと"));
+  for (auto* box : {ui_.historySuggestCheckBox, ui_.dictionarySuggestCheckBox,
+                    ui_.realtimeConversionCheckBox}) details->addWidget(box);
+  card = Card(page);
+  Combo(ui_.historyLearningLevelComboBox, 228);
+  Row(card, Text("Conversion history", "変換の学習"), {ui_.historyLearningLevelComboBox});
+  card->addWidget(ui_.clearUserHistoryButton);
+  card->addWidget(ui_.clearUserPredictionButton);
+  card->addWidget(ui_.clearUnusedUserPredictionButton);
+  Row(Card(page), Text("Incognito mode", "シークレットモード"), {ui_.incognitoModeCheckBox},
+      ui_.incognitoModeMessage->text());
+}
+
+void SettingsLayout::Dictionaries() {
+  auto* page = Page("dictionary", Text("Dictionaries", "辞書"));
+  ui_.editUserDictionaryButton->setText(Text("Edit...", "編集..."));
+  Row(Card(page), Text("User dictionary", "ユーザー辞書"), {ui_.editUserDictionaryButton});
+  if (auto* packs = dialog_->findChild<QWidget*>("dictionaryPacksGroup")) {
+    auto* card = Card(page);
+    auto* title = Label(Text("Additional dictionaries", "追加辞書"), "settingTitle");
+    title->setContentsMargins(16,12,16,0);
+    card->addWidget(title);
+    card->addWidget(packs);
+  }
+  auto* card = Card(page);
+  Row(card, Text("Homonym dictionary", "同音異義語辞書"), {ui_.localUsageDictionaryCheckBox});
+  auto* details = Fold(card, "conversionDetails", Text("Special conversions", "特殊変換"));
+  auto* grid = new QGridLayout;
+  int i = 0;
+  for (auto* box : {ui_.singleKanjiConversionCheckBox, ui_.symbolConversionCheckBox,
+                    ui_.emoticonConversionCheckBox, ui_.t13nConversionCheckBox,
+                    ui_.zipcodeConversionCheckBox, ui_.spellingCorrectionCheckBox,
+                    ui_.calculatorCheckBox, ui_.numberConversionCheckBox,
+                    ui_.dateConversionCheckBox, ui_.emojiConversionCheckBox}) {
+    grid->addWidget(box, i / 2, i % 2);
+    ++i;
+  }
+  details->addLayout(grid);
+}
+
+void SettingsLayout::Keys() {
+  auto* page = Page("keys", Text("Keys", "キー操作"));
+  auto* card = Card(page);
+  ui_.editKeymapButton->setText(Text("Edit...", "編集..."));
+  ui_.editRomanTableButton->setText(Text("Edit...", "編集..."));
+  Combo(ui_.keymapSettingComboBox, 164);
+  Row(card, Text("Keymap", "キー設定"), {ui_.keymapSettingComboBox, ui_.editKeymapButton});
+  Row(card, Text("Romaji table", "ローマ字テーブル"), {ui_.editRomanTableButton});
+  card = Card(page);
+  Row(card, Text("Open the candidate window on first conversion", "最初の変換で候補ウィンドウを開く"), {ui_.showCandidateWindowOnInitialConversionCheckBox});
+  Combo(ui_.selectionShortcutModeComboBox, 178);
+  Row(card, Text("Select candidates with keys", "キーで候補を選ぶ"), {ui_.selectionShortcutModeComboBox});
+  Row(card, Text("Use numbers only after moving the selection", "候補を動かしたあとだけ数字で選ぶ"), {ui_.candidateShortcutOnlyAfterMoveCheckBox});
+  Row(card, Text("Ignore numeric keypad for selection", "テンキーの数字では選ばない"), {ui_.ignoreNumpadCandidateShortcutCheckBox});
+}
+
+void SettingsLayout::Other() {
+#if defined(__APPLE__) || defined(_WIN32) || !defined(NDEBUG)
+  auto* page = Page("other", Text("Other", "その他"));
+#ifdef __APPLE__
+  auto* card = Card(page);
+  Row(card, Text("Launch at login", "ログイン時の起動"), {ui_.startupCheckBox});
+  Row(card, Text("Debug mode", "デバッグモード"), {Control("mozlumiDebugLogCheckBox")},
+      Text("Record diagnostic information on this Mac. Typed text is not recorded.",
+           "不具合を調べるための記録をこの Mac に残します。入力した文字そのものは記録しません。"));
+#elif defined(_WIN32)
+  Card(page)->addWidget(ui_.miscDefaultIMEWidget);
+  Card(page)->addWidget(ui_.miscAdministrationWidget);
+#endif
+#ifndef NDEBUG
+  Combo(ui_.verboseLevelComboBox, 135);
+  Row(Card(page), Text("Log level", "ログレベル"), {ui_.verboseLevelComboBox});
+#endif
+#endif
+}
+
+void SettingsLayout::About() {
+  auto* page = Page("about", Text("About Mozlumi", "もずるみについて"));
+  Row(Card(page), Text("Check for updates once a day", "アップデートを 1 日 1 回確認する"),
+      {ui_.updateCheckCheckBox});
+}
+
+void SettingsLayout::Refresh() {}
+
+bool SettingsLayout::eventFilter(QObject* source, QEvent* event) {
+  if (event->type() == QEvent::ApplicationPaletteChange &&
+      (QApplication::palette().color(QPalette::Window).lightness() < 128) != dark_) {
+    ApplyTheme();
+  }
+  return QObject::eventFilter(source, event);
+}
+
+void SettingsLayout::ApplyTheme() {
+  dark_ = QApplication::palette().color(QPalette::Window).lightness() < 128;
+  const auto c = [this](const char* light, const char* dark) {
+    return QString::fromLatin1(dark_ ? dark : light);
+  };
+  for (int i = 0; i < nav_->count(); ++i) {
+    auto* item = nav_->item(i);
+    item->setIcon(CategoryIcon(item->data(Qt::UserRole).toString(), QColor(c("#6b655e", "#b5aea6"))));
+  }
+  dialog_->setStyleSheet(QStringLiteral(R"(
+    QDialog#ConfigDialog, #settingsPages, #settingsContent {background:%1;}
+    #settingsCategories {background:%2; border:0; border-right:1px solid %3;
+        padding:14px 9px; font-size:14px; color:%4; outline:0;}
+    #settingsCategories::item {padding-left:8px; border-radius:8px; margin-bottom:2px;}
+    #settingsCategories::item:selected {background:%6; color:%4; font-weight:bold;}
+    #settingsFooter {background:%2; border-top:1px solid %3;}
+    #settingsCard {background:%7; border:1px solid %8; border-radius:10px;}
+    #settingsRule {background:%3; border:none;}
+    #settingsContent QLabel, #settingsContent QCheckBox {font-size:14px; color:%4;}
+    #settingsContent #settingsHeading {font-size:20px; font-weight:bold;}
+    #settingsContent #settingNote {font-size:12px; color:%5;}
+    #settingsContent QToolButton {text-align:left; padding-left:12px; background:transparent;
+        border:1px solid transparent; color:%4; font-size:14px;}
+    #settingsContent QPushButton, #settingsFooter QPushButton,
+    #settingsContent QComboBox, #settingsContent QLineEdit, #settingsContent QSpinBox {
+        background:%9; border:1px solid %10; border-radius:7px; color:%4; font-size:13px;
+        padding:3px 8px; min-height:22px;}
+    #settingsContent QPushButton, #settingsFooter QPushButton {min-width:64px; padding:4px 12px;}
+    #settingsFooter #settingsOk {background:%11; color:white; font-weight:bold; border-color:%11;}
+    #settingsContent QPushButton:hover, #settingsFooter QPushButton:hover,
+    #settingsContent QToolButton:hover {background:%6; color:%4;}
+    #settingsContent QWidget:disabled, #settingsFooter QPushButton:disabled {color:%5;}
+    #settingsContent QPushButton:focus, #settingsContent QComboBox:focus,
+    #settingsContent QLineEdit:focus, #settingsContent QToolButton:focus,
+    #settingsContent QSpinBox:focus, #settingsFooter QPushButton:focus {border:1px solid %11;}
+  )").arg(c("#f7f5f3","#1f1d1b"),c("#efece8","#272422"),c("#dcd7d0","#3a3633"),
+          c("#24211e","#f2eee9"),c("#66615b","#b5aea6"),c("#fbdcab","#5c3b0c"),
+          c("#ffffff","#2b2826"),c("#e2dfda","#3d3936"),c("#ffffff","#3a3633"))
+     .arg(c("#c9c4bd","#565049"), c("#a85500","#c26500")));
+}
+
+}  // namespace mozc::gui

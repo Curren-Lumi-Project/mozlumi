@@ -65,10 +65,7 @@
       <number>0</number>
      </property>
      <item>
-      <widget class="QTabWidget" name="configDialogTabWidget">
-       <property name="currentIndex">
-        <number>0</number>
-       </property>
+      <widget class="QWidget" name="settingsStorage">
        <property name="sizePolicy">
         <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
          <horstretch>10</horstretch>
@@ -76,9 +73,6 @@
         </sizepolicy>
        </property>
        <widget class="QWidget" name="basicTab">
-        <attribute name="title">
-         <string>General</string>
-        </attribute>
         <layout class="QVBoxLayout" name="basicTabLayout">
          <property name="spacing">
           <number>0</number>
@@ -227,7 +221,7 @@
              </widget>
             </item>
             <item row="8" column="1">
-             <widget class="QCheckBox" name="candidateShortcutOnlyAfterMoveCheckBox">
+             <widget class="mozc::gui::ToggleSwitch" name="candidateShortcutOnlyAfterMoveCheckBox">
               <property name="toolTip">
                <string>変換してすぐ（候補を動かす前）に打った数字は、候補の選択に使わず、数字として入力します（変換した文字で確定してから入力）。Space や矢印キーで候補を動かしたあとは、数字で候補を選べます。Enter で出る補正の候補は、すぐに数字で選べます。</string>
               </property>
@@ -237,7 +231,7 @@
              </widget>
             </item>
             <item row="7" column="1">
-             <widget class="QCheckBox" name="ignoreNumpadCandidateShortcutCheckBox">
+             <widget class="mozc::gui::ToggleSwitch" name="ignoreNumpadCandidateShortcutCheckBox">
               <property name="toolTip">
                <string>候補一覧が出ているとき、テンキーの数字は候補の選択に使わず、数字として入力します（選んでいた候補で確定してから入力）。キーボード上の段の数字では、今まで通り候補を選べます。</string>
               </property>
@@ -383,9 +377,6 @@
         </layout>
        </widget>
        <widget class="QWidget" name="dictionaryTab">
-        <attribute name="title">
-         <string>Dictionary</string>
-        </attribute>
         <layout class="QVBoxLayout" name="dictionaryTabLayout">
          <property name="spacing">
           <number>0</number>
@@ -693,7 +684,7 @@
              <number>9</number>
             </property>
             <item row="0" column="0">
-             <widget class="QCheckBox" name="localUsageDictionaryCheckBox">
+             <widget class="mozc::gui::ToggleSwitch" name="localUsageDictionaryCheckBox">
               <property name="text">
                <string>Homonym dictionary</string>
               </property>
@@ -872,9 +863,6 @@
         </layout>
        </widget>
        <widget class="QWidget" name="inputsupport_tab">
-        <attribute name="title">
-         <string>Advanced</string>
-        </attribute>
         <layout class="QVBoxLayout" name="inputSupportTabLayout">
          <property name="spacing">
           <number>0</number>
@@ -1161,14 +1149,14 @@
                  </widget>
                 </item>
                 <item row="8" column="0" colspan="8">
-                 <widget class="QCheckBox" name="autoSwitchCompositionMode">
+                 <widget class="mozc::gui::ToggleSwitch" name="autoSwitchCompositionMode">
                   <property name="text">
                    <string>Automatically switch to halfwidth</string>
                   </property>
                  </widget>
                 </item>
                 <item row="9" column="0" colspan="8">
-                 <widget class="QCheckBox" name="showCandidateWindowOnInitialConversionCheckBox">
+                 <widget class="mozc::gui::ToggleSwitch" name="showCandidateWindowOnInitialConversionCheckBox">
                   <property name="toolTip">
                    <string>When live conversion is off, the first conversion action opens the candidate window without advancing to the second candidate.</string>
                   </property>
@@ -1478,7 +1466,7 @@
                  </widget>
                 </item>
                 <item row="4" column="0" colspan="8">
-                 <widget class="QCheckBox" name="useJapaneseLayout">
+                 <widget class="mozc::gui::ToggleSwitch" name="useJapaneseLayout">
                   <property name="enabled">
                    <bool>true</bool>
                   </property>
@@ -1558,7 +1546,7 @@
                    <number>4</number>
                   </property>
                   <item>
-                   <widget class="QCheckBox" name="aiConversionCheckBox">
+                   <widget class="mozc::gui::ToggleSwitch" name="aiConversionCheckBox">
                     <property name="toolTip">
                      <string>打っている途中や変換中に Option+Tab を押すと、ローカルの AI が前後の文脈をふまえて文全体を変換し直します。もう一度 Option+Tab か Space で元の変換に戻ります。ライブ変換は使いません。</string>
                     </property>
@@ -2631,9 +2619,6 @@
         </layout>
        </widget>
        <widget class="QWidget" name="inputAppearanceTab">
-        <attribute name="title">
-         <string>Input Appearance</string>
-        </attribute>
         <layout class="QVBoxLayout" name="inputAppearanceTabLayout">
          <property name="spacing">
           <number>0</number>
@@ -2707,9 +2692,6 @@
         </layout>
        </widget>
        <widget class="QWidget" name="suggestionsTab">
-        <attribute name="title">
-         <string>Suggest</string>
-        </attribute>
         <layout class="QVBoxLayout" name="suggestionsTabLayout">
          <property name="spacing">
           <number>0</number>
@@ -2843,7 +2825,7 @@
              </widget>
             </item>
             <item row="5" column="0" colspan="3">
-             <widget class="QCheckBox" name="typingCorrectionCheckBox">
+             <widget class="mozc::gui::ToggleSwitch" name="typingCorrectionCheckBox">
               <property name="toolTip">
                <string>ローマ字入力で、打ち間違い（隣のキー、入れ替わり、二度押し、打ち漏れなど）を推測して、直した候補を出します。どこに出すかと補正の強さは、下の項目で選べます。かな入力では使いません。</string>
               </property>
@@ -2965,9 +2947,6 @@
         </layout>
        </widget>
        <widget class="QWidget" name="privacyTab">
-        <attribute name="title">
-         <string>Privacy</string>
-        </attribute>
         <layout class="QVBoxLayout" name="privacyTabLayout">
          <property name="spacing">
           <number>0</number>
@@ -3038,7 +3017,7 @@
              <number>9</number>
             </property>
             <item alignment="Qt::AlignmentFlag::AlignTop">
-             <widget class="QCheckBox" name="incognitoModeCheckBox">
+             <widget class="mozc::gui::ToggleSwitch" name="incognitoModeCheckBox">
               <property name="text">
                <string/>
               </property>
@@ -3216,7 +3195,7 @@
              <number>9</number>
             </property>
             <item>
-             <widget class="QCheckBox" name="updateCheckCheckBox">
+             <widget class="mozc::gui::ToggleSwitch" name="updateCheckCheckBox">
               <property name="text">
                <string>[ProductName]のアップデートを1日1回確認する（GitHub に問い合わせます）</string>
               </property>
@@ -3241,9 +3220,6 @@
         </layout>
        </widget>
        <widget class="QWidget" name="miscTab">
-        <attribute name="title">
-         <string>Misc</string>
-        </attribute>
         <layout class="QVBoxLayout" name="miscTabLayout">
          <property name="spacing">
           <number>0</number>
@@ -3636,7 +3612,7 @@
                    <number>9</number>
                   </property>
                   <item>
-                   <widget class="QCheckBox" name="startupCheckBox">
+                   <widget class="mozc::gui::ToggleSwitch" name="startupCheckBox">
                     <property name="text">
                      <string>Start conversion engine on login</string>
                     </property>
@@ -3870,13 +3846,17 @@
  </widget>
  <customwidgets>
   <customwidget>
+   <class>mozc::gui::ToggleSwitch</class>
+   <extends>QCheckBox</extends>
+   <header>gui/config_dialog/toggle_switch.h</header>
+  </customwidget>
+  <customwidget>
    <class>CharacterFormEditor</class>
    <extends>QTableWidget</extends>
    <header>gui/config_dialog/character_form_editor.h</header>
   </customwidget>
  </customwidgets>
  <tabstops>
-  <tabstop>configDialogTabWidget</tabstop>
   <tabstop>inputModeComboBox</tabstop>
   <tabstop>punctuationsSettingComboBox</tabstop>
   <tabstop>symbolsSettingComboBox</tabstop>

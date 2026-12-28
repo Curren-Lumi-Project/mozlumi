@@ -29,6 +29,7 @@
 
 // Qt component of configure dialog for Mozc
 #include "gui/config_dialog/config_dialog.h"
+#include "gui/config_dialog/settings_layout.h"
 
 #include <QAbstractItemView>
 #include <QAbstractScrollArea>
@@ -377,8 +378,8 @@ void ConfigDialog::UpdateTypoStrengthRowEnabled() {
       typo_enter_checkbox_ == nullptr) {
     return;
   }
-  typo_strength_row_->setEnabled(typo_conversion_checkbox_->isChecked() ||
-                                 typo_enter_checkbox_->isChecked());
+  typo_strength_row_->setEnabled(typingCorrectionCheckBox->isChecked() &&
+      (typo_conversion_checkbox_->isChecked() || typo_enter_checkbox_->isChecked()));
 }
 
 ConfigDialog::ConfigDialog(LoginItems login_items)
@@ -418,76 +419,30 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
                       inputAppearanceScrollAreaWidgetContents);
 
   if (!dictionary::kPacks.empty()) {
-    // Match the adjacent header and let the dictionary tab own scrolling.
-    auto *header = new QFrame(dictionaryTab);
-    header->setObjectName(QStringLiteral("dictionaryPacksHeader"));
-    auto *title = new QHBoxLayout(header);
-    title->setContentsMargins(userDictionaryHeader->layout()->contentsMargins());
-    title->setSpacing(userDictionaryHeader->layout()->spacing());
-    title->addWidget(new QLabel(
-        StatusUiText("Additional dictionaries", "追加辞書"), header));
-    auto *line = new QFrame(header);
-    line->setFrameShape(line_6->frameShape());
-    line->setFrameShadow(line_6->frameShadow());
-    line->setSizePolicy(line_6->sizePolicy());
-    title->addWidget(line);
-    InsertWidgetAfter(userDictionaryGroup, header);
-
     auto *group = new QFrame(dictionaryTab);
     group->setObjectName(QStringLiteral("dictionaryPacksGroup"));
-    auto *rows = new QVBoxLayout(group);
-    rows->setContentsMargins(userDictionaryGroup->layout()->contentsMargins());
-    rows->setSpacing(2);
+    auto *rows = new QGridLayout(group);
+    rows->setContentsMargins(16, 6, 16, 16);
+    rows->setSpacing(10);
     auto *notice = new QLabel(
         StatusUiText("Choose the dictionaries you want. All are built in and "
                      "work offline.",
                      "使いたい辞書だけオンにできます。辞書はアプリに入っているので、通信はしません"),
         group);
     notice->setWordWrap(true);
-    rows->addWidget(notice);
+    rows->addWidget(notice, 0, 0, 1, 2);
+    int index = 0;
 
     for (const auto &pack : dictionary::kPacks) {
-      rows->addSpacing(6);
       auto *box = new QCheckBox(StatusUiText(pack.name_en, pack.name_ja), group);
       box->setObjectName(QStringLiteral("dictionaryPack%1").arg(pack.number));
       dictionary_pack_checkboxes_.emplace(uint64_t{1} << pack.number, box);
-      rows->addWidget(box);
-      InsertDescriptionAfter(
-          box, StatusUiText(pack.description_en, pack.description_ja));
+      box->setToolTip(StatusUiText(pack.description_en, pack.description_ja));
+      rows->addWidget(box, 1 + index / 2, index % 2);
+      ++index;
     }
-    InsertWidgetAfter(header, group);
   }
 
-  // Keep short dialog windows usable on every tab. The Advanced and
-  // Appearance pages already have scroll areas in the .ui file; the other
-  // pages must also scroll instead of compressing wrapped explanatory text.
-  // Reparent the existing page layout so generated widget pointers, signal
-  // connections, translations and tab ordering remain unchanged.
-  const auto make_scrollable_tab = [&prepare_scroll_area](
-                                       QWidget* tab, const char* object_name) {
-    QLayout* contents_layout = tab->layout();
-    CHECK(contents_layout != nullptr);
-    auto* contents = new QWidget;
-    contents->setLayout(contents_layout);
-    contents_layout->setSizeConstraint(QLayout::SetMinAndMaxSize);
-
-    auto* area = new QScrollArea(tab);
-    area->setObjectName(QString::fromLatin1(object_name));
-    area->setWidgetResizable(true);
-    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    area->setWidget(contents);
-    prepare_scroll_area(area, contents);
-
-    auto* outer_layout = new QVBoxLayout(tab);
-    outer_layout->setContentsMargins(0, 0, 0, 0);
-    outer_layout->setSpacing(0);
-    outer_layout->addWidget(area);
-  };
-  make_scrollable_tab(basicTab, "basicScrollArea");
-  make_scrollable_tab(dictionaryTab, "dictionaryScrollArea");
-  make_scrollable_tab(suggestionsTab, "suggestionsScrollArea");
-  make_scrollable_tab(privacyTab, "privacyScrollArea");
-  make_scrollable_tab(miscTab, "miscScrollArea");
 
   // Move the existing TSF preedit widgets without recreating them. The
   // existing signal connections, config fields, and translations are reused.
@@ -525,13 +480,6 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
   // disable logging options
   miscLoggingWidget->setVisible(false);
 
-#if defined(__linux__)
-  // The last "misc" tab has no valid configs on Linux
-  const int misc_index = configDialogTabWidget->indexOf(miscTab);
-  if (misc_index >= 0) {
-    configDialogTabWidget->removeTab(misc_index);
-  }
-#endif  // __linux__
 #endif  // NDEBUG
 
   suggestionsSizeSpinBox->setRange(1, 9);
@@ -984,7 +932,7 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
   // Mozlumi: whether the text committed in other applications is also used
   // as the AI context (zenz_context_across_apps). macOS only: the Windows
   // client does not tell the application yet.
-  zenz_context_across_apps_checkbox_ = new QCheckBox(
+  zenz_context_across_apps_checkbox_ = new ToggleSwitch(
       QString::fromUtf8("アプリを切り替えても、直前に確定した文を"
                         " AI の変換に使う"),
       aiConversionCheckBox->parentWidget());
@@ -1011,9 +959,9 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
     ai_candidate_first_description_label->setEnabled(ai);
     ai_candidate_auto_first_checkbox_->setEnabled(rank);
     ai_candidate_auto_first_description_label->setEnabled(rank);
-    ai_auto_first_strength_combobox_->parentWidget()->setEnabled(strength);
+    ai_auto_first_strength_combobox_->setEnabled(strength);
     strength_description->setEnabled(strength);
-    enter_commit_candidate_combobox_->parentWidget()->setEnabled(ai);
+    enter_commit_candidate_combobox_->setEnabled(ai);
     enter_commit_candidate_description_label->setEnabled(ai);
 
     zenzAdoptionCriteriaSectionWidget->setEnabled(ai);
@@ -1044,7 +992,7 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
     across_apps_description->setEnabled(ai);
 #endif  // __APPLE__
   };
-  for (auto *box : {aiConversionCheckBox, ai_candidate_first_checkbox_,
+  for (auto *box : {static_cast<QCheckBox*>(aiConversionCheckBox), ai_candidate_first_checkbox_,
                     ai_candidate_auto_first_checkbox_}) {
     QObject::connect(box, &QCheckBox::toggled, this, update_ai_options);
   }
@@ -1093,7 +1041,9 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
     const auto add_option = [options, options_layout](const char *text,
                                                       const char *name,
                                                       const char *description) {
-      auto *check_box = new QCheckBox(QString::fromUtf8(text), options);
+      QCheckBox* check_box = QString::fromLatin1(name) == "typoLearningCheckBox"
+                                  ? new ToggleSwitch(options) : new QCheckBox(options);
+      check_box->setText(QString::fromUtf8(text));
       check_box->setObjectName(QString::fromUtf8(name));
       options_layout->addWidget(check_box);
       InsertDescriptionAfter(check_box, QString::fromUtf8(description));
@@ -1159,7 +1109,9 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
     typo_correction_options_ = options;
     // Mozlumi (Build 92): the strength is used only by the fixes of
     // conversions and of Enter.
-    typo_strength_row_ = row;
+    typo_strength_row_ = typo_strength_combobox_;
+    connect(typingCorrectionCheckBox, &QCheckBox::toggled, this,
+            &ConfigDialog::UpdateTypoStrengthRowEnabled);
     QObject::connect(typo_conversion_checkbox_, &QCheckBox::toggled, row,
                      [this](bool) { UpdateTypoStrengthRowEnabled(); });
     QObject::connect(typo_enter_checkbox_, &QCheckBox::toggled, row,
@@ -1206,7 +1158,7 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
     auto *group_layout = new QVBoxLayout(group);
     group_layout->setContentsMargins(24, 9, 24, 9);
     group_layout->setSpacing(6);
-    mozlumi_debug_log_checkbox_ = new QCheckBox(
+    mozlumi_debug_log_checkbox_ = new ToggleSwitch(
         QString::fromUtf8("不具合を調べるための記録を残す（デバッグモード）"),
         group);
     mozlumi_debug_log_checkbox_->setObjectName(
@@ -1337,59 +1289,9 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
   IMEHotKeyDisabledCheckBox->setVisible(false);
 #endif  // _WIN32
 
-  // QScrollArea does not automatically propagate child minimumSizeHint().
-  // Recalculate the two tab widths after translations and platform filtering.
-  const auto synchronize_minimum_width = [](QScrollArea* area,
-                                            QWidget* contents,
-                                            QVBoxLayout* layout) {
-    // Mozlumi: widgets added or changed by code (the AI options, hidden rows,
-    // translations) reach the parent layouts only when the event loop runs,
-    // so activating `layout` alone used a stale, too small width and the page
-    // got a horizontal scroll bar with its right side cut off. Recalculate the
-    // nested layouts first, innermost first.
-    const QList<QWidget*> children = contents->findChildren<QWidget*>();
-    for (auto it = children.crbegin(); it != children.crend(); ++it) {
-      if (QLayout* child_layout = (*it)->layout()) {
-        child_layout->invalidate();
-        child_layout->activate();
-      }
-    }
-    layout->invalidate();
-    layout->activate();
-    const int content_width = contents->minimumSizeHint().width();
-    if (content_width > 0) {
-      const int scrollbar_width =
-          area->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, area);
-      int minimum_width =
-          content_width + scrollbar_width + 2 * area->frameWidth();
-      // Never ask for more than the screen can show.
-      if (const QScreen* screen = QGuiApplication::primaryScreen()) {
-        minimum_width = std::min(
-            minimum_width, screen->availableGeometry().width() * 9 / 10);
-      }
-      area->setMinimumWidth(minimum_width);
-    }
-  };
-  synchronize_minimum_width(inputSupportScrollArea,
-                            inputSupportScrollAreaWidgetContents,
-                            inputSupportContentLayout);
-#if defined(_WIN32) || defined(__APPLE__)
-  synchronize_minimum_width(inputAppearanceScrollArea,
-                            inputAppearanceScrollAreaWidgetContents,
-                            inputAppearanceContentLayout);
-#endif  // _WIN32 || __APPLE__
-#if defined(__linux__)
-  // The .ui file uses a compact cross-platform default. Linux has a larger
-  // interactive appearance editor: give it a useful initial viewport while
-  // retaining native fonts, DPI scaling, resizability and the visible footer.
-  if (const QScreen* screen = QGuiApplication::primaryScreen()) {
-    const QRect available = screen->availableGeometry();
-    resize(std::min(690, std::max(480, available.width() - 48)),
-           std::min(670, std::max(420, available.height() - 72)));
-  } else {
-    resize(690, 670);
-  }
-#endif  // __linux__
+  settings_ = new SettingsLayout(this, *this);
+  connect(findChild<QPushButton*>("editCharacterForms"), &QPushButton::clicked,
+          this, &ConfigDialog::EnableApplyButton);
   RecordCurrentStateAsApplied();
   suppress_apply_button_update_ = false;
   EnableApplyButton();
@@ -3687,7 +3589,7 @@ namespace {
 QString StatusUiText(const char* english, const char* japanese) {
   const QString translated = QCoreApplication::translate("ConfigDialog", english);
   if (translated != QString::fromUtf8(english)) return translated;
-  return QLocale::system().language() == QLocale::Japanese
+  return QLocale().language() == QLocale::Japanese
              ? QString::fromUtf8(japanese) : translated;
 }
 
@@ -9131,6 +9033,7 @@ void ConfigDialog::RestorePreviousDefaultImeSetting() {
 }
 
 void ConfigDialog::UpdateDependentControls() {
+  if (settings_) settings_->Refresh();
 #ifdef _WIN32
   modeIndicatorThemeComboBox->setEnabled(useModeIndicator->isChecked());
 #endif  // _WIN32

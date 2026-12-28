@@ -46,6 +46,8 @@
 namespace mozc {
 namespace gui {
 
+class SettingsLayout;
+
 class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   Q_OBJECT;
 
@@ -100,6 +102,7 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   bool eventFilter(QObject *obj, QEvent *event) override;
 
  private:
+  SettingsLayout* settings_ = nullptr;
   bool GetConfig(config::Config *config);
   bool SetConfig(const config::Config &config);
   void ConvertToProto(config::Config *config) const;

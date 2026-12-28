@@ -11,6 +11,9 @@ namespace mozc::gui {
 class ToggleSwitch final : public QCheckBox {
  public:
   explicit ToggleSwitch(QWidget* parent = nullptr);
+  ToggleSwitch(const QString& text, QWidget* parent) : ToggleSwitch(parent) {
+    setText(text);
+  }
   QSize sizeHint() const override { return {48, 31}; }
   QSize minimumSizeHint() const override { return sizeHint(); }
 

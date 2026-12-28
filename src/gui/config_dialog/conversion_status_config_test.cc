@@ -20,7 +20,7 @@
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QScrollArea>
-#include <QtWidgets/QTabWidget>
+#include <QtWidgets/QListWidget>
 
 #include "client/client.h"
 #include "client/client_interface.h"
@@ -270,9 +270,9 @@ void CheckCandidatePlacement() {
   ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
   auto* appearance = dialog.findChild<QWidget*>("inputAppearanceTab");
   ASSERT_NE(appearance, nullptr);
-  auto* tabs = qobject_cast<QTabWidget*>(appearance->parentWidget()->parentWidget());
-  ASSERT_NE(tabs, nullptr);
-  tabs->setCurrentWidget(appearance);
+  auto* nav = dialog.findChild<QListWidget*>("settingsCategories");
+  ASSERT_NE(nav, nullptr);
+  nav->setCurrentRow(6);
   auto* position = dialog.findChild<QComboBox*>("candidateWindowPositionComboBox");
   auto* gap = dialog.findChild<QComboBox*>("candidateWindowGapComboBox");
   auto* hint = dialog.findChild<QLabel*>("candidateWindowPositionHint");
@@ -363,9 +363,9 @@ void CapturePreviews(ConfigDialog& dialog, const QString& output_dir) {
   ASSERT_NE(label, nullptr);
   ASSERT_NE(shape, nullptr);
   ASSERT_NE(apply, nullptr);
-  auto* tabs = qobject_cast<QTabWidget*>(appearance->parentWidget()->parentWidget());
-  ASSERT_NE(tabs, nullptr);
-  tabs->setCurrentWidget(appearance);
+  auto* nav = dialog.findChild<QListWidget*>("settingsCategories");
+  ASSERT_NE(nav, nullptr);
+  nav->setCurrentRow(6);
   dialog.show();
   const QPalette light = QApplication::palette();
   for (const bool dark : {false, true}) {
@@ -431,8 +431,8 @@ TEST_F(ConversionStatusConfigTest, LinuxOnlyOffersAvailableFeatures) {
   ASSERT_NO_FATAL_FAILURE(CheckCandidatePlacement());
   ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
   for (const char* name : {"aiConversionCheckBox", "aiCandidateFirstCheckBox",
-                           "aiCandidateAutoFirstCheckBox", "aiAutoFirstStrengthRow",
-                           "enterCommitCandidateRow", "editZenzFeedbackButton",
+                           "aiCandidateAutoFirstCheckBox", "aiAutoFirstStrengthComboBox",
+                           "enterCommitCandidateComboBox", "editZenzFeedbackButton",
                            "zenzLiveCorrectionTopicLineEdit"}) {
     SCOPED_TRACE(name);
     QWidget* control = dialog.findChild<QWidget*>(QString::fromLatin1(name));
@@ -446,7 +446,7 @@ TEST_F(ConversionStatusConfigTest, LinuxOnlyOffersAvailableFeatures) {
     EXPECT_EQ(control->isEnabled(), zenz::HasZenzCpu());
   }
   {
-    auto* update = dialog.findChild<QWidget*>("updateCheckGroup");
+    auto* update = dialog.findChild<QWidget*>("updateCheckCheckBox");
     ASSERT_NE(update, nullptr);
     EXPECT_FALSE(update->isHidden());
     auto* ai = dialog.findChild<QCheckBox*>("aiConversionCheckBox");
