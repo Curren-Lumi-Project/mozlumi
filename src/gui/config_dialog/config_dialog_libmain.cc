@@ -31,6 +31,7 @@
 
 #include <QApplication>
 #include <QDialog>
+#include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <memory>
 #include <QStringList>
@@ -65,9 +66,26 @@ std::unique_ptr<ConfigDialog> CreateSettingsWindow(
   // Another launch therefore changes the lock file even if the lock is held.
   // Watch that change instead of trying to read the now empty PID record.
   auto* watcher = new QFileSystemWatcher(dialog.get());
-  watcher->addPath(QString::fromStdString(helper.lock_filename()));
+  const QString lock = QString::fromStdString(helper.lock_filename());
+  watcher->addPath(lock);
+  // A replacement drops the file watch. If creation is delayed, watch the
+  // parent only until the lock is present again.
+  const QString parent = QFileInfo(lock).absolutePath();
+  auto rewatch = [watcher, lock, parent] {
+    if (watcher->files().contains(lock)) return;
+    if (!QFileInfo::exists(lock) && !watcher->directories().contains(parent)) {
+      watcher->addPath(parent);
+    }
+    if (QFileInfo::exists(lock) && watcher->addPath(lock) &&
+        watcher->directories().contains(parent)) {
+      watcher->removePath(parent);
+    }
+  };
+  QObject::connect(watcher, &QFileSystemWatcher::directoryChanged, dialog.get(),
+                   rewatch);
   QObject::connect(watcher, &QFileSystemWatcher::fileChanged, dialog.get(),
-                   [window = dialog.get()] {
+                   [window = dialog.get(), rewatch] {
+    rewatch();
     if (window->isMinimized()) window->showNormal();
     window->raise();
     window->activateWindow();

@@ -553,7 +553,7 @@ void SettingsLayout::AI() {
     numbers->setSpacing(12);
     numbers->addStretch();
     for (auto* spin : spins) {
-      spin->setFixedWidth(160);
+      spin->setMinimumWidth(160);
       numbers->addWidget(spin);
     }
     row->addRow(box, numbers);
@@ -877,6 +877,7 @@ void SettingsLayout::Other() {
            "不具合を調べるための記録をこの Mac に残します。入力した文字そのものは記録しません。"));
 #elif defined(_WIN32)
   Card(page)->addWidget(ui_.miscDefaultIMEWidget);
+  Combo(qobject_cast<QComboBox*>(Control("windowsImeIconStyleComboBox")), 216);
   Card(page)->addWidget(Control("windowsImeIconStyleGroup"));
   Card(page)->addWidget(ui_.miscAdministrationWidget);
 #endif

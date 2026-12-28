@@ -55,6 +55,7 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   void OpenAbout();
   enum class LoginItems { kSystem, kIsolated };
   explicit ConfigDialog(LoginItems login_items = LoginItems::kSystem);
+  ~ConfigDialog() override;
 
   // Methods defined in the 'slots' section (Qt's extension) will be processed
   // by Qt's moc tool (moc.exe on Windows). Unfortunately, preprocessor macros

@@ -1293,6 +1293,14 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
   EnableApplyButton();
 }
 
+ConfigDialog::~ConfigDialog() {
+  // Stop application-wide events before QWidget starts destroying the UI.
+  if (auto* app = QCoreApplication::instance()) {
+    if (settings_) app->removeEventFilter(settings_);
+    app->removeEventFilter(this);
+  }
+}
+
 bool ConfigDialog::SetConfig(const config::Config &config) {
   if (!client_->CheckVersionOrRestartServer()) {
     LOG(ERROR) << "CheckVersionOrRestartServer failed";
@@ -8677,6 +8685,7 @@ void ConfigDialog::ChooseHistory() {
   buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
   for (auto* box : {learning, all, unused}) {
     connect(box, &QCheckBox::toggled, &question, [=] {
+      if (all->isChecked()) unused->setChecked(false);
       unused->setEnabled(!all->isChecked());
       ok->setEnabled(learning->isChecked() || all->isChecked() || unused->isChecked());
     });
