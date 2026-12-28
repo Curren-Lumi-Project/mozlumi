@@ -14,7 +14,10 @@
 #include <QtWidgets/QStackedWidget>
 #include <QtWidgets/QLineEdit>
 #include <QtCore/QDir>
+#include <QtCore/QEventLoop>
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QFileSystemWatcher>
 #include <QtCore/QTimer>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPalette>
@@ -180,13 +183,15 @@ void CheckUnedited(LocalConfigClientFactory& factory) {
     rule.set_conversion_character_form(Config::HALF_WIDTH);
   }
   Config before = sample;
-  // Build 144 already normalizes these values on macOS, including the
-  // legacy dark flag and weights between the editor's available steps.
-#ifdef __APPLE__
+  // Build 144 already normalizes the Windows keyboard flag, the legacy
+  // dark flag and font weights between the editor's available steps.
+#if defined(__APPLE__) || defined(__linux__)
   before.set_use_keyboard_to_change_preedit_method(false);
   before.set_use_dark_mode_candidate_window(false);
   before.set_candidate_window_font_weight(400);
   before.set_suggest_window_font_weight(400);
+#endif
+#ifdef __APPLE__  // Linux does not edit ruby.
   before.set_ruby_window_font_weight(400);
 #endif
   factory.memory = &sample;
@@ -203,6 +208,7 @@ void CheckUnedited(LocalConfigClientFactory& factory) {
 }
 
 void CheckGroups(LocalConfigClientFactory& factory) {
+  const bool use_ai = zenz::HasZenzCpu();
   constexpr Config::AiAutoFirstStrength strength[] = {
       Config::AI_AUTO_FIRST_WEAK, Config::AI_AUTO_FIRST_NORMAL,
       Config::AI_AUTO_FIRST_STRONG};
@@ -237,13 +243,13 @@ void CheckGroups(LocalConfigClientFactory& factory) {
     EXPECT_EQ(learn->isChecked(), !!(i & 7));
     EXPECT_EQ(predict->isChecked(), !c.presentation_mode());
     const int next_a = (i / 4) % 3;
-    const int next_b = i / 12;
+    const int next_b = use_ai ? i / 12 : b->currentIndex();
     a->setCurrentIndex(next_a);
-    b->setCurrentIndex(next_b);
+    if (use_ai) b->setCurrentIndex(next_b);
     const bool change = (i & 8) != 0;
     if (change) {
       predict->click();
-      learn->click();
+      if (use_ai) learn->click();
     }
     dialog.findChild<QDialogButtonBox*>("configDialogButtonBox")
         ->button(QDialogButtonBox::Ok)->click();
@@ -252,6 +258,16 @@ void CheckGroups(LocalConfigClientFactory& factory) {
     EXPECT_EQ(c.use_direct_commit(), original_a == next_a ? old.use_direct_commit() : next_a == 2);
     EXPECT_EQ(c.auto_conversion_key(), 3);
     EXPECT_EQ(c.direct_commit_key(), 257);
+    EXPECT_EQ(c.presentation_mode(), old.presentation_mode() != change);
+    if (!use_ai) {
+      EXPECT_EQ(c.ai_candidate_first(), old.ai_candidate_first());
+      EXPECT_EQ(c.ai_candidate_auto_first(), old.ai_candidate_auto_first());
+      EXPECT_EQ(c.ai_auto_first_strength(), old.ai_auto_first_strength());
+      EXPECT_EQ(c.use_zenz_feedback_recording(), old.use_zenz_feedback_recording());
+      EXPECT_EQ(c.use_zenz_feedback_reuse(), old.use_zenz_feedback_reuse());
+      EXPECT_EQ(c.use_zenz_mozc_history_learning(), old.use_zenz_mozc_history_learning());
+      continue;
+    }
     EXPECT_EQ(c.ai_candidate_first(), next_b == 4);
     EXPECT_EQ(c.ai_candidate_auto_first(), next_b == 4 ? old.ai_candidate_auto_first() : next_b > 0);
     EXPECT_EQ(c.ai_auto_first_strength(), next_b == 0 || next_b == 4 ?
@@ -259,7 +275,6 @@ void CheckGroups(LocalConfigClientFactory& factory) {
     EXPECT_EQ(c.use_zenz_feedback_recording(), change ? !(i & 7) : bool(i & 1));
     EXPECT_EQ(c.use_zenz_feedback_reuse(), change ? !(i & 7) : bool(i & 2));
     EXPECT_EQ(c.use_zenz_mozc_history_learning(), change ? !(i & 7) : bool(i & 4));
-    EXPECT_EQ(c.presentation_mode(), old.presentation_mode() != change);
   }
 }
 
@@ -275,11 +290,13 @@ void CheckResetAndErase(LocalConfigClientFactory& factory) {
   auto* learning = dialog.findChild<QCheckBox*>("aiLearning");
   auto* reuse = dialog.findChild<QCheckBox*>("zenzFeedbackReuseCheckBox");
   ASSERT_TRUE(learning && reuse);
-  learning->setChecked(false);
-  reuse->click();
-  EXPECT_TRUE(learning->isChecked());
-  reuse->click();
-  EXPECT_FALSE(learning->isChecked());
+  if (zenz::HasZenzCpu()) {
+    learning->setChecked(false);
+    reuse->click();
+    EXPECT_TRUE(learning->isChecked());
+    reuse->click();
+    EXPECT_FALSE(learning->isChecked());
+  }
   QTimer::singleShot(0, [] {
     auto* confirm = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
     ASSERT_NE(confirm, nullptr);
@@ -318,9 +335,16 @@ void CheckResetAndErase(LocalConfigClientFactory& factory) {
         return;
       }
       if (mode == 1) {
-        prompt->findChild<QCheckBox*>("eraseLearning")->click();
-        prompt->findChild<QCheckBox*>("eraseAll")->click();
+        auto* all = prompt->findChild<QCheckBox*>("eraseAll");
+        all->click();
+        EXPECT_FALSE(unused->isChecked());
         EXPECT_FALSE(unused->isEnabled());
+        all->click();
+        EXPECT_TRUE(unused->isEnabled());
+        EXPECT_FALSE(unused->isChecked());
+        EXPECT_FALSE(ok->isEnabled());
+        prompt->findChild<QCheckBox*>("eraseLearning")->click();
+        all->click();
       } else {
         QTimer::singleShot(0, [&] {
           auto* error = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
@@ -337,6 +361,126 @@ void CheckResetAndErase(LocalConfigClientFactory& factory) {
     ::testing::Mock::VerifyAndClearExpectations(factory.current);
   }
   factory.memory = nullptr;
+}
+
+void CheckStepButtons() {
+  ConfigHandler::SetConfig(ConfigHandler::GetProductDefaultConfig());
+  ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
+  dialog.findChild<QListWidget*>("settingsCategories")->setCurrentRow(3);
+  dialog.show();
+  QApplication::processEvents();
+  auto* spin = dialog.findChild<QSpinBox*>("suggestionsSizeSpinBox");
+  ASSERT_TRUE(spin && spin->isVisible() && spin->isEnabled());
+  auto click = [spin](int offset) {
+    const QPoint point(spin->width() - offset, spin->height() / 2);
+    for (auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+      QMouseEvent event(type, point, spin->mapToGlobal(point), Qt::LeftButton,
+                        type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+                        Qt::NoModifier);
+      QApplication::sendEvent(spin, &event);
+    }
+  };
+  auto press = [spin](Qt::Key key) {
+    QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+    QApplication::sendEvent(spin, &event);
+  };
+  spin->setValue(3);
+  click(15);
+  EXPECT_EQ(spin->value(), 4);
+  click(45);
+  EXPECT_EQ(spin->value(), 3);
+  press(Qt::Key_Up);
+  EXPECT_EQ(spin->value(), 4);
+  press(Qt::Key_Down);
+  EXPECT_EQ(spin->value(), 3);
+  spin->setValue(spin->maximum());
+  click(15);
+  EXPECT_EQ(spin->value(), spin->maximum());
+  spin->setValue(spin->minimum());
+  click(45);
+  EXPECT_EQ(spin->value(), spin->minimum());
+}
+
+void CheckLockNotifications() {
+  SingletonWindowHelper helper("settings_watch_test");
+  auto dialog = CreateSettingsWindow(helper, SettingsStart::kTyping,
+                                     ConfigDialog::LoginItems::kIsolated);
+  ASSERT_NE(dialog, nullptr);
+  const auto path = QString::fromStdString(helper.lock_filename());
+  auto* watcher = dialog->findChild<QFileSystemWatcher*>();
+  ASSERT_NE(watcher, nullptr);
+  ASSERT_TRUE(watcher->files().contains(path));
+  auto wait_for = [](auto ready) {
+    QEventLoop loop;
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+      if (ready()) loop.quit();
+    });
+    poll.start(10);
+    QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+    if (!ready()) loop.exec();
+    return ready();
+  };
+  // The handler restores a minimized window before requesting activation.
+  // This is observable even with the offscreen platform plugin.
+  QFile file(path);
+  // ProcessMutex leaves the file read-only. Mirror the next launch's chmod
+  // before truncating this test's isolated lock.
+  ASSERT_TRUE(file.setPermissions(QFile::ReadOwner | QFile::WriteOwner));
+  for (int i = 0; i < 4; ++i) {
+    SCOPED_TRACE(i);
+    if (i == 3) {
+      ASSERT_TRUE(file.remove());
+      ASSERT_TRUE(wait_for([&] { return !watcher->files().contains(path); }));
+      ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+      file.close();
+      ASSERT_TRUE(wait_for([&] { return watcher->files().contains(path); }));
+      EXPECT_TRUE(watcher->directories().isEmpty());
+    }
+    dialog->showMinimized();
+    QApplication::processEvents();
+    ASSERT_TRUE(dialog->isMinimized());
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.close();
+    EXPECT_TRUE(wait_for([&] { return !dialog->isMinimized(); }));
+  }
+}
+
+void CheckDialogTeardown() {
+  const auto saved = QApplication::palette();
+  for (int i = 0; i < 20; ++i) {
+    {
+      ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
+      dialog.show();
+      dialog.close();
+    }
+    QPalette palette = saved;
+    palette.setColor(QPalette::Window, i % 2 == 0 ? Qt::black : Qt::white);
+    QApplication::setPalette(palette);
+    QEvent change(QEvent::ApplicationPaletteChange);
+    QApplication::sendEvent(qApp, &change);
+    QApplication::processEvents();
+  }
+  QApplication::setPalette(saved);
+}
+
+void CheckSharedSettings(LocalConfigClientFactory& factory) {
+  ASSERT_NO_FATAL_FAILURE(CheckStepButtons());
+  ASSERT_NO_FATAL_FAILURE(CheckLockNotifications());
+  ASSERT_NO_FATAL_FAILURE(CheckDialogTeardown());
+  ASSERT_NO_FATAL_FAILURE(CheckUnedited(factory));
+  {
+    Config saved = ConfigHandler::GetProductDefaultConfig();
+    const Config initial = saved;
+    factory.memory = &saved;
+    ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
+    dialog.findChild<QDialogButtonBox*>("configDialogButtonBox")
+        ->button(QDialogButtonBox::Ok)->click();
+    factory.memory = nullptr;
+    EXPECT_TRUE(google::protobuf::util::MessageDifferencer::Equivalent(initial, saved));
+  }
+  ASSERT_NO_FATAL_FAILURE(CheckGroups(factory));
+  ASSERT_NO_FATAL_FAILURE(CheckResetAndErase(factory));
 }
 
 #ifdef __APPLE__
@@ -410,44 +554,6 @@ void CheckStart() {
   }
 }
 
-void CheckStepButtons() {
-  ConfigHandler::SetConfig(ConfigHandler::GetProductDefaultConfig());
-  ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
-  dialog.findChild<QListWidget*>("settingsCategories")->setCurrentRow(3);
-  dialog.show();
-  QApplication::processEvents();
-  auto* spin = dialog.findChild<QSpinBox*>("suggestionsSizeSpinBox");
-  ASSERT_TRUE(spin && spin->isVisible() && spin->isEnabled());
-  auto click = [spin](int offset) {
-    const QPoint point(spin->width() - offset, spin->height() / 2);
-    for (auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
-      QMouseEvent event(type, point, spin->mapToGlobal(point), Qt::LeftButton,
-                        type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
-                        Qt::NoModifier);
-      QApplication::sendEvent(spin, &event);
-    }
-  };
-  auto press = [spin](Qt::Key key) {
-    QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
-    QApplication::sendEvent(spin, &event);
-  };
-  spin->setValue(3);
-  click(15);
-  EXPECT_EQ(spin->value(), 4);
-  click(45);
-  EXPECT_EQ(spin->value(), 3);
-  press(Qt::Key_Up);
-  EXPECT_EQ(spin->value(), 4);
-  press(Qt::Key_Down);
-  EXPECT_EQ(spin->value(), 3);
-  spin->setValue(spin->maximum());
-  click(15);
-  EXPECT_EQ(spin->value(), spin->maximum());
-  spin->setValue(spin->minimum());
-  click(45);
-  EXPECT_EQ(spin->value(), spin->minimum());
-}
-
 void CheckAppearance(LocalConfigClientFactory& factory) {
   for (bool ruby : {false, true}) {
     for (int action : {0, 1, 2, 3}) {  // No edit, Cancel, OK, Apply.
@@ -506,6 +612,14 @@ void CheckAppearance(LocalConfigClientFactory& factory) {
   }
 }
 
+void SaveDoubleSize(QWidget* widget, const QString& file) {
+  QPixmap pix(widget->size() * 2);
+  pix.setDevicePixelRatio(2);
+  pix.fill(widget->palette().color(QPalette::Window));
+  widget->render(&pix);
+  ASSERT_TRUE(pix.save(file));
+}
+
 void CheckEditors(ConfigDialog& dialog, const QString& root, const QString& base) {
   for (const QString& id : {"candidate", "suggest", "ruby", "status"}) {
     auto* change = dialog.findChild<QPushButton*>(id + "Change");
@@ -523,24 +637,33 @@ void CheckEditors(ConfigDialog& dialog, const QString& root, const QString& base
                          id + "WindowAppearancePreview");
     ASSERT_TRUE(preview && preview->isVisible());
     const auto position = preview->mapTo(&dialog, QPoint());
+    for (auto* button : area->widget()->findChildren<QPushButton*>()) {
+      if (button->property("rgb").isValid()) {
+        EXPECT_FALSE(button->property("settingsAction").toBool());
+        EXPECT_FALSE(button->property("shadowDirection").toBool());
+      }
+    }
     if (!root.isEmpty()) {
       const auto path = QDir(root).filePath(base + "-" + id);
       ASSERT_TRUE(dialog.grab().save(path + ".png"));
       ASSERT_TRUE(area->widget()->grab().save(path + "-content.png"));
+      if (id == "status") {
+        auto* enabled = dialog.findChild<QCheckBox*>("conversionStatusEnabledCheckBox");
+        ASSERT_NE(enabled, nullptr);
+        const bool checked = enabled->isChecked();
+        enabled->setChecked(false);
+        QApplication::processEvents();
+        EXPECT_TRUE(dialog.grab().save(path + "-disabled.png"));
+        EXPECT_TRUE(area->widget()->grab().save(path + "-disabled-content.png"));
+        SaveDoubleSize(area->widget(), path + "-disabled-content-2x.png");
+        enabled->setChecked(checked);
+      }
     }
     area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum());
     QApplication::processEvents();
     EXPECT_EQ(preview->mapTo(&dialog, QPoint()), position);
     back->click();
   }
-}
-
-void SaveDoubleSize(QWidget* widget, const QString& file) {
-  QPixmap pix(widget->size() * 2);
-  pix.setDevicePixelRatio(2);
-  pix.fill(widget->palette().color(QPalette::Window));
-  widget->render(&pix);
-  ASSERT_TRUE(pix.save(file));
 }
 
 void CheckPages() {
@@ -603,6 +726,33 @@ void CheckPages() {
         ASSERT_NE(area, nullptr);
         for (int j = 0; j < 3; ++j) QApplication::processEvents();
         area->verticalScrollBar()->setValue(0);
+        if (!expanded && (id == "input" || id == "prediction")) {
+          bool checked = false;
+          QTimer::singleShot(0, &dialog, [&] {
+            auto* sub = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!sub) return;
+            auto* buttons = sub->findChild<QDialogButtonBox*>();
+            if (buttons && buttons->button(QDialogButtonBox::Cancel)) {
+              EXPECT_EQ(buttons->button(QDialogButtonBox::Cancel)->text(),
+                        lang == "ja" ? QString("キャンセル") : QString("Cancel"));
+              checked = true;
+            }
+            if (!output.isEmpty()) {
+              QApplication::processEvents();
+              const auto path = QDir(output).filePath(base + "-dialog");
+              EXPECT_TRUE(sub->grab().save(path + ".png"));
+              if (auto* all = sub->findChild<QCheckBox*>("eraseAll")) {
+                all->click();
+                QApplication::processEvents();
+                EXPECT_TRUE(sub->grab().save(path + "-all.png"));
+              }
+            }
+            sub->reject();
+          });
+          dialog.findChild<QPushButton*>(
+              id == "input" ? "editCharacterForms" : "chooseHistory")->click();
+          EXPECT_TRUE(checked);
+        }
         if (id == "appearance") {
           ASSERT_NO_FATAL_FAILURE(CheckEditors(dialog, output, base));
         }
@@ -644,6 +794,8 @@ void CheckPages() {
           for (auto* spin : page->findChildren<QSpinBox*>()) {
             SCOPED_TRACE(spin->objectName().toStdString());
             EXPECT_FALSE(spin->accessibleName().isEmpty());
+            EXPECT_GE(spin->minimumWidth(), 160);
+            EXPECT_GT(spin->maximumWidth(), 160);
             auto* edit = spin->findChild<QLineEdit*>();
             ASSERT_TRUE(edit);
             const QString text = QString::number(spin->maximum()) + spin->suffix();
@@ -920,6 +1072,7 @@ TEST_F(ConversionStatusConfigTest, LinuxOnlyOffersAvailableFeatures) {
   QApplication app(argc, argv);
   LocalConfigClientFactory factory;
   ASSERT_NO_FATAL_FAILURE(CheckToggle());
+  ASSERT_NO_FATAL_FAILURE(CheckSharedSettings(factory));
   ASSERT_NO_FATAL_FAILURE(CheckDictionaryPacks());
   ASSERT_NO_FATAL_FAILURE(CheckCandidatePlacement());
   ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
@@ -990,22 +1143,9 @@ TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
   app.setFont(QFont("Hiragino Sans"));
   ASSERT_NO_FATAL_FAILURE(CheckForms(factory));
   ASSERT_NO_FATAL_FAILURE(CheckStart());
-  ASSERT_NO_FATAL_FAILURE(CheckStepButtons());
   ASSERT_NO_FATAL_FAILURE(CheckAppearance(factory));
   ASSERT_NO_FATAL_FAILURE(CheckPages());
-  ASSERT_NO_FATAL_FAILURE(CheckUnedited(factory));
-  {
-    Config saved = ConfigHandler::GetProductDefaultConfig();
-    const Config initial = saved;
-    factory.memory = &saved;
-    ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
-    dialog.findChild<QDialogButtonBox*>("configDialogButtonBox")
-        ->button(QDialogButtonBox::Ok)->click();
-    factory.memory = nullptr;
-    EXPECT_TRUE(google::protobuf::util::MessageDifferencer::Equivalent(initial, saved));
-  }
-  ASSERT_NO_FATAL_FAILURE(CheckGroups(factory));
-  ASSERT_NO_FATAL_FAILURE(CheckResetAndErase(factory));
+  ASSERT_NO_FATAL_FAILURE(CheckSharedSettings(factory));
 #endif
   ASSERT_NO_FATAL_FAILURE(CheckDictionaryPacks());
   ASSERT_NO_FATAL_FAILURE(CheckCandidatePlacement());

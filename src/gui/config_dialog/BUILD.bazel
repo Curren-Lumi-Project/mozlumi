@@ -320,6 +320,7 @@ mozc_cc_qt_binary(
     srcs = ["conversion_status_config_test.cc"],
     target_compatible_with = ["@platforms//os:macos"],
     deps = [
+        "//zenz:cpu",
         ":config_dialog",
         "//client",
         "//client:client_interface",
