@@ -107,7 +107,6 @@ QVBoxLayout* Card(QVBoxLayout* page) {
 }
 
 void Divider(QVBoxLayout* parent) {
-  if (parent->count() == 0) return;
   auto* rule = new QFrame;
   rule->setObjectName("settingsRule");
   rule->setFixedHeight(1);
@@ -147,8 +146,9 @@ class SwitchTitle final : public QLabel {
 };
 
 QLabel* Row(QVBoxLayout* card, const QString& name,
-            std::initializer_list<QWidget*> controls, const QString& hint = {}) {
-  Divider(card);
+            std::initializer_list<QWidget*> controls, const QString& hint = {},
+            QLabel* existing_hint = nullptr, bool leading_rule = false) {
+  if (card->count() || leading_rule) Divider(card);
   auto* row = new QHBoxLayout;
   row->setContentsMargins(16, 11, 16, 11);
   row->setSpacing(12);
@@ -158,8 +158,8 @@ QLabel* Row(QVBoxLayout* card, const QString& name,
   auto* toggle = qobject_cast<QCheckBox*>(last);
   QLabel* title = toggle ? new SwitchTitle(name, toggle) : Label(name, "settingTitle");
   text->addWidget(title);
-  auto* desc = Label(hint, "settingNote");
-  if (hint.isEmpty()) desc->hide();
+  auto* desc = existing_hint ? existing_hint : Label(hint, "settingNote");
+  if (!existing_hint && hint.isEmpty()) desc->hide();
   text->addWidget(desc);
   row->addLayout(text, 1);
   for (auto* widget : controls) {
@@ -171,7 +171,7 @@ QLabel* Row(QVBoxLayout* card, const QString& name,
 }
 
 QVBoxLayout* Fold(QVBoxLayout* card, const char* name, const QString& title) {
-  Divider(card);
+  if (card->count()) Divider(card);
   auto* button = new QToolButton;
   button->setObjectName(name);
   button->setProperty("disclosure", true);
@@ -202,7 +202,15 @@ class DownArrow final : public QWidget {
  public:
   explicit DownArrow(QComboBox* combo) : QWidget(combo) {
     setAttribute(Qt::WA_TransparentForMouseEvents);
-    setGeometry(combo->width() - 25, 8, 16, 16);
+    setFixedSize(16, 16);
+    combo->installEventFilter(this);
+    move(combo->width() - 25, (combo->height() - height()) / 2);
+  }
+  bool eventFilter(QObject*, QEvent* event) override {
+    if (event->type() == QEvent::Resize || event->type() == QEvent::Show) {
+      move(parentWidget()->width() - 25, (parentWidget()->height() - height()) / 2);
+    }
+    return false;
   }
   void paintEvent(QPaintEvent*) override {
     QPainter p(this);
@@ -342,24 +350,7 @@ SettingsLayout::SettingsLayout(QDialog* dialog, Ui::ConfigDialog& ui)
   Prediction();
   Dictionaries();
   Keys();
-  // Keep the existing editors intact. Use the same control font as the
-  // other pages so their intrinsic minimum width fits the narrower pane.
-  // The longest name of any installed font must not set the pane width.
-  for (auto* combo : ui_.inputAppearanceTab->findChildren<QComboBox*>()) {
-    if (combo->objectName().contains("FontComboBox")) {
-      combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-      combo->setMinimumContentsLength(8);
-    }
-  }
-  // Keep all three existing palette buttons in view on a 760 px window.
-  auto* editors = ui_.inputAppearanceTab->findChild<QTabWidget*>("rendererWindowAppearanceTabs");
-  if (editors && editors->parentWidget()->layout()) {
-    editors->parentWidget()->layout()->setContentsMargins(6, 9, 6, 9);
-  }
-  ui_.inputAppearanceTabLayout->setContentsMargins(4, 8, 4, 8);
-  ui_.inputAppearanceContentLayout->setContentsMargins(6, 8, 6, 8);
-  ui_.inputAppearanceScrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  AddPage("appearance", Text("Appearance", "見た目"), ui_.inputAppearanceTab);
+  Appearance();
   Other();
   About();
   connect(nav_, &QListWidget::currentRowChanged, stack_, &QStackedWidget::setCurrentIndex);
@@ -377,9 +368,7 @@ SettingsLayout::SettingsLayout(QDialog* dialog, Ui::ConfigDialog& ui)
   nav_->setFocus();
   Refresh();
   ApplyTheme();
-  for (auto* spin : stack_->findChildren<QSpinBox*>()) {
-    if (!ui_.inputAppearanceTab->isAncestorOf(spin)) StyleSpinBox(spin);
-  }
+  for (auto* spin : stack_->findChildren<QSpinBox*>()) StyleSpinBox(spin);
   qApp->installEventFilter(this);
   dialog->setMinimumSize(760, 470);
   const auto room = dialog->screen()->availableGeometry().size() - QSize(16, 36);
@@ -396,7 +385,8 @@ void SettingsLayout::AddPage(const char* id, const QString& title, QWidget* page
   stack_->addWidget(page);
 }
 
-QVBoxLayout* SettingsLayout::Page(const char* id, const QString& title) {
+QVBoxLayout* SettingsLayout::Page(const char* id, const QString& title,
+                                QStackedWidget* section) {
   auto* area = new QScrollArea;
   area->setObjectName(QString::fromLatin1(id) + "Page");
   area->setFrameShape(QFrame::NoFrame);
@@ -411,7 +401,12 @@ QVBoxLayout* SettingsLayout::Page(const char* id, const QString& title) {
   layout->setAlignment(Qt::AlignTop);
   layout->addWidget(Label(title, "settingsHeading"));
   area->setWidget(content);
-  AddPage(id, title, area);
+  if (section) {
+    section->addWidget(area);
+    AddPage(id, title, section);
+  } else {
+    AddPage(id, title, area);
+  }
   return layout;
 }
 
@@ -750,6 +745,127 @@ void SettingsLayout::Keys() {
   Row(card, Text("Ignore numeric keypad for selection", "テンキーの数字では選ばない"), {ui_.ignoreNumpadCandidateShortcutCheckBox});
 }
 
+void SettingsLayout::Appearance() {
+  auto* pages = new QStackedWidget;
+  pages->setObjectName("appearancePages");
+  auto* home = Page("appearance", Text("Appearance", "見た目"), pages);
+  connect(nav_, &QListWidget::currentRowChanged, pages, [pages] {
+    pages->setCurrentIndex(0);
+  });
+  auto* placement = Card(home);
+  auto* position = qobject_cast<QComboBox*>(Control("candidateWindowPositionComboBox"));
+  auto* gap = qobject_cast<QComboBox*>(Control("candidateWindowGapComboBox"));
+  Combo(position, 200);
+  Combo(gap, 200);
+  Row(placement, Text("Candidate and suggestion position", "候補と予測の窓の位置"),
+      {position}, {}, qobject_cast<QLabel*>(Control("candidateWindowPositionHint")));
+  Row(placement, Text("Gap from text", "文字とのすき間"), {gap});
+
+  auto* windows = Card(home);
+  auto* tabs = ui_.inputAppearanceTab->findChild<QTabWidget*>("rendererWindowAppearanceTabs");
+  // Keep the original editor instances and all their connections. The inner
+  // tab pages already contain a fixed preview and one scrollable editor.
+  auto editor = [&](const QString& id, const QString& title, const QString& hint,
+                    QWidget* content, QWidget* preview = nullptr,
+                    QVBoxLayout* section = nullptr) {
+    auto* change = new QPushButton(Text("Change...", "変更..."));
+    change->setObjectName(id + "Change");
+    change->setAccessibleName(title + " " + change->text());
+    change->setAutoDefault(false);
+    Row(section ? section : windows, title, {change}, hint, nullptr, section != nullptr);
+
+    auto* page = new QWidget;
+    page->setObjectName("appearanceEditor");
+    page->setAccessibleName(title);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(12, 13, 12, 6);
+    layout->setSpacing(6);
+    auto* bar = new QHBoxLayout;
+    bar->setContentsMargins(8, 0, 8, 0);
+    bar->setSpacing(12);
+    auto* back = new QPushButton(Text("‹ Appearance", "‹ 見た目"));
+    back->setObjectName(id + "Back");
+    back->setAutoDefault(false);
+    back->setProperty("appearanceBack", true);
+    bar->addWidget(back);
+    bar->addWidget(Label(title, "settingsHeading"), 1);
+    layout->addLayout(bar);
+
+    QScrollArea* scroll;
+    if (const int index = tabs->indexOf(content); index >= 0) {
+      tabs->removeTab(index);
+      layout->addWidget(content, 1);
+      content->show();
+      scroll = content->findChild<QScrollArea*>();
+    } else {
+      if (preview) layout->addWidget(preview);
+      scroll = new QScrollArea;
+      scroll->setWidgetResizable(true);
+      scroll->setFrameShape(QFrame::NoFrame);
+      scroll->setWidget(content);
+      layout->addWidget(scroll, 1);
+    }
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->widget()->setProperty("editorBody", true);
+    for (auto* combo : content->findChildren<QComboBox*>()) {
+      new DownArrow(combo);
+      if (combo->objectName().contains("Font")) {
+        combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        combo->setMinimumContentsLength(8);
+      }
+    }
+    pages->addWidget(page);
+    connect(change, &QPushButton::clicked, pages, [=] {
+      pages->setCurrentWidget(page);
+      scroll->verticalScrollBar()->setValue(0);
+      back->setFocus();
+    });
+    connect(back, &QPushButton::clicked, pages, [=] {
+      pages->setCurrentIndex(0);
+      change->setFocus();
+    });
+  };
+  editor("candidate", Text("Candidate window", "候補ウィンドウ"),
+         Text("Colors, size, font and shadow", "配色、大きさ、フォント、影"),
+         Control("candidateWindowAppearanceTab"));
+  editor("suggest", Text("Suggestion window", "サジェストウィンドウ"),
+         Text("Predictions while typing. Can match the candidate window.",
+              "入力中の予測の窓。候補ウィンドウと同じ見た目にもできます。"),
+         Control("suggestWindowAppearanceTab"));
+#if defined(__APPLE__) || defined(_WIN32)
+  // Only the navigation row depends on the saved ruby visibility setting.
+  // In particular, never discard or reset the editor while it is hidden.
+  auto* ruby = new QWidget;
+  auto* row = new QVBoxLayout(ruby);
+  row->setContentsMargins(0, 0, 0, 0);
+  row->setSpacing(0);
+  windows->addWidget(ruby);
+  editor("ruby", Text("Ruby window", "ルビウィンドウ"), {},
+         Control("rubyWindowAppearanceTab"), nullptr, row);
+  ruby->setVisible(ui_.showLiveConversionRubyWindow->isChecked());
+  connect(ui_.showLiveConversionRubyWindow, &QCheckBox::toggled,
+          ruby, &QWidget::setVisible);
+#endif
+  auto* status = Control("conversionStatusAppearanceGroupBox");
+  Control("conversionStatusHeaderLabel")->parentWidget()->hide();
+  status->layout()->setContentsMargins(0, 6, 0, 8);
+  editor("status", Text("Conversion status indicator", "変換状態インジケータ"),
+         Text("Badges for AI candidates and corrections", "AI候補あり、補正ありなどのバッジ"),
+         status, Control("conversionStatusLivePreview")->parentWidget());
+#ifdef _WIN32
+  editor("preedit", Text("Composition colors", "未確定文字の配色"), {},
+         ui_.preeditDisplayColorGroupBox);
+  editor("mode", Text("Input mode indicator", "入力モードの表示"), {},
+         Control("modeIndicatorAppearanceGroupBox"),
+         Control("modeIndicatorLivePreview")->parentWidget());
+#endif
+  auto* reset = Control("rendererAppearanceResetButton");
+  reset->setFixedWidth(108);
+  Row(Card(home),
+      Text("Reset the appearance of candidate, suggestion and related windows",
+           "候補・サジェストなどの窓の見た目を初期設定に戻す"), {reset});
+}
+
 void SettingsLayout::Other() {
 #if defined(__APPLE__) || defined(_WIN32) || !defined(NDEBUG)
   auto* page = Page("other", Text("Other", "その他"));
@@ -896,12 +1012,29 @@ void SettingsLayout::ApplyTheme() {
     #settingsCard {background:%7; border:1px solid %8; border-radius:10px;}
     #settingsRule {background:%3; border:none;}
     #settingsContent QLabel, #settingsContent QCheckBox {font-size:14px; color:%4;}
-    #inputAppearanceTab QWidget {font-size:13px;}
+    #appearanceEditor, #appearanceEditor QScrollArea {background:%1;}
+    #appearanceEditor QWidget {font-size:13px;}
+    #appearanceEditor #settingsHeading {font-size:18px; color:%4; font-weight:bold;}
+    #appearanceEditor QGroupBox {background:%7; color:%4; border:1px solid %8;
+        border-radius:9px; margin-top:10px; padding-top:8px;}
+    #appearanceEditor QGroupBox::title {subcontrol-origin:margin; left:10px; padding:0 4px;}
+    #appearanceEditor QScrollArea QWidget[editorBody="true"] {background:%1;}
+    #appearanceEditor QComboBox {background:%9; color:%4; border:1px solid %10;
+        border-radius:7px; padding:3px 8px; min-height:22px;}
+    #appearanceEditor QComboBox::drop-down {width:20px; border:none;}
+    #appearanceEditor QComboBox::down-arrow {image:none; width:0; height:0;}
+    #appearanceEditor QPushButton[appearanceBack="true"] {
+        color:%4; border:1px solid %10; border-radius:7px; padding:6px 11px; background:%9;}
+    #appearanceEditor QPushButton[appearanceBack="true"]:hover {background:%6;}
+    #appearanceEditor QPushButton[appearanceBack="true"]:focus,
+    #appearanceEditor QComboBox:focus {border-color:%12;}
+    #appearanceEditor QComboBox:disabled {color:%5;}
     #settingsContent QComboBox::drop-down {width:20px; border:1px solid transparent; border-radius:7px;}
     #settingsContent QComboBox::down-arrow {width:9px; height:7px;}
     #settingsFooter QDialogButtonBox {button-layout:3;}
     #settingsContent #settingsHeading {font-size:20px; font-weight:bold;}
     #settingsContent #detailHeading {font-size:13px; font-weight:bold;}
+    #settingsContent #candidateWindowPositionHint,
     #settingsContent #settingNote, #settingsContent #aboutModel {font-size:12px; color:%5;}
     #settingsContent QToolButton {text-align:left; padding-left:12px; background:transparent;
         border:1px solid transparent; color:%4; font-size:14px;}
@@ -911,18 +1044,18 @@ void SettingsLayout::ApplyTheme() {
         padding:3px 8px; min-height:22px;}
     #settingsContent QPushButton, #settingsFooter QPushButton {min-width:64px; padding:4px 12px;}
     #settingsFooter #settingsOk {background:%11; color:white; font-weight:bold; border-color:%11;}
-    #settingsContent QSpinBox {
+    #settingsPages QSpinBox {
         background:%9; color:%4; border:1px solid %10; border-radius:7px;
         font-size:13px; padding:3px 34px 3px 8px;}
-    #settingsContent QSpinBox:focus {border-color:%12;}
-    #settingsContent QSpinBox::up-button, #settingsContent QSpinBox::down-button {
+    #settingsPages QSpinBox:focus {border-color:%12;}
+    #settingsPages QSpinBox::up-button, #settingsPages QSpinBox::down-button {
         subcontrol-origin:border; subcontrol-position:top right;
         width:%16px; height:30px; background:transparent;
         border:0; border-left:1px solid %10;}
-    #settingsContent QSpinBox::down-button {right:%16px;}
-    #settingsContent QSpinBox::up-button {border-top-right-radius:6px; border-bottom-right-radius:6px;}
-    #settingsContent QSpinBox::up-button:hover, #settingsContent QSpinBox::down-button:hover {background:%6;}
-    #settingsContent QSpinBox::up-arrow, #settingsContent QSpinBox::down-arrow {image:none; width:0; height:0;}
+    #settingsPages QSpinBox::down-button {right:%16px;}
+    #settingsPages QSpinBox::up-button {border-top-right-radius:6px; border-bottom-right-radius:6px;}
+    #settingsPages QSpinBox::up-button:hover, #settingsPages QSpinBox::down-button:hover {background:%6;}
+    #settingsPages QSpinBox::up-arrow, #settingsPages QSpinBox::down-arrow {image:none; width:0; height:0;}
     #settingsPages QCheckBox, #settingsSubdialog QCheckBox {spacing:9px;}
     #settingsPages QCheckBox::indicator, #settingsSubdialog QCheckBox::indicator {
         width:16px; height:16px; border:1px solid %13; border-radius:4px; background:%9;}

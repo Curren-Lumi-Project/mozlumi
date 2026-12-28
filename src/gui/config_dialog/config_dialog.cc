@@ -5316,7 +5316,7 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
   enabled->setObjectName(QStringLiteral("conversionStatusEnabledCheckBox"));
   auto* enabled_row = new QWidget(status_group);
   auto* enabled_layout = new QHBoxLayout(enabled_row);
-  enabled_layout->setContentsMargins(24, 0, 12, 0);
+  enabled_layout->setContentsMargins(10, 0, 10, 0);
   enabled_layout->addWidget(enabled);
   status_root->addWidget(enabled_row);
 
@@ -5352,7 +5352,7 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     layout->setContentsMargins(0, is_basic ? 2 : 10, 0, 0);
     layout->setSpacing(5);
     auto* section_header = new QHBoxLayout;
-    section_header->setContentsMargins(24, 0, 16, 0);
+    section_header->setContentsMargins(10, 0, 10, 0);
     section_header->setSpacing(9);
     auto* name = new QLabel(title, section);
     section_header->addWidget(name);
@@ -5385,7 +5385,7 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     section_header->addStretch();
     layout->addLayout(section_header);
     auto* grid = new QGridLayout;
-    grid->setContentsMargins(24, 3, 16, 3);
+    grid->setContentsMargins(10, 3, 10, 3);
     grid->setHorizontalSpacing(9);
     grid->setVerticalSpacing(7);
     layout->addLayout(grid);
@@ -5397,7 +5397,9 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     auto* widget = new QComboBox(status_group);
     widget->setObjectName(QString::fromLatin1(id));
     widget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    grid->addWidget(new QLabel(label, status_group), row, column * 2);
+    auto* caption = new QLabel(label, status_group);
+    caption->setWordWrap(true);
+    grid->addWidget(caption, row, column * 2);
     grid->addWidget(widget, row, column * 2 + 1);
     QObject::connect(widget, QOverload<int>::of(&QComboBox::currentIndexChanged),
                      this, [this](int) {
@@ -5416,7 +5418,9 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     spin->setSuffix(suffix);
     spin->setMinimumWidth(88);
     spin->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    grid->addWidget(new QLabel(label, status_group), row, column * 2);
+    auto* caption = new QLabel(label, status_group);
+    caption->setWordWrap(true);
+    grid->addWidget(caption, row, column * 2);
     grid->addWidget(spin, row, column * 2 + 1);
     QObject::connect(spin, QOverload<int>::of(&QSpinBox::valueChanged),
                      this, [this](int) {
@@ -5539,15 +5543,9 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
   detail->setColumnStretch(1, 1);
   detail->setColumnStretch(3, 1);
 
-#if !defined(_WIN32) && !defined(__APPLE__)
-  auto* status_area = new QScrollArea(linux_window_tabs);
-  status_area->setWidgetResizable(true);
-  status_area->setWidget(status_group);
-  linux_window_tabs->addTab(status_area, StatusUiText(
-      "Conversion status", "変換状態インジケータ"));
-#else
+  // SettingsLayout moves the status preview above the scrolling controls
+  // on each desktop platform.
   inputAppearanceContentLayout->insertWidget(1, status_group);
-#endif
 
   QObject::connect(enabled, &QCheckBox::toggled, this, [this](bool) {
     UpdateConversionStatusPreview();
@@ -6469,9 +6467,8 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     // Keep the editor vertical-only; color labels are permitted to wrap,
     // avoiding a horizontal scrollbar at ordinary dialog widths.
     editor_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    editor_scroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    editor_scroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     editor_scroll->setFrameShape(QFrame::NoFrame);
-    editor_scroll->setFixedHeight(425);
     auto* editor = new QWidget(editor_scroll);
     auto* editor_layout = new QVBoxLayout(editor);
     // Restore visual breathing room inside the scrolling editor while
@@ -6623,6 +6620,13 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
                      placement_box), 2, 2);
       placement_layout->addWidget(dy, 2, 3);
 
+      for (int row : {1, 2}) {
+        for (int column : {0, 2}) {
+          auto* label = qobject_cast<QLabel*>(
+              placement_layout->itemAtPosition(row, column)->widget());
+          label->setWordWrap(true);
+        }
+      }
       auto* presets = new QHBoxLayout();
       presets->addWidget(new QLabel(StatusUiText("Presets", "定位置"),
                                     placement_box));

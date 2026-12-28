@@ -12,7 +12,7 @@
 #include <QtWidgets/QSpinBox>
 #include <QtWidgets/QToolButton>
 #include <QtWidgets/QStackedWidget>
-#include <QtWidgets/QTabWidget>
+#include <QtWidgets/QLineEdit>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QTimer>
@@ -448,6 +448,101 @@ void CheckStepButtons() {
   EXPECT_EQ(spin->value(), spin->minimum());
 }
 
+void CheckAppearance(LocalConfigClientFactory& factory) {
+  for (bool ruby : {false, true}) {
+    for (int action : {0, 1, 2, 3}) {  // No edit, Cancel, OK, Apply.
+      Config saved = ConfigHandler::GetProductDefaultConfig();
+      saved.set_show_live_conversion_ruby_window(ruby);
+      saved.set_ruby_window_horizontal_padding(12);
+      saved.set_candidate_window_size_percent(100);
+      // Use the dialog's serialized defaults as the baseline. An untouched
+      // save materializes optional fields, including the default palettes.
+      factory.memory = &saved;
+      {
+        ConfigDialog initial(ConfigDialog::LoginItems::kIsolated);
+        initial.findChild<QDialogButtonBox*>("configDialogButtonBox")
+            ->button(QDialogButtonBox::Ok)->click();
+      }
+      ASSERT_EQ(saved.show_live_conversion_ruby_window(), ruby);
+      ASSERT_EQ(saved.ruby_window_horizontal_padding(), 12);
+      const Config original = saved;
+      ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
+      auto* nav = dialog.findChild<QListWidget*>("settingsCategories");
+      dialog.show();
+      nav->setCurrentRow(6);
+      auto* home = dialog.findChild<QScrollArea*>("appearancePage");
+      auto* size = dialog.findChild<QSpinBox*>("candidateWindowSizePercentSpinBox");
+      ASSERT_TRUE(size && home && home->isVisible());
+      for (const QString& id : {"candidate", "suggest", "ruby", "status"}) {
+        auto* change = dialog.findChild<QPushButton*>(id + "Change");
+        auto* back = dialog.findChild<QPushButton*>(id + "Back");
+        ASSERT_TRUE(change && back);
+        ASSERT_EQ(change->isVisible(), id != "ruby" || ruby);
+        if (!change->isVisible()) continue;
+        change->click();
+        ASSERT_TRUE(back->isVisible());
+        EXPECT_FALSE(home->isVisible());
+        if (action != 0 && id == "candidate") size->setValue(120);
+        back->click();
+        EXPECT_TRUE(home->isVisible());
+        EXPECT_TRUE(google::protobuf::util::MessageDifferencer::Equals(saved, original));
+        change->click();
+        nav->setCurrentRow(2);
+        nav->setCurrentRow(6);
+        EXPECT_TRUE(home->isVisible());
+        EXPECT_EQ(size->value(), action == 0 ? 100 : 120);
+      }
+      auto* buttons = dialog.findChild<QDialogButtonBox*>("configDialogButtonBox");
+      buttons->button(action == 1 ? QDialogButtonBox::Cancel :
+                      action == 3 ? QDialogButtonBox::Apply : QDialogButtonBox::Ok)->click();
+      factory.memory = nullptr;
+      auto expected = original;
+      if (action >= 2) expected.set_candidate_window_size_percent(120);
+      google::protobuf::util::MessageDifferencer diff;
+      std::string changes;
+      diff.ReportDifferencesToString(&changes);
+      EXPECT_TRUE(diff.Compare(expected, saved)) << changes;
+    }
+  }
+}
+
+void CheckEditors(ConfigDialog& dialog, const QString& root, const QString& base) {
+  for (const QString& id : {"candidate", "suggest", "ruby", "status"}) {
+    auto* change = dialog.findChild<QPushButton*>(id + "Change");
+    auto* back = dialog.findChild<QPushButton*>(id + "Back");
+    ASSERT_TRUE(change && back && change->isVisible());
+    change->click();
+    for (int j = 0; j < 3; ++j) QApplication::processEvents();
+    const auto areas = back->parentWidget()->findChildren<QScrollArea*>();
+    ASSERT_EQ(areas.size(), 1);
+    auto* area = areas.first();
+    SCOPED_TRACE(id.toStdString());
+    EXPECT_EQ(area->horizontalScrollBar()->maximum(), 0);
+    auto* preview = dialog.findChild<QWidget*>(
+        id == "status" ? QString("conversionStatusLivePreview") :
+                         id + "WindowAppearancePreview");
+    ASSERT_TRUE(preview && preview->isVisible());
+    const auto position = preview->mapTo(&dialog, QPoint());
+    if (!root.isEmpty()) {
+      const auto path = QDir(root).filePath(base + "-" + id);
+      ASSERT_TRUE(dialog.grab().save(path + ".png"));
+      ASSERT_TRUE(area->widget()->grab().save(path + "-content.png"));
+    }
+    area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum());
+    QApplication::processEvents();
+    EXPECT_EQ(preview->mapTo(&dialog, QPoint()), position);
+    back->click();
+  }
+}
+
+void SaveDoubleSize(QWidget* widget, const QString& file) {
+  QPixmap pix(widget->size() * 2);
+  pix.setDevicePixelRatio(2);
+  pix.fill(widget->palette().color(QPalette::Window));
+  widget->render(&pix);
+  ASSERT_TRUE(pix.save(file));
+}
+
 void CheckPages() {
   const auto output = qEnvironmentVariable("MOZLUMI_SETTINGS_SHOTS");
   const auto palette = QApplication::palette();
@@ -462,6 +557,18 @@ void CheckPages() {
     install(tr, "tr");
     install(config, "config_dialog");
     install(about, "about_dialog");
+    if (!output.isEmpty()) {
+      ConfigHandler::SetConfig(ConfigHandler::GetProductDefaultConfig());
+      ConfigDialog defaults(ConfigDialog::LoginItems::kIsolated);
+      defaults.findChild<QListWidget*>("settingsCategories")->setCurrentRow(6);
+      defaults.show();
+      QApplication::processEvents();
+      EXPECT_FALSE(defaults.findChild<QPushButton*>("rubyChange")->isVisible());
+      EXPECT_TRUE(defaults.grab().save(QDir(output).filePath(lang + "-default-appearance.png")));
+    }
+    auto config_with_ruby = ConfigHandler::GetProductDefaultConfig();
+    config_with_ruby.set_show_live_conversion_ruby_window(true);
+    ConfigHandler::SetConfig(config_with_ruby);
     install(keymap, "keymap");
     ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
     auto* nav = dialog.findChild<QListWidget*>("settingsCategories");
@@ -492,21 +599,12 @@ void CheckPages() {
         const QString base = lang + "-" + variant + "-" + id;
         SCOPED_TRACE(base.toStdString());
         auto* area = qobject_cast<QScrollArea*>(page);
-        if (!area) area = page->findChild<QScrollArea*>("inputAppearanceScrollArea");
+        if (!area) area = page->findChild<QScrollArea*>("appearancePage");
         ASSERT_NE(area, nullptr);
         for (int j = 0; j < 3; ++j) QApplication::processEvents();
         area->verticalScrollBar()->setValue(0);
-        if (small && id == "appearance") {
-          auto* tabs = page->findChild<QTabWidget*>("rendererWindowAppearanceTabs");
-          ASSERT_NE(tabs, nullptr);
-          for (int k = 0; k < tabs->count(); ++k) {
-            tabs->setCurrentIndex(k);
-            QApplication::processEvents();
-            for (auto* inner : tabs->currentWidget()->findChildren<QScrollArea*>()) {
-              EXPECT_EQ(inner->horizontalScrollBar()->maximum(), 0) << inner->objectName().toStdString();
-            }
-          }
-          tabs->setCurrentIndex(0);
+        if (id == "appearance") {
+          ASSERT_NO_FATAL_FAILURE(CheckEditors(dialog, output, base));
         }
         EXPECT_EQ(area->horizontalScrollBar()->maximum(), 0);
         EXPECT_EQ(dialog.size(), small ? QSize(760,560) : QSize(900,700));
@@ -531,7 +629,7 @@ void CheckPages() {
               "predictionsEnabled suggestionsSizeSpinBox historySuggestCheckBox dictionarySuggestCheckBox realtimeConversionCheckBox historyLearningLevelComboBox chooseHistory incognitoModeCheckBox",
               "editUserDictionaryButton dictionaryPack1 dictionaryPack2 dictionaryPack3 dictionaryPack4 dictionaryPack5 dictionaryPack6 dictionaryPack7 dictionaryPack8 dictionaryPack9 dictionaryPack10 dictionaryPack11 localUsageDictionaryCheckBox singleKanjiConversionCheckBox symbolConversionCheckBox emoticonConversionCheckBox t13nConversionCheckBox zipcodeConversionCheckBox spellingCorrectionCheckBox calculatorCheckBox numberConversionCheckBox dateConversionCheckBox emojiConversionCheckBox",
               "keymapSettingComboBox editKeymapButton editRomanTableButton showCandidateWindowOnInitialConversionCheckBox selectionShortcutModeComboBox candidateShortcutOnlyAfterMoveCheckBox ignoreNumpadCandidateShortcutCheckBox",
-              "rendererWindowAppearanceTabs candidateWindowPositionComboBox candidateWindowGapComboBox",
+              "candidateChange suggestChange rubyChange statusChange rendererAppearanceResetButton candidateWindowPositionComboBox candidateWindowGapComboBox",
               "startupCheckBox mozlumiDebugLogCheckBox",
               "updateCheckCheckBox aboutVersion aboutModel"};
           for (auto name : QString::fromLatin1(controls[i]).split(' ')) {
@@ -555,6 +653,16 @@ void CheckPages() {
         if (output.isEmpty()) continue;
         const QDir dir(output);
         ASSERT_TRUE(dialog.grab().save(dir.filePath(base + ".png")));
+        if (dark && id == "ai") {
+          auto* fold = page->findChild<QToolButton*>("aiDetails");
+          fold->setChecked(true);
+          for (int j = 0; j < 3; ++j) QApplication::processEvents();
+          area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum());
+          QApplication::processEvents();
+          ASSERT_GT(area->verticalScrollBar()->maximum(), 0);
+          SaveDoubleSize(area, dir.filePath(base + "-controls-2x.png"));
+          fold->setChecked(false);
+        }
         if (area->verticalScrollBar()->maximum() > 0 && expanded) {
           QPixmap content(area->widget()->size());
           content.fill(theme.color(QPalette::Window));
@@ -566,6 +674,7 @@ void CheckPages() {
     QApplication::setPalette(palette);
   }
   QLocale::setDefault(locale);
+  ConfigHandler::SetConfig(ConfigHandler::GetProductDefaultConfig());
 }
 #endif
 
@@ -651,7 +760,7 @@ void CheckCandidatePlacement() {
   original.set_candidate_window_gap_percent(37);
   ConfigHandler::SetConfig(original);
   ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
-  auto* appearance = dialog.findChild<QWidget*>("inputAppearanceTab");
+  auto* appearance = dialog.findChild<QWidget*>("appearancePages");
   ASSERT_NE(appearance, nullptr);
   auto* nav = dialog.findChild<QListWidget*>("settingsCategories");
   ASSERT_NE(nav, nullptr);
@@ -732,7 +841,7 @@ void CheckCandidatePlacement() {
 void CapturePreviews(ConfigDialog& dialog, const QString& output_dir) {
   QDir output(output_dir);
   ASSERT_TRUE(output.exists());
-  auto* appearance = dialog.findChild<QWidget*>("inputAppearanceTab");
+  auto* appearance = dialog.findChild<QWidget*>("appearancePages");
   auto* section =
       dialog.findChild<QWidget*>("conversionStatusAppearanceGroupBox");
   auto* preset = dialog.findChild<QComboBox*>("conversionStatusPresetComboBox");
@@ -749,6 +858,7 @@ void CapturePreviews(ConfigDialog& dialog, const QString& output_dir) {
   auto* nav = dialog.findChild<QListWidget*>("settingsCategories");
   ASSERT_NE(nav, nullptr);
   nav->setCurrentRow(6);
+  dialog.findChild<QPushButton*>("statusChange")->click();
   dialog.show();
   const QPalette light = QApplication::palette();
   for (const bool dark : {false, true}) {
@@ -813,6 +923,18 @@ TEST_F(ConversionStatusConfigTest, LinuxOnlyOffersAvailableFeatures) {
   ASSERT_NO_FATAL_FAILURE(CheckDictionaryPacks());
   ASSERT_NO_FATAL_FAILURE(CheckCandidatePlacement());
   ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
+  dialog.show();
+  dialog.findChild<QListWidget*>("settingsCategories")->setCurrentRow(6);
+  EXPECT_EQ(dialog.findChild<QPushButton*>("rubyChange"), nullptr);
+  for (const QString& id : {"candidate", "suggest", "status"}) {
+    auto* change = dialog.findChild<QPushButton*>(id + "Change");
+    auto* back = dialog.findChild<QPushButton*>(id + "Back");
+    ASSERT_TRUE(change && change->isVisible() && back);
+    change->click();
+    ASSERT_TRUE(back->isVisible());
+    back->click();
+    EXPECT_TRUE(change->isVisible());
+  }
   for (const char* name : {"aiConversionCheckBox", "aiPlacement", "aiLearning",
                            "enterCommitCandidateComboBox", "editZenzFeedbackButton",
                            "zenzLiveCorrectionTopicLineEdit"}) {
@@ -869,8 +991,19 @@ TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
   ASSERT_NO_FATAL_FAILURE(CheckForms(factory));
   ASSERT_NO_FATAL_FAILURE(CheckStart());
   ASSERT_NO_FATAL_FAILURE(CheckStepButtons());
+  ASSERT_NO_FATAL_FAILURE(CheckAppearance(factory));
   ASSERT_NO_FATAL_FAILURE(CheckPages());
   ASSERT_NO_FATAL_FAILURE(CheckUnedited(factory));
+  {
+    Config saved = ConfigHandler::GetProductDefaultConfig();
+    const Config initial = saved;
+    factory.memory = &saved;
+    ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
+    dialog.findChild<QDialogButtonBox*>("configDialogButtonBox")
+        ->button(QDialogButtonBox::Ok)->click();
+    factory.memory = nullptr;
+    EXPECT_TRUE(google::protobuf::util::MessageDifferencer::Equivalent(initial, saved));
+  }
   ASSERT_NO_FATAL_FAILURE(CheckGroups(factory));
   ASSERT_NO_FATAL_FAILURE(CheckResetAndErase(factory));
 #endif

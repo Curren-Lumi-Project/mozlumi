@@ -30,7 +30,8 @@ class SettingsLayout final : public QObject {
   bool eventFilter(QObject* source, QEvent* event) override;
   void ApplyTheme();
   void AddPage(const char* id, const QString& title, QWidget* content);
-  QVBoxLayout* Page(const char* id, const QString& title);
+  QVBoxLayout* Page(const char* id, const QString& title,
+                    QStackedWidget* section = nullptr);
   QWidget* Control(const char* name) const;
   void Typing();
   void AI();
@@ -39,6 +40,7 @@ class SettingsLayout final : public QObject {
   void Prediction();
   void Dictionaries();
   void Keys();
+  void Appearance();
   void Other();
   void About();
 
