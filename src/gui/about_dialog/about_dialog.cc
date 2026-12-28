@@ -29,97 +29,18 @@
 
 #include "gui/about_dialog/about_dialog.h"
 
-#include <QCoreApplication>
-#include <QDir>
 #include <QtGui>
 #include <algorithm>
 #include <memory>
-#include <string>
 
-#include "absl/strings/str_cat.h"
-#include "base/file_util.h"
-#include "base/process.h"
-#include "base/run_level.h"
-#include "base/system_util.h"
-#include "base/version.h"
-#include "gui/about_dialog/model_info.h"
+#include "gui/about_dialog/about_details.h"
 #include "gui/base/util.h"
 
 namespace mozc {
 namespace gui {
 namespace {
-
-void defaultLinkActivated(const QString &str) {
-  QByteArray utf8 = str.toUtf8();
-  Process::OpenBrowser(std::string(utf8.data(), utf8.length()));
-}
-
-inline void Replace(QString &str, const char pattern[], const char repl[]) {
-  str.replace(QLatin1String(pattern), QLatin1String(repl));
-}
-
-inline void Replace(QString &str, const char pattern[], const QString &repl) {
-  str.replace(QLatin1String(pattern), repl);
-}
-
-QString ReplaceString(const QString &str) {
-  QString replaced(str);
-  Replace(replaced, "[ProductName]", GuiUtil::ProductName());
-
-#ifdef GOOGLE_JAPANESE_INPUT_BUILD
-  Replace(replaced, "[ProductUrl]", "https://www.google.co.jp/ime/");
-  Replace(replaced, "[ForumUrl]",
-          "https://support.google.com/gboard/community?hl=ja");
-  Replace(replaced, "[ForumName]", QObject::tr("product forum"));
-#else  // GOOGLE_JAPANESE_INPUT_BUILD
-  // Mozlumi: the product page on カレンラボ, and the repository (issues are
-  // not used).
-  Replace(replaced, "[ProductUrl]",
-          "https://note.curren-lumi.blog/mozlumi-download/");
-  Replace(replaced, "[ForumUrl]", "https://github.com/Curren-Lumi-Project/mozlumi");
-  Replace(replaced, "[ForumName]", "GitHub");
-#endif  // GOOGLE_JAPANESE_INPUT_BUILD
-
-  const std::string credit_filepath =
-      FileUtil::JoinPath(SystemUtil::GetDocumentDirectory(), "credits_en.html");
-  Replace(replaced, "credits_en.html", credit_filepath.c_str());
-
-  return replaced;
-}
-
-QString ModelText() {
-  const QDir app(QCoreApplication::applicationDirPath());
-#ifdef __APPLE__
-  // AboutDialog.app/Contents/MacOS is nested in the parent app's Resources.
-  // Resolve its sibling runtime even when inspecting an unpacked package.
-  const std::string runtime =
-      QDir::cleanPath(app.filePath("../../../ZenzRuntime")).toStdString();
-  const std::string notices;
-#else
-  const std::string runtime = app.absolutePath().toStdString();
-#ifdef _WIN32
-  const std::string notices = app.filePath("licenses").toStdString();
-#else
-  const std::string notices = SystemUtil::GetDocumentDirectory();
-#endif
-#endif
-  switch (GetBundledModel(runtime, notices)) {
-    case BundledModel::kCurrenV2Small:
-      return QCoreApplication::translate(
-          "AboutDialog",
-          "AI model: Curren v2 small (fine-tuned by Curren Lumi Project from "
-          "zenz-v3.2-small, CC BY-SA 4.0)");
-    case BundledModel::kZenzV32Small:
-      return QCoreApplication::translate(
-          "AboutDialog", "AI model: zenz-v3.2-small (Miwa-Keita, CC BY-SA 4.0)");
-    case BundledModel::kUnknown:
-      return {};
-  }
-  return {};
-}
-
 void SetLabelText(QLabel *label) {
-  label->setText(ReplaceString(label->text()));
+  label->setText(about::ReplaceString(label->text()));
 }
 }  // namespace
 
@@ -133,14 +54,7 @@ AboutDialog::AboutDialog(QWidget *parent)
   window_palette.setColor(QPalette::WindowText, QColor(0, 0, 0));
   setPalette(window_palette);
   setAutoFillBackground(true);
-#ifdef GOOGLE_JAPANESE_INPUT_BUILD
-  const std::string version_info = "(" + Version::GetMozcVersion() + ")";
-#else  // GOOGLE_JAPANESE_INPUT_BUILD
-  const std::string version_info = absl::StrCat(
-      Version::GetMozkeyReleaseVersion(), " (Build ",
-      Version::GetMozlumiBuild(), ")");
-#endif  // GOOGLE_JAPANESE_INPUT_BUILD
-  version_label->setText(QLatin1String(version_info.c_str()));
+  version_label->setText(about::VersionText());
   GuiUtil::ReplaceWidgetLabels(this);
 
   QPalette palette;
@@ -181,7 +95,7 @@ AboutDialog::AboutDialog(QWidget *parent)
   SetLabelText(label_terms);
   SetLabelText(label_credits);
 
-  const QString model = ModelText();
+  const QString model = about::ModelText();
   if (model.isEmpty()) {
     model_label->hide();
   } else {
@@ -227,15 +141,7 @@ void AboutDialog::SetLinkCallback(LinkCallbackInterface *callback) {
 }
 
 void AboutDialog::linkActivated(const QString &link) {
-  // we don't activate the link if about dialog is running as root
-  if (!RunLevel::IsValidClientRunLevel()) {
-    return;
-  }
-  if (callback_ != nullptr) {
-    callback_->linkActivated(link);
-  } else {
-    defaultLinkActivated(link);
-  }
+  about::OpenLink(link, callback_);
 }
 
 }  // namespace gui

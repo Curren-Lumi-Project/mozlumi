@@ -36,7 +36,7 @@ Any category is OK so far.
 
 Shortcut keys are configurable from the preferences dialog GUI.
 
-*   Preferences GUI > General tab > Keymap > Keymap style.
+*   Preferences > Keys > Keymap.
 
 There are three predefined keymaps
 

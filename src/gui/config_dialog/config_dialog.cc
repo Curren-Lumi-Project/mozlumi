@@ -29,6 +29,7 @@
 
 // Qt component of configure dialog for Mozc
 #include "gui/config_dialog/config_dialog.h"
+#include "gui/config_dialog/settings_layout.h"
 
 #include <QAbstractItemView>
 #include <QAbstractScrollArea>
@@ -377,12 +378,15 @@ void ConfigDialog::UpdateTypoStrengthRowEnabled() {
       typo_enter_checkbox_ == nullptr) {
     return;
   }
-  typo_strength_row_->setEnabled(typo_conversion_checkbox_->isChecked() ||
-                                 typo_enter_checkbox_->isChecked());
+  typo_strength_row_->setEnabled(typingCorrectionCheckBox->isChecked() &&
+      (typo_conversion_checkbox_->isChecked() || typo_enter_checkbox_->isChecked()));
 }
 
-ConfigDialog::ConfigDialog()
-    : client_(client::ClientFactory::NewClient()),
+void ConfigDialog::OpenAbout() { settings_->OpenAbout(); }
+
+ConfigDialog::ConfigDialog(LoginItems login_items)
+    : login_items_(login_items),
+      client_(client::ClientFactory::NewClient()),
       initial_ime_hot_key_disabled_(false),
       initial_startup_enabled_(false),
       suppress_apply_button_update_(true),
@@ -417,76 +421,30 @@ ConfigDialog::ConfigDialog()
                       inputAppearanceScrollAreaWidgetContents);
 
   if (!dictionary::kPacks.empty()) {
-    // Match the adjacent header and let the dictionary tab own scrolling.
-    auto *header = new QFrame(dictionaryTab);
-    header->setObjectName(QStringLiteral("dictionaryPacksHeader"));
-    auto *title = new QHBoxLayout(header);
-    title->setContentsMargins(userDictionaryHeader->layout()->contentsMargins());
-    title->setSpacing(userDictionaryHeader->layout()->spacing());
-    title->addWidget(new QLabel(
-        StatusUiText("Additional dictionaries", "追加辞書"), header));
-    auto *line = new QFrame(header);
-    line->setFrameShape(line_6->frameShape());
-    line->setFrameShadow(line_6->frameShadow());
-    line->setSizePolicy(line_6->sizePolicy());
-    title->addWidget(line);
-    InsertWidgetAfter(userDictionaryGroup, header);
-
     auto *group = new QFrame(dictionaryTab);
     group->setObjectName(QStringLiteral("dictionaryPacksGroup"));
-    auto *rows = new QVBoxLayout(group);
-    rows->setContentsMargins(userDictionaryGroup->layout()->contentsMargins());
-    rows->setSpacing(2);
+    auto *rows = new QGridLayout(group);
+    rows->setContentsMargins(16, 6, 16, 16);
+    rows->setSpacing(10);
     auto *notice = new QLabel(
         StatusUiText("Choose the dictionaries you want. All are built in and "
                      "work offline.",
                      "使いたい辞書だけオンにできます。辞書はアプリに入っているので、通信はしません"),
         group);
     notice->setWordWrap(true);
-    rows->addWidget(notice);
+    rows->addWidget(notice, 0, 0, 1, 2);
+    int index = 0;
 
     for (const auto &pack : dictionary::kPacks) {
-      rows->addSpacing(6);
       auto *box = new QCheckBox(StatusUiText(pack.name_en, pack.name_ja), group);
       box->setObjectName(QStringLiteral("dictionaryPack%1").arg(pack.number));
       dictionary_pack_checkboxes_.emplace(uint64_t{1} << pack.number, box);
-      rows->addWidget(box);
-      InsertDescriptionAfter(
-          box, StatusUiText(pack.description_en, pack.description_ja));
+      box->setToolTip(StatusUiText(pack.description_en, pack.description_ja));
+      rows->addWidget(box, 1 + index / 2, index % 2);
+      ++index;
     }
-    InsertWidgetAfter(header, group);
   }
 
-  // Keep short dialog windows usable on every tab. The Advanced and
-  // Appearance pages already have scroll areas in the .ui file; the other
-  // pages must also scroll instead of compressing wrapped explanatory text.
-  // Reparent the existing page layout so generated widget pointers, signal
-  // connections, translations and tab ordering remain unchanged.
-  const auto make_scrollable_tab = [&prepare_scroll_area](
-                                       QWidget* tab, const char* object_name) {
-    QLayout* contents_layout = tab->layout();
-    CHECK(contents_layout != nullptr);
-    auto* contents = new QWidget;
-    contents->setLayout(contents_layout);
-    contents_layout->setSizeConstraint(QLayout::SetMinAndMaxSize);
-
-    auto* area = new QScrollArea(tab);
-    area->setObjectName(QString::fromLatin1(object_name));
-    area->setWidgetResizable(true);
-    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    area->setWidget(contents);
-    prepare_scroll_area(area, contents);
-
-    auto* outer_layout = new QVBoxLayout(tab);
-    outer_layout->setContentsMargins(0, 0, 0, 0);
-    outer_layout->setSpacing(0);
-    outer_layout->addWidget(area);
-  };
-  make_scrollable_tab(basicTab, "basicScrollArea");
-  make_scrollable_tab(dictionaryTab, "dictionaryScrollArea");
-  make_scrollable_tab(suggestionsTab, "suggestionsScrollArea");
-  make_scrollable_tab(privacyTab, "privacyScrollArea");
-  make_scrollable_tab(miscTab, "miscScrollArea");
 
   // Move the existing TSF preedit widgets without recreating them. The
   // existing signal connections, config fields, and translations are reused.
@@ -524,13 +482,6 @@ ConfigDialog::ConfigDialog()
   // disable logging options
   miscLoggingWidget->setVisible(false);
 
-#if defined(__linux__)
-  // The last "misc" tab has no valid configs on Linux
-  const int misc_index = configDialogTabWidget->indexOf(miscTab);
-  if (misc_index >= 0) {
-    configDialogTabWidget->removeTab(misc_index);
-  }
-#endif  // __linux__
 #endif  // NDEBUG
 
   suggestionsSizeSpinBox->setRange(1, 9);
@@ -712,12 +663,6 @@ ConfigDialog::ConfigDialog()
   // signal/slot
   QObject::connect(configDialogButtonBox, SIGNAL(clicked(QAbstractButton *)),
                    this, SLOT(clicked(QAbstractButton *)));
-  QObject::connect(clearUserHistoryButton, SIGNAL(clicked()), this,
-                   SLOT(ClearUserHistory()));
-  QObject::connect(clearUserPredictionButton, SIGNAL(clicked()), this,
-                   SLOT(ClearUserPrediction()));
-  QObject::connect(clearUnusedUserPredictionButton, SIGNAL(clicked()), this,
-                   SLOT(ClearUnusedUserPrediction()));
   QObject::connect(editZenzFeedbackButton, SIGNAL(clicked()), this,
                    SLOT(EditZenzFeedback()));
   QObject::connect(editUserDictionaryButton, SIGNAL(clicked()), this,
@@ -983,7 +928,7 @@ ConfigDialog::ConfigDialog()
   // Mozlumi: whether the text committed in other applications is also used
   // as the AI context (zenz_context_across_apps). macOS only: the Windows
   // client does not tell the application yet.
-  zenz_context_across_apps_checkbox_ = new QCheckBox(
+  zenz_context_across_apps_checkbox_ = new ToggleSwitch(
       QString::fromUtf8("アプリを切り替えても、直前に確定した文を"
                         " AI の変換に使う"),
       aiConversionCheckBox->parentWidget());
@@ -1010,9 +955,9 @@ ConfigDialog::ConfigDialog()
     ai_candidate_first_description_label->setEnabled(ai);
     ai_candidate_auto_first_checkbox_->setEnabled(rank);
     ai_candidate_auto_first_description_label->setEnabled(rank);
-    ai_auto_first_strength_combobox_->parentWidget()->setEnabled(strength);
+    ai_auto_first_strength_combobox_->setEnabled(strength);
     strength_description->setEnabled(strength);
-    enter_commit_candidate_combobox_->parentWidget()->setEnabled(ai);
+    enter_commit_candidate_combobox_->setEnabled(ai);
     enter_commit_candidate_description_label->setEnabled(ai);
 
     zenzAdoptionCriteriaSectionWidget->setEnabled(ai);
@@ -1043,7 +988,7 @@ ConfigDialog::ConfigDialog()
     across_apps_description->setEnabled(ai);
 #endif  // __APPLE__
   };
-  for (auto *box : {aiConversionCheckBox, ai_candidate_first_checkbox_,
+  for (auto *box : {static_cast<QCheckBox*>(aiConversionCheckBox), ai_candidate_first_checkbox_,
                     ai_candidate_auto_first_checkbox_}) {
     QObject::connect(box, &QCheckBox::toggled, this, update_ai_options);
   }
@@ -1051,7 +996,7 @@ ConfigDialog::ConfigDialog()
   update_ai_options();
 
   // Mozlumi (1.3.6 Build 89): the parts and the strength of the typing
-  // correction, right under its switch in the suggestion tab. They are used
+  // correction, grouped under Typing errors. They are used
   // only while the switch is on.
   {
     QWidget *parent = typingCorrectionCheckBox->parentWidget();
@@ -1092,7 +1037,9 @@ ConfigDialog::ConfigDialog()
     const auto add_option = [options, options_layout](const char *text,
                                                       const char *name,
                                                       const char *description) {
-      auto *check_box = new QCheckBox(QString::fromUtf8(text), options);
+      QCheckBox* check_box = QString::fromLatin1(name) == "typoLearningCheckBox"
+                                  ? new ToggleSwitch(options) : new QCheckBox(options);
+      check_box->setText(QString::fromUtf8(text));
       check_box->setObjectName(QString::fromUtf8(name));
       options_layout->addWidget(check_box);
       InsertDescriptionAfter(check_box, QString::fromUtf8(description));
@@ -1116,7 +1063,7 @@ ConfigDialog::ConfigDialog()
         "打ち癖と打ち直しを覚えて、補正に使う", "typoLearningCheckBox",
         "よく選ぶ直し方や、打ち直した言葉を覚えて、次から補正に使います。"
         "オフにすると、新しく覚えず、覚えたものも使いません（覚えたものは"
-        "残ります。消すときは「学習履歴のクリア」）。シークレットモードや"
+        "残ります。消すときは「予測と学習」→「選んで消す...」→「変換の学習」）。シークレットモードや"
         "「学習しない」のときは、オンでも覚えません。");
     auto *row = new QWidget(options);
     row->setObjectName(QStringLiteral("typoCorrectionStrengthRow"));
@@ -1158,7 +1105,9 @@ ConfigDialog::ConfigDialog()
     typo_correction_options_ = options;
     // Mozlumi (Build 92): the strength is used only by the fixes of
     // conversions and of Enter.
-    typo_strength_row_ = row;
+    typo_strength_row_ = typo_strength_combobox_;
+    connect(typingCorrectionCheckBox, &QCheckBox::toggled, this,
+            &ConfigDialog::UpdateTypoStrengthRowEnabled);
     QObject::connect(typo_conversion_checkbox_, &QCheckBox::toggled, row,
                      [this](bool) { UpdateTypoStrengthRowEnabled(); });
     QObject::connect(typo_enter_checkbox_, &QCheckBox::toggled, row,
@@ -1166,8 +1115,7 @@ ConfigDialog::ConfigDialog()
   }
 
 #if defined(__APPLE__) || defined(_WIN32) || defined(__linux__)
-  // Mozlumi: daily update check, under its own "Update" heading in the
-  // Privacy tab.
+  // SettingsLayout places the daily check under About.
   update_check_checkbox_ = updateCheckCheckBox;
 #else   // __APPLE__ || _WIN32
   // The updater exists only on macOS and Windows.
@@ -1176,9 +1124,8 @@ ConfigDialog::ConfigDialog()
 #endif  // __APPLE__ || _WIN32
 
 #ifdef __APPLE__
-  // Mozlumi (1.3.4): the debug mode (mozlumi_debug_log), under its own
-  // heading after "Update" in the Privacy tab. macOS only: the logs and the
-  // export are made only by the macOS input method.
+  // Only the macOS input method records and exports logs.
+  // SettingsLayout moves the debug switch to Other.
   {
     QWidget *tab = updateCheckGroup->parentWidget();
     auto *header = new QFrame(tab);
@@ -1205,7 +1152,7 @@ ConfigDialog::ConfigDialog()
     auto *group_layout = new QVBoxLayout(group);
     group_layout->setContentsMargins(24, 9, 24, 9);
     group_layout->setSpacing(6);
-    mozlumi_debug_log_checkbox_ = new QCheckBox(
+    mozlumi_debug_log_checkbox_ = new ToggleSwitch(
         QString::fromUtf8("不具合を調べるための記録を残す（デバッグモード）"),
         group);
     mozlumi_debug_log_checkbox_->setObjectName(
@@ -1336,62 +1283,22 @@ ConfigDialog::ConfigDialog()
   IMEHotKeyDisabledCheckBox->setVisible(false);
 #endif  // _WIN32
 
-  // QScrollArea does not automatically propagate child minimumSizeHint().
-  // Recalculate the two tab widths after translations and platform filtering.
-  const auto synchronize_minimum_width = [](QScrollArea* area,
-                                            QWidget* contents,
-                                            QVBoxLayout* layout) {
-    // Mozlumi: widgets added or changed by code (the AI options, hidden rows,
-    // translations) reach the parent layouts only when the event loop runs,
-    // so activating `layout` alone used a stale, too small width and the page
-    // got a horizontal scroll bar with its right side cut off. Recalculate the
-    // nested layouts first, innermost first.
-    const QList<QWidget*> children = contents->findChildren<QWidget*>();
-    for (auto it = children.crbegin(); it != children.crend(); ++it) {
-      if (QLayout* child_layout = (*it)->layout()) {
-        child_layout->invalidate();
-        child_layout->activate();
-      }
-    }
-    layout->invalidate();
-    layout->activate();
-    const int content_width = contents->minimumSizeHint().width();
-    if (content_width > 0) {
-      const int scrollbar_width =
-          area->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, area);
-      int minimum_width =
-          content_width + scrollbar_width + 2 * area->frameWidth();
-      // Never ask for more than the screen can show.
-      if (const QScreen* screen = QGuiApplication::primaryScreen()) {
-        minimum_width = std::min(
-            minimum_width, screen->availableGeometry().width() * 9 / 10);
-      }
-      area->setMinimumWidth(minimum_width);
-    }
-  };
-  synchronize_minimum_width(inputSupportScrollArea,
-                            inputSupportScrollAreaWidgetContents,
-                            inputSupportContentLayout);
-#if defined(_WIN32) || defined(__APPLE__)
-  synchronize_minimum_width(inputAppearanceScrollArea,
-                            inputAppearanceScrollAreaWidgetContents,
-                            inputAppearanceContentLayout);
-#endif  // _WIN32 || __APPLE__
-#if defined(__linux__)
-  // The .ui file uses a compact cross-platform default. Linux has a larger
-  // interactive appearance editor: give it a useful initial viewport while
-  // retaining native fonts, DPI scaling, resizability and the visible footer.
-  if (const QScreen* screen = QGuiApplication::primaryScreen()) {
-    const QRect available = screen->availableGeometry();
-    resize(std::min(690, std::max(480, available.width() - 48)),
-           std::min(670, std::max(420, available.height() - 72)));
-  } else {
-    resize(690, 670);
-  }
-#endif  // __linux__
+  settings_ = new SettingsLayout(this, *this);
+  connect(findChild<QPushButton*>("chooseHistory"), &QPushButton::clicked,
+          this, &ConfigDialog::ChooseHistory);
+  connect(findChild<QPushButton*>("editCharacterForms"), &QPushButton::clicked,
+          this, &ConfigDialog::EnableApplyButton);
   RecordCurrentStateAsApplied();
   suppress_apply_button_update_ = false;
   EnableApplyButton();
+}
+
+ConfigDialog::~ConfigDialog() {
+  // Stop application-wide events before QWidget starts destroying the UI.
+  if (auto* app = QCoreApplication::instance()) {
+    if (settings_) app->removeEventFilter(settings_);
+    app->removeEventFilter(this);
+  }
 }
 
 bool ConfigDialog::SetConfig(const config::Config &config) {
@@ -1670,13 +1577,15 @@ bool ConfigDialog::Update() {
 #endif  // _WIN32
 
 #ifdef __APPLE__
-  if (startupCheckBox->isChecked()) {
-    if (!MacUtil::CheckPrelauncherLoginItemStatus()) {
-      MacUtil::AddPrelauncherLoginItem();
-    }
-  } else {
-    if (MacUtil::CheckPrelauncherLoginItemStatus()) {
-      MacUtil::RemovePrelauncherLoginItem();
+  if (login_items_ == LoginItems::kSystem) {
+    if (startupCheckBox->isChecked()) {
+      if (!MacUtil::CheckPrelauncherLoginItemStatus()) {
+        MacUtil::AddPrelauncherLoginItem();
+      }
+    } else {
+      if (MacUtil::CheckPrelauncherLoginItemStatus()) {
+        MacUtil::RemovePrelauncherLoginItem();
+      }
     }
   }
   if (update_check_checkbox_ != nullptr) {
@@ -2706,8 +2615,8 @@ void ShowZenzFeedbackManagementDialog(QWidget* parent,
                              "強い選択履歴として扱います。\n\n"
                              "そのため、この画面でフィードバック学習データを削除しても、"
                              "通常の変換履歴にすでに反映された内容は削除されません。"
-                             "通常の変換履歴を消したい場合は、設定画面の辞書タブ内にある"
-                             "学習履歴のクリアを使用してください。"));
+                             "通常の変換履歴を消したい場合は、設定の「予測と学習」で"
+                             "「選んで消す...」から「変換の学習」を選んでください。"));
                    });
 
   QHBoxLayout* search_layout = new QHBoxLayout;
@@ -3684,7 +3593,7 @@ namespace {
 QString StatusUiText(const char* english, const char* japanese) {
   const QString translated = QCoreApplication::translate("ConfigDialog", english);
   if (translated != QString::fromUtf8(english)) return translated;
-  return QLocale::system().language() == QLocale::Japanese
+  return QLocale().language() == QLocale::Japanese
              ? QString::fromUtf8(japanese) : translated;
 }
 
@@ -5415,7 +5324,7 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
   enabled->setObjectName(QStringLiteral("conversionStatusEnabledCheckBox"));
   auto* enabled_row = new QWidget(status_group);
   auto* enabled_layout = new QHBoxLayout(enabled_row);
-  enabled_layout->setContentsMargins(24, 0, 12, 0);
+  enabled_layout->setContentsMargins(10, 0, 10, 0);
   enabled_layout->addWidget(enabled);
   status_root->addWidget(enabled_row);
 
@@ -5451,7 +5360,7 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     layout->setContentsMargins(0, is_basic ? 2 : 10, 0, 0);
     layout->setSpacing(5);
     auto* section_header = new QHBoxLayout;
-    section_header->setContentsMargins(24, 0, 16, 0);
+    section_header->setContentsMargins(10, 0, 10, 0);
     section_header->setSpacing(9);
     auto* name = new QLabel(title, section);
     section_header->addWidget(name);
@@ -5484,7 +5393,7 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     section_header->addStretch();
     layout->addLayout(section_header);
     auto* grid = new QGridLayout;
-    grid->setContentsMargins(24, 3, 16, 3);
+    grid->setContentsMargins(10, 3, 10, 3);
     grid->setHorizontalSpacing(9);
     grid->setVerticalSpacing(7);
     layout->addLayout(grid);
@@ -5496,7 +5405,9 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     auto* widget = new QComboBox(status_group);
     widget->setObjectName(QString::fromLatin1(id));
     widget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    grid->addWidget(new QLabel(label, status_group), row, column * 2);
+    auto* caption = new QLabel(label, status_group);
+    caption->setWordWrap(true);
+    grid->addWidget(caption, row, column * 2);
     grid->addWidget(widget, row, column * 2 + 1);
     QObject::connect(widget, QOverload<int>::of(&QComboBox::currentIndexChanged),
                      this, [this](int) {
@@ -5515,7 +5426,9 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     spin->setSuffix(suffix);
     spin->setMinimumWidth(88);
     spin->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    grid->addWidget(new QLabel(label, status_group), row, column * 2);
+    auto* caption = new QLabel(label, status_group);
+    caption->setWordWrap(true);
+    grid->addWidget(caption, row, column * 2);
     grid->addWidget(spin, row, column * 2 + 1);
     QObject::connect(spin, QOverload<int>::of(&QSpinBox::valueChanged),
                      this, [this](int) {
@@ -5638,15 +5551,9 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
   detail->setColumnStretch(1, 1);
   detail->setColumnStretch(3, 1);
 
-#if !defined(_WIN32) && !defined(__APPLE__)
-  auto* status_area = new QScrollArea(linux_window_tabs);
-  status_area->setWidgetResizable(true);
-  status_area->setWidget(status_group);
-  linux_window_tabs->addTab(status_area, StatusUiText(
-      "Conversion status", "変換状態インジケータ"));
-#else
+  // SettingsLayout moves the status preview above the scrolling controls
+  // on each desktop platform.
   inputAppearanceContentLayout->insertWidget(1, status_group);
-#endif
 
   QObject::connect(enabled, &QCheckBox::toggled, this, [this](bool) {
     UpdateConversionStatusPreview();
@@ -6568,9 +6475,8 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
     // Keep the editor vertical-only; color labels are permitted to wrap,
     // avoiding a horizontal scrollbar at ordinary dialog widths.
     editor_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    editor_scroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    editor_scroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     editor_scroll->setFrameShape(QFrame::NoFrame);
-    editor_scroll->setFixedHeight(425);
     auto* editor = new QWidget(editor_scroll);
     auto* editor_layout = new QVBoxLayout(editor);
     // Restore visual breathing room inside the scrolling editor while
@@ -6722,6 +6628,13 @@ void ConfigDialog::InitializeRendererAppearanceControls() {
                      placement_box), 2, 2);
       placement_layout->addWidget(dy, 2, 3);
 
+      for (int row : {1, 2}) {
+        for (int column : {0, 2}) {
+          auto* label = qobject_cast<QLabel*>(
+              placement_layout->itemAtPosition(row, column)->widget());
+          label->setWordWrap(true);
+        }
+      }
       auto* presets = new QHBoxLayout();
       presets->addWidget(new QLabel(StatusUiText("Presets", "定位置"),
                                     placement_box));
@@ -7312,7 +7225,8 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   characterFormEditor->Load(config);
 
 #ifdef __APPLE__
-  startupCheckBox->setChecked(MacUtil::CheckPrelauncherLoginItemStatus());
+  startupCheckBox->setChecked(login_items_ == LoginItems::kSystem &&
+                              MacUtil::CheckPrelauncherLoginItemStatus());
   if (update_check_checkbox_ != nullptr) {
     update_check_checkbox_->setChecked(IsUpdateCheckEnabled());
   }
@@ -7729,15 +7643,6 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
     direct_commit_key |= config::Config::DIRECT_COMMIT_MIDDLE_DOT;
   }
   config->set_direct_commit_key(direct_commit_key);
-
-  // Mutual exclusion normalization.
-  if (config->use_auto_conversion()) {
-    config->set_use_direct_commit(false);
-    config->set_direct_commit_key(0);
-  } else if (config->use_direct_commit()) {
-    config->set_use_auto_conversion(false);
-    config->set_auto_conversion_key(0);
-  }
 
   GET_COMBOBOX(shiftKeyModeSwitchComboBox, ShiftKeyModeSwitch,
                shift_key_mode_switch);
@@ -8748,64 +8653,62 @@ void ConfigDialog::clicked(QAbstractButton *button) {
   }
 }
 
-void ConfigDialog::ClearUserHistory() {
-  if (QMessageBox::Ok !=
-      QMessageBox::question(
-          this, windowTitle(),
-          tr("This operation clears the conversion learning, including "
-             "learning reflected from accepted AI results, and the "
-             "learning of the typing correction (typo habits and retyped "
-             "fixes). Input history "
-             "data and AI learning data itself are not cleared. To remove "
-             "input history data, use \"Suggestion\" -> \"Clear all history\". "
-             "To manage AI learning data, use "
-             "\"Advanced\" -> \"AI Learning\". Do you want to continue?"),
-          QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel)) {
-    return;
+void ConfigDialog::ChooseHistory() {
+  QDialog question(this);
+  question.setObjectName("settingsSubdialog");
+  question.setWindowTitle(StatusUiText("Clear saved data", "覚えたものを消す"));
+  auto* layout = new QVBoxLayout(&question);
+  auto choice = [&](const QString& title, const char* name) {
+    auto* box = new QCheckBox(title, &question);
+    box->setObjectName(name);
+    layout->addWidget(box);
+    return box;
+  };
+  auto* learning = choice(StatusUiText("Conversion learning", "変換の学習"), "eraseLearning");
+  auto* all = choice(StatusUiText("All input history", "入力履歴（全部）"), "eraseAll");
+  auto* unused = choice(StatusUiText("Unused input history", "使っていない入力履歴"), "eraseUnused");
+  auto* notice = new QLabel(StatusUiText(
+      "Clearing conversion learning includes accepted AI results learned by conversion, "
+      "typing habits and retyped fixes. Input history is cleared only when selected. "
+      "AI learning data itself is not cleared. Manage it under AI conversion.",
+      "変換の学習には、確定した AI の結果から覚えた変換と、打ち癖・打ち直しも含みます。"
+      "入力履歴は選んだ場合だけ消します。AI 学習のデータ自体は消えません。"
+      "「AI変換」の「管理...」から消せます。"));
+  notice->setWordWrap(true);
+  notice->setMinimumWidth(350);
+  layout->addWidget(notice);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  layout->addWidget(buttons);
+  auto* ok = buttons->button(QDialogButtonBox::Ok);
+  ok->setText(StatusUiText("Clear selected", "選んだものを消す"));
+  ok->setEnabled(false);
+  ok->setObjectName("settingsOk");
+  auto* cancel = buttons->button(QDialogButtonBox::Cancel);
+  cancel->setText(StatusUiText("Cancel", "キャンセル"));
+  cancel->setDefault(true);
+  for (auto* box : {learning, all, unused}) {
+    connect(box, &QCheckBox::toggled, &question, [=] {
+      if (all->isChecked()) unused->setChecked(false);
+      unused->setEnabled(!all->isChecked());
+      ok->setEnabled(learning->isChecked() || all->isChecked() || unused->isChecked());
+    });
   }
+  connect(buttons, &QDialogButtonBox::accepted, &question, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &question, &QDialog::reject);
+  if (question.exec() != QDialog::Accepted || !ok->isEnabled()) return;
 
   client_->CheckVersionOrRestartServer();
-
-  if (!client_->ClearUserHistory()) {
-    QMessageBox::critical(this, windowTitle(),
-                          tr("Could not clear all learning history. "
-                             "Please try again."));
+  QStringList failed;
+  if (learning->isChecked() && !client_->ClearUserHistory()) failed << learning->text();
+  if (all->isChecked()) {
+    if (!client_->ClearUserPrediction()) failed << all->text();
+  } else if (unused->isChecked() && !client_->ClearUnusedUserPrediction()) {
+    failed << unused->text();
   }
-}
-
-void ConfigDialog::ClearUserPrediction() {
-  if (QMessageBox::Ok !=
-      QMessageBox::question(
-          this, windowTitle(), tr("Do you want to clear all history data?"),
-          QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel)) {
-    return;
-  }
-
-  client_->CheckVersionOrRestartServer();
-
-  if (!client_->ClearUserPrediction()) {
-    QMessageBox::critical(
-        this, windowTitle(),
-        tr("%1 Converter is not running. Settings were not saved.")
-            .arg(GuiUtil::ProductName()));
-  }
-}
-
-void ConfigDialog::ClearUnusedUserPrediction() {
-  if (QMessageBox::Ok !=
-      QMessageBox::question(
-          this, windowTitle(), tr("Do you want to clear unused history data?"),
-          QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel)) {
-    return;
-  }
-
-  client_->CheckVersionOrRestartServer();
-
-  if (!client_->ClearUnusedUserPrediction()) {
-    QMessageBox::critical(
-        this, windowTitle(),
-        tr("%1 Converter is not running. Operation was not executed.")
-            .arg(GuiUtil::ProductName()));
+  if (!failed.isEmpty()) {
+    QMessageBox::critical(this, windowTitle(), StatusUiText(
+        "Could not clear the following data. Please try again.\n%1",
+        "次の項目を消せませんでした。もう一度お試しください。\n%1").arg(failed.join("\n")));
   }
 }
 
@@ -8956,10 +8859,6 @@ void ConfigDialog::SelectAutoConversionSetting(int state) {
   toutenCheckBox->setEnabled(enabled);
   questionMarkCheckBox->setEnabled(enabled);
   exclamationMarkCheckBox->setEnabled(enabled);
-
-  if (enabled && useDirectCommit->isChecked()) {
-    useDirectCommit->setChecked(false);
-  }
 }
 
 void ConfigDialog::SelectDirectCommitSetting(int state) {
@@ -8974,10 +8873,6 @@ void ConfigDialog::SelectDirectCommitSetting(int state) {
   directCommitOpenBracketCheckBox->setEnabled(enabled);
   directCommitCloseBracketCheckBox->setEnabled(enabled);
   directCommitMiddleDotCheckBox->setEnabled(enabled);
-
-  if (enabled && useAutoConversion->isChecked()) {
-    useAutoConversion->setChecked(false);
-  }
 }
 
 void ConfigDialog::SelectSuggestionSetting(int state) {
@@ -8988,6 +8883,7 @@ void ConfigDialog::SelectSuggestionSetting(int state) {
   } else {
     presentationModeCheckBox->setEnabled(false);
   }
+  if (settings_) settings_->Refresh();
 }
 
 void ConfigDialog::ResetToDefaults() {
@@ -9127,6 +9023,7 @@ void ConfigDialog::RestorePreviousDefaultImeSetting() {
 }
 
 void ConfigDialog::UpdateDependentControls() {
+  if (settings_) settings_->Refresh();
 #ifdef _WIN32
   modeIndicatorThemeComboBox->setEnabled(useModeIndicator->isChecked());
 #endif  // _WIN32

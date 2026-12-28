@@ -1957,8 +1957,7 @@ NSString *TrimIncompleteSurrogateEdges(NSString *text) {
                                       header, &bundle)) {
     ShowMozlumiMessage(
         @"書き出す不具合の記録がありません。\n\n"
-        @"環境設定の「プライバシー」で「不具合を調べるための記録を残す"
-        @"（デバッグモード）」をオンにして、不具合が起きたあとに、"
+        @"環境設定の「その他」で「デバッグモード」をオンにして、不具合が起きたあとに、"
         @"もう一度書き出してください。");
     return;
   }

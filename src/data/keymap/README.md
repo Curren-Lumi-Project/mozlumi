@@ -4,7 +4,7 @@ Directory for keymaps (shortcut keys)
 
 Shortcut keys are configurable from the preferences dialog GUI.
 
-*   Preferences GUI > General tab > Keymap > Keymap style.
+*   Preferences > Keys > Keymap.
 
 ## Files
 

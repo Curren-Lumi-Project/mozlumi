@@ -35,8 +35,8 @@ Mozlumi は 3-Clause BSD License です。組み込みや作り変えはでき�
 - **AI変換（カレン）**: Space で変換すると、パソコンの中で動く AI「カレン」（Curren v2 small）が同じ文を変換し、違う部分があれば「AI」の印付きで候補に加えます。Option+Tab（Windows・Linux は Ctrl+Tab）で、文全体を AI で変換し直せます
 - **AI による補正の見直し**: 誤入力補正の候補を、AI が前の文の流れから見直し、合わないものを外したり、足したりします（「AI補正」の印）。前の文を返さないアプリでは、直前に確定した文を使います（メモリの中だけに置き、保存しません）
 - **入力履歴からの文のサジェスト**: 確定した文（句読点で終わる文も）を覚えて、次に打ち始めたときに候補に出します
-- **追加辞書**: アニメ・漫画・ゲーム、地元チェーン店、オーディオなど 11 種類の辞書から、使いたいものだけオンにできます（設定の「辞書」タブ。初期設定は全部オフ）。辞書はアプリに入っているので、通信はしません
-- **候補の窓の位置**: 候補と予測の窓を、入力中の文字の下と上のどちらに優先して出すかと、文字とのすき間を選べます（設定の「入力外観」タブ。初期設定は下・すき間なし）
+- **追加辞書**: アニメ・漫画・ゲーム、地元チェーン店、オーディオなど 11 種類の辞書から、使いたいものだけオンにできます（設定の「辞書」。初期設定は全部オフ）。辞書はアプリに入っているので、通信はしません
+- **候補の窓の位置**: 候補と予測の窓を、入力中の文字の下と上のどちらに優先して出すかと、文字とのすき間を選べます（設定の「見た目」。初期設定は下・すき間なし）
 
 | 入力 | 補正候補の例 |
 |---|---|
@@ -46,7 +46,7 @@ Mozlumi は 3-Clause BSD License です。組み込みや作り変えはでき�
 | `eega` | 映画 |
 | `syooryuukenwoutu` | 昇竜拳を打つ |
 
-誤入力補正は設定の「サジェスト」タブ、AI変換は「入力補助」タブでオン・オフできます（どちらも初期設定でオン）。
+誤入力補正は設定の「打ち間違い」、AI変換は「AI変換」でオン・オフできます（どちらも初期設定でオン）。
 
 Mozkey との違い: ライブ変換と Zenz ライブ補正は使いません。句読点を打ったときの自動確定は、初期設定でオフです。Mozkey 本体の説明は [docs/README_mozkey.md](docs/README_mozkey.md) にあります。
 
@@ -86,7 +86,7 @@ sudo apt install ./Mozlumi_linux_amd64.deb
 
 ### アップデート
 
-1 日 1 回 GitHub を確認し、新しい版があれば知らせます。毎日の確認は、設定の「プライバシー」タブで止められます。
+1 日 1 回 GitHub を確認し、新しい版があれば知らせます。毎日の確認は、設定の「もずるみについて」で止められます。
 
 - **macOS**: 入力メニューの「アップデートを確認...」からも確認できます。更新は管理者のパスワードを入れるだけで、ログアウトは不要です
 - **Windows**: 入力モードのメニューの「アップデートを確認」からも確認できます。更新するときは管理者の確認（ユーザーアカウント制御）が出ます。**更新したあとに、Windows を再起動してください**。再起動するまで、開いたままのアプリで候補の窓やバッジが出ないことがあります
@@ -162,8 +162,8 @@ We also ask the following (these are requests, not license conditions):
 - **AI conversion (Curren)**: on Space conversion, Curren (Curren v2 small), an AI running on your computer, converts the same text and, where it differs, adds its result marked "AI". Option+Tab (Ctrl+Tab on Windows and Linux) reconverts the whole sentence with the AI
 - **AI review of corrections**: the AI reviews typing corrections with the preceding text, removing those that do not fit and adding others (marked 「AI補正」). In apps that do not provide the preceding text, the text committed just before is used (kept only in memory, never saved)
 - **Sentence suggestions from input history**: committed sentences (including those ending with punctuation) are offered when you start typing them again
-- **Additional dictionaries**: 11 optional dictionaries, such as anime, manga and games, local chains, and audio. Turn on only the ones you want (「辞書」 tab of the settings; all off by default). They are built into the app and work offline
-- **Position of the candidate window**: choose whether the candidate and suggestion windows prefer below or above the text you are typing, and the gap from the text (「入力外観」 tab of the settings; below with no gap by default)
+- **Additional dictionaries**: 11 optional dictionaries, such as anime, manga and games, local chains, and audio. Turn on only the ones you want (Settings → Dictionaries, all off by default). They are built into the app and work offline
+- **Position of the candidate window**: choose whether the candidate and suggestion windows prefer below or above the text you are typing, and the gap from the text (Settings → Appearance, below with no gap by default)
 
 | Input | Example correction |
 |---|---|
@@ -173,7 +173,7 @@ We also ask the following (these are requests, not license conditions):
 | `eega` | 映画 |
 | `syooryuukenwoutu` | 昇竜拳を打つ |
 
-Typing correction is on the Suggest tab of the settings, and AI conversion on the Advanced tab (「入力補助」). Both are on by default.
+In settings, use Typing errors to adjust typing correction and AI conversion to adjust AI candidates. Both are on by default.
 
 Differences from Mozkey: live conversion and Zenz live correction are not used, and committing on punctuation is off by default. For Mozkey itself, see [docs/README_mozkey.md](docs/README_mozkey.md).
 
@@ -213,7 +213,7 @@ sudo apt install ./Mozlumi_linux_amd64.deb
 
 ### Updates
 
-Mozlumi checks GitHub once a day and lets you know when a new version is available. The daily check can be turned off on the Privacy tab of the settings.
+Mozlumi checks GitHub once a day and lets you know when a new version is available. The daily check can be turned off under Settings → About Mozlumi.
 
 - **macOS**: you can also check from "Check for Updates..." in the input menu. Updating only needs an administrator password, with no logout
 - **Windows**: you can also check from "Check for Updates" in the input mode menu. Updating asks for administrator approval (User Account Control). **Restart Windows after updating**. Until then, the candidate window and the badge may not appear in apps that were already open

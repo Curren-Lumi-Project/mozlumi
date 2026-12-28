@@ -46,11 +46,16 @@
 namespace mozc {
 namespace gui {
 
+class SettingsLayout;
+
 class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   Q_OBJECT;
 
  public:
-  ConfigDialog();
+  void OpenAbout();
+  enum class LoginItems { kSystem, kIsolated };
+  explicit ConfigDialog(LoginItems login_items = LoginItems::kSystem);
+  ~ConfigDialog() override;
 
   // Methods defined in the 'slots' section (Qt's extension) will be processed
   // by Qt's moc tool (moc.exe on Windows). Unfortunately, preprocessor macros
@@ -64,9 +69,7 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   // failure. See b/5935351 about how we found this issue.
  protected slots:
   virtual void clicked(QAbstractButton *button);
-  virtual void ClearUserHistory();
-  virtual void ClearUserPrediction();
-  virtual void ClearUnusedUserPrediction();
+  void ChooseHistory();
   virtual void EditZenzFeedback();
   virtual void EditUserDictionary();
   virtual void EditKeymap();
@@ -99,6 +102,7 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   bool eventFilter(QObject *obj, QEvent *event) override;
 
  private:
+  SettingsLayout* settings_ = nullptr;
   bool GetConfig(config::Config *config);
   bool SetConfig(const config::Config &config);
   void ConvertToProto(config::Config *config) const;
@@ -114,6 +118,7 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   void RecordCurrentStateAsApplied();
   bool IsModified() const;
 
+  const LoginItems login_items_;
   QWidget* conversion_status_preview_ = nullptr;
   std::unique_ptr<client::ClientInterface> client_;
   std::string custom_keymap_table_;
