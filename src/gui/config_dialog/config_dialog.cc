@@ -8643,6 +8643,7 @@ void ConfigDialog::clicked(QAbstractButton *button) {
 
 void ConfigDialog::ChooseHistory() {
   QDialog question(this);
+  question.setObjectName("settingsSubdialog");
   question.setWindowTitle(StatusUiText("Clear saved data", "覚えたものを消す"));
   auto* layout = new QVBoxLayout(&question);
   auto choice = [&](const QString& title, const char* name) {

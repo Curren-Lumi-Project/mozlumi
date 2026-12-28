@@ -9,6 +9,7 @@
 #include <QtCore/QTranslator>
 #include <QtCore/QUrl>
 #include <QtWidgets/QScrollBar>
+#include <QtWidgets/QSpinBox>
 #include <QtWidgets/QToolButton>
 #include <QtWidgets/QStackedWidget>
 #include <QtWidgets/QTabWidget>
@@ -401,6 +402,44 @@ void CheckStart() {
     EXPECT_TRUE(links.contains(about::ReplaceString("file://credits_en.html")));
     EXPECT_TRUE(QFileInfo::exists(QUrl(links.last()).toLocalFile()));
   }
+}
+
+void CheckStepButtons() {
+  ConfigHandler::SetConfig(ConfigHandler::GetProductDefaultConfig());
+  ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
+  dialog.findChild<QListWidget*>("settingsCategories")->setCurrentRow(3);
+  dialog.show();
+  QApplication::processEvents();
+  auto* spin = dialog.findChild<QSpinBox*>("suggestionsSizeSpinBox");
+  ASSERT_TRUE(spin && spin->isVisible() && spin->isEnabled());
+  auto click = [spin](int offset) {
+    const QPoint point(spin->width() - offset, spin->height() / 2);
+    for (auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+      QMouseEvent event(type, point, spin->mapToGlobal(point), Qt::LeftButton,
+                        type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+                        Qt::NoModifier);
+      QApplication::sendEvent(spin, &event);
+    }
+  };
+  auto press = [spin](Qt::Key key) {
+    QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+    QApplication::sendEvent(spin, &event);
+  };
+  spin->setValue(3);
+  click(15);
+  EXPECT_EQ(spin->value(), 4);
+  click(45);
+  EXPECT_EQ(spin->value(), 3);
+  press(Qt::Key_Up);
+  EXPECT_EQ(spin->value(), 4);
+  press(Qt::Key_Down);
+  EXPECT_EQ(spin->value(), 3);
+  spin->setValue(spin->maximum());
+  click(15);
+  EXPECT_EQ(spin->value(), spin->maximum());
+  spin->setValue(spin->minimum());
+  click(45);
+  EXPECT_EQ(spin->value(), spin->minimum());
 }
 
 void CheckPages() {
@@ -813,6 +852,7 @@ TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
   app.setFont(QFont("Hiragino Sans"));
   ASSERT_NO_FATAL_FAILURE(CheckForms(factory));
   ASSERT_NO_FATAL_FAILURE(CheckStart());
+  ASSERT_NO_FATAL_FAILURE(CheckStepButtons());
   ASSERT_NO_FATAL_FAILURE(CheckPages());
   ASSERT_NO_FATAL_FAILURE(CheckUnedited(factory));
   ASSERT_NO_FATAL_FAILURE(CheckGroups(factory));

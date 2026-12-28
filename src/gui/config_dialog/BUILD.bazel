@@ -149,6 +149,8 @@ mozc_qt_rcc(
         "config_dialog_ja.qm",
         "keymap_en.qm",
         "keymap_ja.qm",
+        "settings_check.png",
+        "settings_check@2x.png",
         "//gui/base:tr_en.qm",
         "//gui/base:tr_ja.qm",
     ],

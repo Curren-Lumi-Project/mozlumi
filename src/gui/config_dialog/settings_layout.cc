@@ -21,6 +21,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QStackedWidget>
 #include <QToolButton>
 #include <QTabWidget>
@@ -44,7 +45,7 @@ QString Text(const char* en, const char* ja) {
   return QString::fromUtf8(QLocale().language() == QLocale::Japanese ? ja : en);
 }
 
-QIcon CategoryIcon(const QString& id, const QColor& ink) {
+QPixmap CategoryIcon(const QString& id, const QColor& ink) {
   QPixmap pix(48, 48);
   pix.fill(Qt::transparent);
   QPainter p(&pix);
@@ -91,7 +92,7 @@ QIcon CategoryIcon(const QString& id, const QColor& ink) {
     p.drawLine(12,12,12,16);
   }
   p.end();
-  return QIcon(pix);
+  return pix;
 }
 
 QVBoxLayout* Card(QVBoxLayout* page) {
@@ -212,6 +213,61 @@ class DownArrow final : public QWidget {
   }
 };
 
+// Paint only the two signs. Qt still owns hit testing, acceleration,
+// keyboard handling, editing and the accessible spin box.
+constexpr int kStepWidth = 30;
+class SpinSigns final : public QWidget {
+ public:
+  explicit SpinSigns(QSpinBox* spin) : QWidget(spin), spin_(spin) {
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    spin->installEventFilter(this);
+    connect(spin, &QSpinBox::valueChanged, this, [this] { update(); });
+    resize(spin->size());
+  }
+
+ protected:
+  bool eventFilter(QObject*, QEvent* event) override {
+    if (event->type() == QEvent::Resize || event->type() == QEvent::Show) {
+      resize(spin_->size());
+    }
+    if (event->type() == QEvent::EnabledChange ||
+        event->type() == QEvent::PaletteChange) update();
+    return false;
+  }
+
+  void paintEvent(QPaintEvent*) override {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(spin_->palette().color(QPalette::Active, QPalette::Text),
+                  1.8, Qt::SolidLine, Qt::RoundCap));
+    const qreal y = height() / 2.0;
+    for (int i = 0; i < 2; ++i) {
+      const qreal x = width() - (1.5 - i) * kStepWidth;
+      const bool limit = i ? spin_->value() >= spin_->maximum()
+                           : spin_->value() <= spin_->minimum();
+      p.setOpacity(limit || !spin_->isEnabled() ? 0.35 : 1.0);
+      p.drawLine(QPointF(x - 4.5, y), QPointF(x + 4.5, y));
+      if (i) p.drawLine(QPointF(x, y - 4.5), QPointF(x, y + 4.5));
+    }
+  }
+
+ private:
+  QSpinBox* const spin_;
+};
+
+void StyleSpinBox(QSpinBox* spin) {
+  spin->ensurePolished();
+  const QFontMetrics metrics(spin->font());
+  int text_width = metrics.horizontalAdvance(spin->specialValueText());
+  for (int bound : {spin->minimum(), spin->maximum()}) {
+    const QString text = spin->prefix() + QString::number(bound) + spin->suffix();
+    text_width = std::max(text_width, metrics.horizontalAdvance(text));
+  }
+  spin->setFixedHeight(32);
+  spin->setMinimumWidth(std::max(120, text_width + 2 * kStepWidth + 26));
+  new SpinSigns(spin);
+}
+
 void Combo(QComboBox* combo, int width = 190) {
   combo->setMinimumContentsLength(0);
   combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -225,6 +281,7 @@ void EditCharacterForms(QDialog* parent, CharacterFormEditor* table) {
   table->Save(&old);
   auto* home = table->parentWidget();
   QDialog dialog(parent);
+  dialog.setObjectName("settingsSubdialog");
   dialog.setWindowTitle(Text("Character forms", "全角・半角"));
   auto* layout = new QVBoxLayout(&dialog);
   layout->addWidget(table);
@@ -318,6 +375,9 @@ SettingsLayout::SettingsLayout(QDialog* dialog, Ui::ConfigDialog& ui)
   nav_->setFocus();
   Refresh();
   ApplyTheme();
+  for (auto* spin : stack_->findChildren<QSpinBox*>()) {
+    if (!ui_.inputAppearanceTab->isAncestorOf(spin)) StyleSpinBox(spin);
+  }
   qApp->installEventFilter(this);
   dialog->setMinimumSize(760, 470);
   const auto room = dialog->screen()->availableGeometry().size() - QSize(16, 36);
@@ -491,17 +551,17 @@ void SettingsLayout::AI() {
 void SettingsLayout::Input() {
   auto* page = Page("input", Text("Input", "入力"));
   auto* card = Card(page);
-  Combo(ui_.inputModeComboBox);
+  Combo(ui_.inputModeComboBox, 216);
   Row(card, Text("Input method", "入力方式"), {ui_.inputModeComboBox});
-  Combo(ui_.punctuationsSettingComboBox, 96);
-  Combo(ui_.symbolsSettingComboBox, 96);
+  Combo(ui_.punctuationsSettingComboBox, 102);
+  Combo(ui_.symbolsSettingComboBox, 102);
   Row(card, Text("Punctuation and symbols", "句読点・記号"),
       {ui_.punctuationsSettingComboBox, ui_.symbolsSettingComboBox});
   punctuation_ = new QComboBox;
   punctuation_->setObjectName("punctuationAction");
   punctuation_->addItems({Text("Do nothing", "何もしない"), Text("Convert", "変換する"),
                           Text("Commit as typed", "そのまま確定する")});
-  Combo(punctuation_, 204);
+  Combo(punctuation_, 216);
   Row(card, Text("When typing punctuation", "句読点を打ったとき"), {punctuation_});
   auto marks = [card](std::initializer_list<QCheckBox*> boxes, int cols) {
     auto* body = new QWidget;
@@ -528,12 +588,12 @@ void SettingsLayout::Input() {
     Refresh();
   });
   card = Card(page);
-  Combo(ui_.spaceCharacterFormComboBox, 215);
+  Combo(ui_.spaceCharacterFormComboBox, 216);
   Row(card, Text("Space", "スペースの入力"), {ui_.spaceCharacterFormComboBox});
-  Combo(ui_.numpadCharacterFormComboBox, 215);
+  Combo(ui_.numpadCharacterFormComboBox, 216);
   Row(card, Text("Numeric keypad", "テンキーからの入力"), {ui_.numpadCharacterFormComboBox});
 #ifdef __APPLE__
-  Combo(ui_.yenSignComboBox, 215);
+  Combo(ui_.yenSignComboBox, 216);
   Row(card, Text("Yen key", "¥キーで入力する文字"), {ui_.yenSignComboBox});
 #endif
   auto* edit = new QPushButton(Text("Edit...", "編集..."));
@@ -543,7 +603,7 @@ void SettingsLayout::Input() {
     EditCharacterForms(dialog_, ui_.characterFormEditor);
   });
   card = Card(page);
-  Combo(ui_.shiftKeyModeSwitchComboBox, 215);
+  Combo(ui_.shiftKeyModeSwitchComboBox, 216);
   Row(card, Text("Switch input with Shift", "シフトキーでの入力切替"), {ui_.shiftKeyModeSwitchComboBox});
   Row(card, Text("Automatic alphanumeric mode", "自動英数変換"), {ui_.autoSwitchCompositionMode});
 #ifdef __APPLE__
@@ -747,7 +807,12 @@ void SettingsLayout::ApplyTheme() {
   };
   for (int i = 0; i < nav_->count(); ++i) {
     auto* item = nav_->item(i);
-    item->setIcon(CategoryIcon(item->data(Qt::UserRole).toString(), QColor(c("#6b655e", "#b5aea6"))));
+    const QString id = item->data(Qt::UserRole).toString();
+    QIcon icon(CategoryIcon(id, QColor(c("#6b655e", "#b5aea6"))));
+    const auto active = CategoryIcon(id, QColor(c("#9a4e00", "#ffc874")));
+    icon.addPixmap(active, QIcon::Selected);
+    icon.addPixmap(active, QIcon::Selected, QIcon::On);
+    item->setIcon(icon);
   }
   dialog_->setStyleSheet(QStringLiteral(R"(
     QDialog#ConfigDialog, #settingsPages, #settingsContent {background:%1;}
@@ -768,21 +833,56 @@ void SettingsLayout::ApplyTheme() {
     #settingsContent QToolButton {text-align:left; padding-left:12px; background:transparent;
         border:1px solid transparent; color:%4; font-size:14px;}
     #settingsContent QPushButton, #settingsFooter QPushButton,
-    #settingsContent QComboBox, #settingsContent QLineEdit, #settingsContent QSpinBox {
+    #settingsContent QComboBox, #settingsContent QLineEdit {
         background:%9; border:1px solid %10; border-radius:7px; color:%4; font-size:13px;
         padding:3px 8px; min-height:22px;}
     #settingsContent QPushButton, #settingsFooter QPushButton {min-width:64px; padding:4px 12px;}
     #settingsFooter #settingsOk {background:%11; color:white; font-weight:bold; border-color:%11;}
+    #settingsContent QSpinBox {
+        background:%9; color:%4; border:1px solid %10; border-radius:7px;
+        font-size:13px; padding:3px 34px 3px 8px;}
+    #settingsContent QSpinBox:focus {border-color:%12;}
+    #settingsContent QSpinBox::up-button, #settingsContent QSpinBox::down-button {
+        subcontrol-origin:border; subcontrol-position:top right;
+        width:%16px; height:30px; background:transparent;
+        border:0; border-left:1px solid %10;}
+    #settingsContent QSpinBox::down-button {right:%16px;}
+    #settingsContent QSpinBox::up-button {border-top-right-radius:6px; border-bottom-right-radius:6px;}
+    #settingsContent QSpinBox::up-button:hover, #settingsContent QSpinBox::down-button:hover {background:%6;}
+    #settingsContent QSpinBox::up-arrow, #settingsContent QSpinBox::down-arrow {image:none; width:0; height:0;}
+    #settingsPages QCheckBox, #settingsSubdialog QCheckBox {spacing:9px;}
+    #settingsPages QCheckBox::indicator, #settingsSubdialog QCheckBox::indicator {
+        width:16px; height:16px; border:1px solid %13; border-radius:4px; background:%9;}
+    #settingsPages QCheckBox::indicator:checked, #settingsSubdialog QCheckBox::indicator:checked {
+        background:%14; border-color:%14; image:url(:/settings_check.png);}
+    #settingsPages QCheckBox::indicator:focus, #settingsSubdialog QCheckBox::indicator:focus {
+        border:2px solid %12; width:14px; height:14px;}
+    #settingsPages QScrollBar:vertical,
+    #settingsSubdialog QScrollBar:vertical {background:transparent; width:12px; margin:0; border:0;}
+    #settingsPages QScrollBar::handle:vertical,
+    #settingsSubdialog QScrollBar::handle:vertical {background:%10; border-radius:3px; min-height:36px; margin:3px;}
+    #settingsPages QScrollBar::handle:vertical:hover,
+    #settingsSubdialog QScrollBar::handle:vertical:hover {background:%15;}
+    #settingsPages QScrollBar::add-line:vertical,
+    #settingsPages QScrollBar::sub-line:vertical,
+    #settingsSubdialog QScrollBar::add-line:vertical,
+    #settingsSubdialog QScrollBar::sub-line:vertical {height:0; border:0;}
+    #settingsPages QScrollBar::add-page:vertical,
+    #settingsPages QScrollBar::sub-page:vertical,
+    #settingsSubdialog QScrollBar::add-page:vertical,
+    #settingsSubdialog QScrollBar::sub-page:vertical {background:transparent;}
     #settingsContent QPushButton:hover, #settingsFooter QPushButton:hover,
     #settingsContent QToolButton:hover {background:%6; color:%4;}
     #settingsContent QWidget:disabled, #settingsFooter QPushButton:disabled {color:%5;}
     #settingsContent QPushButton:focus, #settingsContent QComboBox:focus,
     #settingsContent QLineEdit:focus, #settingsContent QToolButton:focus,
-    #settingsContent QSpinBox:focus, #settingsFooter QPushButton:focus {border:1px solid %11;}
+    #settingsFooter QPushButton:focus {border:1px solid %11;}
   )").arg(c("#f7f5f3","#1f1d1b"),c("#efece8","#272422"),c("#dcd7d0","#3a3633"),
           c("#24211e","#f2eee9"),c("#66615b","#b5aea6"),c("#fbdcab","#5c3b0c"),
           c("#ffffff","#2b2826"),c("#e2dfda","#3d3936"),c("#ffffff","#3a3633"))
-     .arg(c("#c9c4bd","#565049"), c("#a85500","#c26500")));
+     .arg(c("#c9c4bd","#565049"), c("#a85500","#c26500"), c("#a85500","#e08a1a"),
+          c("#8a837b","#9b938a"), c("#d07000","#c26500"), c("#a9a29a","#756e66"))
+     .arg(kStepWidth));
   // Keep the standard roles and clicked() signal, only change their order.
   auto* box = ui_.configDialogButtonBox;
   if (auto* buttons = qobject_cast<QBoxLayout*>(box->layout())) {
