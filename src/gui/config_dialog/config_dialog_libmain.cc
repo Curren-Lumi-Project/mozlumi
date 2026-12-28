@@ -68,11 +68,15 @@ std::unique_ptr<ConfigDialog> CreateSettingsWindow(
   auto* watcher = new QFileSystemWatcher(dialog.get());
   const QString lock = QString::fromStdString(helper.lock_filename());
   watcher->addPath(lock);
-  // A replacement drops the file watch. If creation is delayed, watch the
-  // parent only until the lock is present again.
+  // If creation is delayed, watch the parent only until the lock returns.
   const QString parent = QFileInfo(lock).absolutePath();
   auto rewatch = [watcher, lock, parent] {
-    if (watcher->files().contains(lock)) return;
+    if (watcher->files().contains(lock)) {
+      if (QFileInfo::exists(lock)) return;
+      // Linux can keep watching the unlinked inode until ProcessMutex
+      // closes its descriptor. Drop that stale watch before re-registering.
+      watcher->removePath(lock);
+    }
     if (!QFileInfo::exists(lock) && !watcher->directories().contains(parent)) {
       watcher->addPath(parent);
     }
