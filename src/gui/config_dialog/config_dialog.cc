@@ -996,7 +996,7 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
   update_ai_options();
 
   // Mozlumi (1.3.6 Build 89): the parts and the strength of the typing
-  // correction, right under its switch in the suggestion tab. They are used
+  // correction, grouped under Typing errors. They are used
   // only while the switch is on.
   {
     QWidget *parent = typingCorrectionCheckBox->parentWidget();
@@ -1063,7 +1063,7 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
         "打ち癖と打ち直しを覚えて、補正に使う", "typoLearningCheckBox",
         "よく選ぶ直し方や、打ち直した言葉を覚えて、次から補正に使います。"
         "オフにすると、新しく覚えず、覚えたものも使いません（覚えたものは"
-        "残ります。消すときは「学習履歴のクリア」）。シークレットモードや"
+        "残ります。消すときは「予測と学習」→「選んで消す...」→「変換の学習」）。シークレットモードや"
         "「学習しない」のときは、オンでも覚えません。");
     auto *row = new QWidget(options);
     row->setObjectName(QStringLiteral("typoCorrectionStrengthRow"));
@@ -1115,8 +1115,7 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
   }
 
 #if defined(__APPLE__) || defined(_WIN32) || defined(__linux__)
-  // Mozlumi: daily update check, under its own "Update" heading in the
-  // Privacy tab.
+  // SettingsLayout places the daily check under About.
   update_check_checkbox_ = updateCheckCheckBox;
 #else   // __APPLE__ || _WIN32
   // The updater exists only on macOS and Windows.
@@ -1125,9 +1124,8 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
 #endif  // __APPLE__ || _WIN32
 
 #ifdef __APPLE__
-  // Mozlumi (1.3.4): the debug mode (mozlumi_debug_log), under its own
-  // heading after "Update" in the Privacy tab. macOS only: the logs and the
-  // export are made only by the macOS input method.
+  // Only the macOS input method records and exports logs.
+  // SettingsLayout moves the debug switch to Other.
   {
     QWidget *tab = updateCheckGroup->parentWidget();
     auto *header = new QFrame(tab);
@@ -2609,8 +2607,8 @@ void ShowZenzFeedbackManagementDialog(QWidget* parent,
                              "強い選択履歴として扱います。\n\n"
                              "そのため、この画面でフィードバック学習データを削除しても、"
                              "通常の変換履歴にすでに反映された内容は削除されません。"
-                             "通常の変換履歴を消したい場合は、設定画面の辞書タブ内にある"
-                             "学習履歴のクリアを使用してください。"));
+                             "通常の変換履歴を消したい場合は、設定の「予測と学習」で"
+                             "「選んで消す...」から「変換の学習」を選んでください。"));
                    });
 
   QHBoxLayout* search_layout = new QHBoxLayout;

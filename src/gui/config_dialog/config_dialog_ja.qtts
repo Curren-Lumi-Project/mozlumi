@@ -410,8 +410,8 @@
     </message>
     <message>
         <location filename="config_dialog.ui" line="0"/>
-        <source>Configure and manage AI learning under [Advanced] -&gt; [AI Learning].</source>
-        <translation>※AI学習は、〔入力補助〕→〔AI 学習〕で設定・管理できます。</translation>
+        <source>Manage AI learning under AI conversion.</source>
+        <translation>AI 学習は「AI変換」の「管理...」から管理できます。</translation>
     </message>
     <message>
         <location filename="config_dialog.ui" line="0"/>
@@ -1141,11 +1141,6 @@
         <location filename="config_dialog.cc" line="407"/>
         <source>Failed to update config</source>
         <translation>設定の反映に失敗しました</translation>
-    </message>
-    <message>
-        <location filename="config_dialog.cc" line="718"/>
-        <source>This operation clears the conversion learning, including learning reflected from accepted AI results, and the learning of the typing correction (typo habits and retyped fixes). Input history data and AI learning data itself are not cleared. To remove input history data, use &quot;Suggestion&quot; -&gt; &quot;Clear all history&quot;. To manage AI learning data, use &quot;Advanced&quot; -&gt; &quot;AI Learning&quot;. Do you want to continue?</source>
-        <translation>通常の変換の学習と、誤入力補正の学習（打ち癖・打ち直し）がリセットされます。AIの結果から反映された変換学習も対象です。入力履歴データとAI学習データそのものはリセットされません。入力履歴データの削除は「サジェスト→全入力履歴を削除」、AI学習データの管理は「入力補助→AI 学習」から行えます。実行しますか？</translation>
     </message>
     <message>
         <location filename="config_dialog.cc" line="776"/>

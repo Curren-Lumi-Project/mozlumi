@@ -459,7 +459,7 @@
             <item row="2" column="0" colspan="2">
              <widget class="QLabel" name="zenzLearningIndependenceNoticeLabel">
               <property name="text">
-               <string>Configure and manage AI learning under [Advanced] -&gt; [AI Learning].</string>
+               <string>Manage AI learning under AI conversion.</string>
               </property>
               <property name="wordWrap">
                <bool>true</bool>
