@@ -390,7 +390,13 @@ void CheckStart() {
     EXPECT_EQ(dialog->findChild<QLabel*>("aboutVersion")->text(), about::VersionText());
     auto* model = dialog->findChild<QLabel*>("aboutModel");
     ASSERT_NE(model, nullptr);
-    EXPECT_EQ(model->text(), about::ModelText());
+    const auto* title = dialog->findChild<QLabel*>("aboutModelTitle");
+    ASSERT_NE(title, nullptr);
+    const QString separator = title->text() == "AI model" ? ": " : "：";
+    QString description = model->text();
+    EXPECT_TRUE(description.contains(QStringLiteral("CC\u00a0BY\u2011SA\u00a04.0")));
+    description.replace(QChar(0xa0), ' ').replace(QChar(0x2011), '-');
+    EXPECT_EQ(title->text() + separator + description, about::ModelText());
     EXPECT_TRUE(model->text().contains("Curren v2 small"));
     QStringList links;
     for (auto* b : dialog->findChildren<QPushButton*>()) {
@@ -534,6 +540,16 @@ void CheckPages() {
             ASSERT_EQ(widgets.size(), 1);
             EXPECT_TRUE(widgets.first()->isVisible());
             EXPECT_TRUE(page->isAncestorOf(widgets.first()));
+          }
+        }
+        if (id == "ai" && expanded) {
+          for (auto* spin : page->findChildren<QSpinBox*>()) {
+            SCOPED_TRACE(spin->objectName().toStdString());
+            EXPECT_FALSE(spin->accessibleName().isEmpty());
+            auto* edit = spin->findChild<QLineEdit*>();
+            ASSERT_TRUE(edit);
+            const QString text = QString::number(spin->maximum()) + spin->suffix();
+            EXPECT_GE(edit->width() - 4, edit->fontMetrics().horizontalAdvance(text));
           }
         }
         if (output.isEmpty()) continue;

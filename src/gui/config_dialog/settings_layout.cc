@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QDialogButtonBox>
 #include <QEvent>
+#include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
 #include <QLabel>
@@ -264,7 +265,8 @@ void StyleSpinBox(QSpinBox* spin) {
     text_width = std::max(text_width, metrics.horizontalAdvance(text));
   }
   spin->setFixedHeight(32);
-  spin->setMinimumWidth(std::max(120, text_width + 2 * kStepWidth + 26));
+  const int width = std::max(120, text_width + 2 * kStepWidth + 26);
+  spin->setMinimumWidth(std::max(spin->minimumWidth(), width));
   new SpinSigns(spin);
 }
 
@@ -514,38 +516,89 @@ void SettingsLayout::AI() {
   }
   connect(ui_.aiConversionCheckBox, &QCheckBox::toggled, this, [this] { Refresh(); });
   auto* details = Fold(Card(page), "aiDetails", Text("Advanced settings", "詳しい設定"));
-  auto field = [&](const QString& name, QWidget* w) {
-    auto* line = new QHBoxLayout;
-    auto* title = Label(name, "settingTitle");
-    title->setBuddy(w);
-    w->setAccessibleName(name);
-    line->addWidget(title);
-    line->addWidget(w, qobject_cast<QLineEdit*>(w) ? 2 : 0);
-    details->addLayout(line);
+  auto heading = [details](const QString& name) {
+    if (details->count()) details->addSpacing(10);
+    details->addWidget(Label(name, "detailHeading"));
   };
-  field(Text("Profile", "プロファイル"), ui_.zenzLiveCorrectionProfileLineEdit);
-  field(Text("Topic", "トピック"), ui_.zenzLiveCorrectionTopicLineEdit);
-  field(Text("Style", "スタイル"), ui_.zenzLiveCorrectionStyleLineEdit);
-  field(Text("Settings", "設定"), ui_.zenzLiveCorrectionSettingsLineEdit);
-  auto option = [details](QCheckBox* box, const QString& name) {
+  heading(Text("Context for AI", "AI に伝えること"));
+  auto* fields = new QGridLayout;
+  fields->setHorizontalSpacing(12);
+  fields->setVerticalSpacing(4);
+  fields->setColumnStretch(0, 1);
+  fields->setColumnStretch(1, 1);
+  auto field = [fields](int i, const QString& name, QLineEdit* edit) {
+    auto* label = Label(name, "settingNote");
+    label->setBuddy(edit);
+    edit->setAccessibleName(name);
+    fields->addWidget(label, (i / 2) * 2, i % 2);
+    fields->addWidget(edit, (i / 2) * 2 + 1, i % 2);
+  };
+  field(0, Text("Profile", "プロファイル"), ui_.zenzLiveCorrectionProfileLineEdit);
+  field(1, Text("Topic", "トピック"), ui_.zenzLiveCorrectionTopicLineEdit);
+  field(2, Text("Style", "スタイル"), ui_.zenzLiveCorrectionStyleLineEdit);
+  field(3, Text("Settings", "設定"), ui_.zenzLiveCorrectionSettingsLineEdit);
+  details->addLayout(fields);
+
+  auto option = [details](QCheckBox* box, const QString& name,
+                          std::initializer_list<QSpinBox*> spins = {}) {
     box->setText(name);
-    details->addWidget(box);
+    if (!spins.size()) {
+      details->addWidget(box);
+      return;
+    }
+    box->setMinimumHeight(32);
+    auto* row = new QFormLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setHorizontalSpacing(12);
+    row->setVerticalSpacing(6);
+    row->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    row->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    row->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto* numbers = new QHBoxLayout;
+    numbers->setSpacing(12);
+    numbers->addStretch();
+    for (auto* spin : spins) {
+      spin->setFixedWidth(160);
+      numbers->addWidget(spin);
+    }
+    row->addRow(box, numbers);
+    details->addLayout(row);
   };
-  option(ui_.zenzLiveCorrectionRightContextCheckBox, Text("Use following text", "右文脈を使う"));
-  ui_.zenzLiveCorrectionRightContextLengthSpinBox->setSuffix(Text(" chars", " 文字"));
-  ui_.zenzLiveCorrectionRightContextLengthSpinBox->setSpecialValueText(Text("Off", "使わない"));
-  ui_.zenzFeedbackMinKeyLengthSpinBox->setSuffix(Text(" chars", " 文字以上"));
-  field(Text("Following characters", "右文脈の長さ"), ui_.zenzLiveCorrectionRightContextLengthSpinBox);
-  option(ui_.zenzSuppressEmojiChangesCheckBox, Text("Suppress emoji conversion", "絵文字変換を抑制する"));
-  option(ui_.zenzStrictReadingPreservationCheckBox, Text("Strict reading preservation (experimental)", "厳密な読み保持（実験的）"));
-  option(ui_.zenzFeedbackRecordingCheckBox, Text("Record accepted and rejected AI candidates", "AI 補正の採用・却下を記録する"));
-  option(ui_.zenzFeedbackReuseCheckBox, Text("Use recorded feedback automatically", "記録したフィードバックを変換に自動利用する"));
-  option(ui_.zenzMozcHistoryLearningCheckBox, Text("Add accepted AI corrections to conversion history", "確定した AI 補正を通常の変換履歴に追加学習する"));
-  option(ui_.zenzFeedbackAutoBlockCheckBox, Text("Automatically block rejected corrections", "却下した AI 補正を自動ブロックする"));
-  field(Text("Minimum rejections", "最低拒否回数"), ui_.zenzFeedbackAutoBlockRejectThresholdSpinBox);
-  field(Text("Minimum rejection rate", "最低拒否割合"), ui_.zenzFeedbackAutoBlockMinimumRejectPercentageSpinBox);
-  option(ui_.zenzFeedbackMinKeyLengthCheckBox, Text("Skip automatic feedback for short readings", "短い読みではフィードバックを自動で使わない"));
-  field(Text("Minimum length", "自動利用する読みの長さ"), ui_.zenzFeedbackMinKeyLengthSpinBox);
+  auto* following = ui_.zenzLiveCorrectionRightContextLengthSpinBox;
+  following->setAccessibleName(Text("Characters to read after the cursor", "カーソルより後ろを見る文字数"));
+  following->setSuffix(Text(" chars", " 文字"));
+  following->setSpecialValueText(Text("Off", "使わない"));
+  option(ui_.zenzLiveCorrectionRightContextCheckBox,
+         Text("Use text after the cursor", "カーソルより後ろの文も見る"), {following});
+
+  heading(Text("AI results to exclude", "使わない AI の答え"));
+  option(ui_.zenzSuppressEmojiChangesCheckBox,
+         Text("Limit AI emoji conversion", "AI による絵文字変換を抑える"));
+  option(ui_.zenzStrictReadingPreservationCheckBox,
+         Text("Require an exact reading match (experimental)", "読みが少しでも違う答えは使わない（実験的）"));
+
+  heading(Text("Learning", "覚え方"));
+  option(ui_.zenzFeedbackRecordingCheckBox,
+         Text("Record accepted and rejected AI corrections", "AI の補正の採用・却下を記録する"));
+  option(ui_.zenzFeedbackReuseCheckBox,
+         Text("Automatically use these records for conversion", "記録を変換に自動で使う"));
+  option(ui_.zenzMozcHistoryLearningCheckBox,
+         Text("Also save committed AI corrections in conversion history",
+              "確定した AI の補正を、いつもの変換履歴にも覚えさせる"));
+  auto* count = ui_.zenzFeedbackAutoBlockRejectThresholdSpinBox;
+  auto* rate = ui_.zenzFeedbackAutoBlockMinimumRejectPercentageSpinBox;
+  count->setAccessibleName(Text("Rejections before blocking", "自動で止めるまでの回数"));
+  rate->setAccessibleName(Text("Rejection rate for blocking", "自動で止める却下の割合"));
+  count->setSuffix(Text(" or more", " 回以上"));
+  rate->setSuffix(Text(" % or more", " % 以上"));
+  option(ui_.zenzFeedbackAutoBlockCheckBox,
+         Text("Automatically block rejected corrections", "選ばれない補正を自動で止める"),
+         {count, rate});
+  auto* length = ui_.zenzFeedbackMinKeyLengthSpinBox;
+  length->setAccessibleName(Text("Minimum reading length to use records", "記録を使う最小の読みの文字数"));
+  length->setSuffix(Text(" chars min.", " 文字以上"));
+  option(ui_.zenzFeedbackMinKeyLengthCheckBox,
+         Text("Skip records for short readings", "短い読みでは記録を使わない"), {length});
 }
 
 void SettingsLayout::Input() {
@@ -562,7 +615,9 @@ void SettingsLayout::Input() {
   punctuation_->addItems({Text("Do nothing", "何もしない"), Text("Convert", "変換する"),
                           Text("Commit as typed", "そのまま確定する")});
   Combo(punctuation_, 216);
-  Row(card, Text("When typing punctuation", "句読点を打ったとき"), {punctuation_});
+  Row(card, Text("When typing punctuation", "句読点を打ったとき"), {punctuation_},
+      Text("Convert or commit the text so far when you type punctuation.",
+           "「、」「。」などを打つと、そこまでの文を変換したり確定したりできます。"));
   auto marks = [card](std::initializer_list<QCheckBox*> boxes, int cols) {
     auto* body = new QWidget;
     auto* grid = new QGridLayout(body);
@@ -598,7 +653,9 @@ void SettingsLayout::Input() {
 #endif
   auto* edit = new QPushButton(Text("Edit...", "編集..."));
   edit->setObjectName("editCharacterForms");
-  Row(card, Text("Character width", "全角・半角"), {edit});
+  Row(card, Text("Character width", "全角・半角"), {edit},
+      Text("Choose the width for katakana, letters, digits and symbols separately.",
+           "カタカナ、英字、数字、記号ごとに決めます。"));
   connect(edit, &QPushButton::clicked, this, [this] {
     EditCharacterForms(dialog_, ui_.characterFormEditor);
   });
@@ -628,10 +685,14 @@ void SettingsLayout::Prediction() {
                     ui_.realtimeConversionCheckBox}) details->addWidget(box);
   card = Card(page);
   Combo(ui_.historyLearningLevelComboBox, 228);
-  Row(card, Text("Conversion history", "変換の学習"), {ui_.historyLearningLevelComboBox});
+  Row(card, Text("Conversion history", "変換の学習"), {ui_.historyLearningLevelComboBox},
+      Text("Remember the candidates you select and show them higher next time.",
+           "選んだ候補を覚えて、次から上に出します。"));
   auto* choose = new QPushButton(Text("Choose...", "選んで消す..."));
   choose->setObjectName("chooseHistory");
-  Row(card, Text("Clear saved data", "覚えたものを消す"), {choose});
+  Row(card, Text("Clear saved data", "覚えたものを消す"), {choose},
+      Text("Choose conversion learning, input history or unused history to clear.",
+           "変換の学習、入力履歴、使っていない履歴から、消すものを選べます。"));
   Row(Card(page), Text("Incognito mode", "シークレットモード"), {ui_.incognitoModeCheckBox},
       ui_.incognitoModeMessage->text());
 }
@@ -731,24 +792,35 @@ void SettingsLayout::About() {
   header->addLayout(text, 1);
   page->addWidget(banner);
   Row(Card(page), Text("Check for updates once a day", "アップデートを 1 日 1 回確認する"),
-      {ui_.updateCheckCheckBox});
+      {ui_.updateCheckCheckBox},
+      Text("Contacts GitHub.",
+           "GitHub に問い合わせます。"));
   auto link = [this](QVBoxLayout* card, const QString& label, const char* target,
-                     const QString& action) {
+                     const QString& action, const QString& hint = {}) {
     auto* button = new QPushButton(action);
     const QString url = about::ReplaceString(QString::fromLatin1(target));
     button->setProperty("destination", url);
     button->setAccessibleName(label + " " + action);
     connect(button, &QPushButton::clicked, this, [url] { about::OpenLink(url); });
-    Row(card, label, {button});
+    Row(card, label, {button}, hint);
   };
   auto* links = Card(page);
-  link(links, Text("Product information", "製品情報"), "[ProductUrl]", Text("Open", "開く"));
+  link(links, Text("Product information", "製品情報"), "[ProductUrl]", Text("Open", "開く"),
+      Text("Open the Mozlumi page on Curren Lab in your browser.",
+           "カレンラボのもずるみのページを、ブラウザで開きます。"));
   link(links, "GitHub", "[ForumUrl]", Text("Open", "開く"));
   auto* credits = Card(page);
-  const QString model = about::ModelText();
+  QString model = about::ModelText();
   if (!model.isEmpty()) {
+    const bool japanese = model.startsWith(QStringLiteral("AI モデル："));
+    const QString title_text = japanese ? QStringLiteral("AI モデル") : QStringLiteral("AI model");
+    auto* title = Label(title_text, "aboutModelTitle");
+    title->setContentsMargins(16, 11, 16, 2);
+    credits->addWidget(title);
+    model.remove(0, title_text.size() + (japanese ? 1 : 2));
+    model.replace("CC BY-SA 4.0", QStringLiteral("CC\u00a0BY\u2011SA\u00a04.0"));
     auto* line = Label(model, "aboutModel");
-    line->setContentsMargins(16,12,16,16);
+    line->setContentsMargins(16, 0, 16, 12);
     credits->addWidget(line);
   }
   link(credits, Text("Open source software", "利用しているオープンソースソフトウェア"),
@@ -829,7 +901,8 @@ void SettingsLayout::ApplyTheme() {
     #settingsContent QComboBox::down-arrow {width:9px; height:7px;}
     #settingsFooter QDialogButtonBox {button-layout:3;}
     #settingsContent #settingsHeading {font-size:20px; font-weight:bold;}
-    #settingsContent #settingNote {font-size:12px; color:%5;}
+    #settingsContent #detailHeading {font-size:13px; font-weight:bold;}
+    #settingsContent #settingNote, #settingsContent #aboutModel {font-size:12px; color:%5;}
     #settingsContent QToolButton {text-align:left; padding-left:12px; background:transparent;
         border:1px solid transparent; color:%4; font-size:14px;}
     #settingsContent QPushButton, #settingsFooter QPushButton,
