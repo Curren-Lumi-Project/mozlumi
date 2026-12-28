@@ -23,8 +23,11 @@
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QToolButton>
+#include <QTabWidget>
 #include <QVBoxLayout>
 
+#include "gui/about_dialog/about_details.h"
+#include "gui/base/util.h"
 #include "gui/config_dialog/toggle_switch.h"
 #include "gui/config_dialog/ui_config_dialog.h"
 
@@ -191,11 +194,30 @@ QVBoxLayout* Fold(QVBoxLayout* card, const char* name, const QString& title) {
   return content;
 }
 
+// Only the indicator is custom. The combo box keeps its own input, popup,
+// accessible role and keyboard behavior.
+class DownArrow final : public QWidget {
+ public:
+  explicit DownArrow(QComboBox* combo) : QWidget(combo) {
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    setGeometry(combo->width() - 25, 8, 16, 16);
+  }
+  void paintEvent(QPaintEvent*) override {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(QApplication::palette().color(QPalette::Window).lightness() < 128
+                      ? QColor("#b5aea6") : QColor("#66615b"), 1.8,
+                  Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPolyline(QPolygonF{{4, 6}, {8, 10}, {12, 6}});
+  }
+};
+
 void Combo(QComboBox* combo, int width = 190) {
   combo->setMinimumContentsLength(0);
   combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
   combo->setFixedWidth(width);
   combo->setFixedHeight(32);
+  new DownArrow(combo);
 }
 
 void EditCharacterForms(QDialog* parent, CharacterFormEditor* table) {
@@ -252,25 +274,52 @@ SettingsLayout::SettingsLayout(QDialog* dialog, Ui::ConfigDialog& ui)
   ok->setText("OK");
   ok->setDefault(true);
   ui_.resetToDefaultsButton->setMinimumWidth(0);
-  ui_.resetToDefaultsButton->setText(Text("Reset to defaults", "初期設定に戻す"));
+  ui_.resetToDefaultsButton->setText(QLocale().language() == QLocale::Japanese
+                                            ? QStringLiteral("初期設定に戻す")
+                                            : QStringLiteral("Reset to defaults"));
   Typing();
   AI();
   Input();
   Prediction();
   Dictionaries();
   Keys();
-  ui_.inputAppearanceTabLayout->setContentsMargins(10, 8, 10, 8);
+  // Keep the existing editors intact. Use the same control font as the
+  // other pages so their intrinsic minimum width fits the narrower pane.
+  // The longest name of any installed font must not set the pane width.
+  for (auto* combo : ui_.inputAppearanceTab->findChildren<QComboBox*>()) {
+    if (combo->objectName().contains("FontComboBox")) {
+      combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+      combo->setMinimumContentsLength(8);
+    }
+  }
+  // Keep all three existing palette buttons in view on a 760 px window.
+  auto* editors = ui_.inputAppearanceTab->findChild<QTabWidget*>("rendererWindowAppearanceTabs");
+  if (editors && editors->parentWidget()->layout()) {
+    editors->parentWidget()->layout()->setContentsMargins(6, 9, 6, 9);
+  }
+  ui_.inputAppearanceTabLayout->setContentsMargins(4, 8, 4, 8);
+  ui_.inputAppearanceContentLayout->setContentsMargins(6, 8, 6, 8);
   ui_.inputAppearanceScrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   AddPage("appearance", Text("Appearance", "見た目"), ui_.inputAppearanceTab);
   Other();
   About();
   connect(nav_, &QListWidget::currentRowChanged, stack_, &QStackedWidget::setCurrentIndex);
   nav_->setCurrentRow(0);
+  // Follow the visual reading order rather than the old form's tab order.
+  QWidget* previous = nav_;
+  for (int i = 0; i < stack_->count(); ++i) {
+    for (auto* w : stack_->widget(i)->findChildren<QWidget*>()) {
+      if (!(w->focusPolicy() & Qt::TabFocus) || w->isWindow() || w->window() != dialog) continue;
+      if (w->focusProxy() || qobject_cast<QAbstractScrollArea*>(w)) continue;
+      QWidget::setTabOrder(previous, w);
+      previous = w;
+    }
+  }
   nav_->setFocus();
   Refresh();
   ApplyTheme();
   qApp->installEventFilter(this);
-  dialog->setMinimumSize(710, 470);
+  dialog->setMinimumSize(760, 470);
   const auto room = dialog->screen()->availableGeometry().size() - QSize(16, 36);
   dialog->resize(QSize(900, 700).boundedTo(room));
 }
@@ -423,6 +472,9 @@ void SettingsLayout::AI() {
     details->addWidget(box);
   };
   option(ui_.zenzLiveCorrectionRightContextCheckBox, Text("Use following text", "右文脈を使う"));
+  ui_.zenzLiveCorrectionRightContextLengthSpinBox->setSuffix(Text(" chars", " 文字"));
+  ui_.zenzLiveCorrectionRightContextLengthSpinBox->setSpecialValueText(Text("Off", "使わない"));
+  ui_.zenzFeedbackMinKeyLengthSpinBox->setSuffix(Text(" chars", " 文字以上"));
   field(Text("Following characters", "右文脈の長さ"), ui_.zenzLiveCorrectionRightContextLengthSpinBox);
   option(ui_.zenzSuppressEmojiChangesCheckBox, Text("Suppress emoji conversion", "絵文字変換を抑制する"));
   option(ui_.zenzStrictReadingPreservationCheckBox, Text("Strict reading preservation (experimental)", "厳密な読み保持（実験的）"));
@@ -500,7 +552,7 @@ void SettingsLayout::Input() {
 }
 
 void SettingsLayout::Prediction() {
-  auto* page = Page("prediction", Text("Prediction & learning", "予測と学習"));
+  auto* page = Page("prediction", Text("Predict & learn", "予測と学習"));
   auto* card = Card(page);
   predictions_ = new ToggleSwitch;
   predictions_->setObjectName("predictionsEnabled");
@@ -533,6 +585,16 @@ void SettingsLayout::Dictionaries() {
     auto* title = Label(Text("Additional dictionaries", "追加辞書"), "settingTitle");
     title->setContentsMargins(16,12,16,0);
     card->addWidget(title);
+    // The longest English names need a second line in the two-column list.
+    for (auto* box : packs->findChildren<QCheckBox*>()) {
+      QString name = box->text();
+      const int split = name.lastIndexOf(' ', name.size() / 2);
+      if (split > 0 && box->fontMetrics().horizontalAdvance(name) > 203) {
+        box->setAccessibleName(name);
+        name[split] = '\n';
+        box->setText(name);
+      }
+    }
     card->addWidget(packs);
   }
   auto* card = Card(page);
@@ -578,6 +640,7 @@ void SettingsLayout::Other() {
            "不具合を調べるための記録をこの Mac に残します。入力した文字そのものは記録しません。"));
 #elif defined(_WIN32)
   Card(page)->addWidget(ui_.miscDefaultIMEWidget);
+  Card(page)->addWidget(Control("windowsImeIconStyleGroup"));
   Card(page)->addWidget(ui_.miscAdministrationWidget);
 #endif
 #ifndef NDEBUG
@@ -589,19 +652,61 @@ void SettingsLayout::Other() {
 
 void SettingsLayout::About() {
   auto* page = Page("about", Text("About Mozlumi", "もずるみについて"));
+  auto* banner = new QWidget;
+  banner->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+  auto* header = new QHBoxLayout(banner);
+  header->setContentsMargins(0, 0, 0, 0);
+  auto* icon = new QLabel;
+  icon->setObjectName("aboutIcon");
+  icon->setPixmap(QPixmap(":/product_logo.png").scaled(144, 144, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+  icon->setFixedSize(72, 72);
+  icon->setScaledContents(true);
+  header->setSpacing(14);
+  header->addWidget(icon);
+  auto* text = new QVBoxLayout;
+  text->addStretch();
+  text->addWidget(Label(GuiUtil::ProductName(), "settingsHeading"));
+  text->addWidget(Label(about::VersionText(), "aboutVersion"));
+  text->addStretch();
+  header->addLayout(text, 1);
+  page->addWidget(banner);
   Row(Card(page), Text("Check for updates once a day", "アップデートを 1 日 1 回確認する"),
       {ui_.updateCheckCheckBox});
+  auto link = [this](QVBoxLayout* card, const QString& label, const char* target,
+                     const QString& action) {
+    auto* button = new QPushButton(action);
+    const QString url = about::ReplaceString(QString::fromLatin1(target));
+    button->setProperty("destination", url);
+    button->setAccessibleName(label + " " + action);
+    connect(button, &QPushButton::clicked, this, [url] { about::OpenLink(url); });
+    Row(card, label, {button});
+  };
+  auto* links = Card(page);
+  link(links, Text("Product information", "製品情報"), "[ProductUrl]", Text("Open", "開く"));
+  link(links, "GitHub", "[ForumUrl]", Text("Open", "開く"));
+  auto* credits = Card(page);
+  const QString model = about::ModelText();
+  if (!model.isEmpty()) {
+    auto* line = Label(model, "aboutModel");
+    line->setContentsMargins(16,12,16,16);
+    credits->addWidget(line);
+  }
+  link(credits, Text("Open source software", "利用しているオープンソースソフトウェア"),
+       "file://credits_en.html", Text("View list", "一覧を見る"));
+  page->addWidget(Label(QStringLiteral("Copyright 2026 Curren Lumi Project.\n"
+                                      "Portions Copyright 2026 koyasi777, 2010-2026 Google LLC."),
+                        "settingNote"));
 }
 
 void SettingsLayout::DescribePlacement() {
-    const int mode = placement_->currentIndex();
-    position_hint_->setText(mode == 0
+  const int mode = placement_->currentIndex();
+  position_hint_->setText(mode == 0
         ? Text("Keep the regular conversion first.", "通常の変換を 1 番目に残します。")
         : mode == 4
         ? Text("Prefer the AI candidate whenever available.", "AI の候補があれば 1 番目にします。")
         : Text("Use the first position when the context matches.",
                "前の文の流れにはっきり合うときだけ、1 番目にします。"));
-    position_hint_->show();
+  position_hint_->show();
 }
 
 void SettingsLayout::Refresh() {
@@ -654,6 +759,10 @@ void SettingsLayout::ApplyTheme() {
     #settingsCard {background:%7; border:1px solid %8; border-radius:10px;}
     #settingsRule {background:%3; border:none;}
     #settingsContent QLabel, #settingsContent QCheckBox {font-size:14px; color:%4;}
+    #inputAppearanceTab QWidget {font-size:13px;}
+    #settingsContent QComboBox::drop-down {width:20px; border:1px solid transparent; border-radius:7px;}
+    #settingsContent QComboBox::down-arrow {width:9px; height:7px;}
+    #settingsFooter QDialogButtonBox {button-layout:3;}
     #settingsContent #settingsHeading {font-size:20px; font-weight:bold;}
     #settingsContent #settingNote {font-size:12px; color:%5;}
     #settingsContent QToolButton {text-align:left; padding-left:12px; background:transparent;
@@ -674,6 +783,13 @@ void SettingsLayout::ApplyTheme() {
           c("#24211e","#f2eee9"),c("#66615b","#b5aea6"),c("#fbdcab","#5c3b0c"),
           c("#ffffff","#2b2826"),c("#e2dfda","#3d3936"),c("#ffffff","#3a3633"))
      .arg(c("#c9c4bd","#565049"), c("#a85500","#c26500")));
+  // Keep the standard roles and clicked() signal, only change their order.
+  auto* box = ui_.configDialogButtonBox;
+  if (auto* buttons = qobject_cast<QBoxLayout*>(box->layout())) {
+    buttons->addWidget(box->button(QDialogButtonBox::Cancel));
+    buttons->addWidget(box->button(QDialogButtonBox::Apply));
+    buttons->addWidget(box->button(QDialogButtonBox::Ok));
+  }
 }
 
 }  // namespace mozc::gui

@@ -45,6 +45,7 @@
 #define MOZC_GUI_BASE_SINGLETON_WINDOW_HELPER_H_
 
 #include <memory>
+#include <string>
 
 #include "absl/strings/string_view.h"
 #include "base/process_mutex.h"
@@ -62,6 +63,8 @@ class SingletonWindowHelper final {
 
   // Find previous window using 'name'.
   bool FindPreviousWindow();
+
+  std::string lock_filename() const { return mutex_->lock_filename(); }
 
   // Activate window.
   bool ActivatePreviousWindow();

@@ -35,18 +35,13 @@
 #include <QDialog>
 #include <memory>
 
+#include "gui/about_dialog/about_details.h"
 #include "gui/about_dialog/ui_about_dialog.h"
 
 class QImage;
 
 namespace mozc {
 namespace gui {
-
-class LinkCallbackInterface {
- public:
-  virtual ~LinkCallbackInterface() {}
-  virtual void linkActivated(const QString &str) = 0;
-};
 
 class AboutDialog : public QDialog, private Ui::AboutDialog {
   Q_OBJECT;

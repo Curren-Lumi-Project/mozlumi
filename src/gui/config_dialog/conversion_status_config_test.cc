@@ -6,9 +6,16 @@
 #include <memory>
 #include "google/protobuf/util/message_differencer.h"
 
+#include <QtCore/QTranslator>
+#include <QtCore/QUrl>
+#include <QtWidgets/QScrollBar>
+#include <QtWidgets/QToolButton>
+#include <QtWidgets/QStackedWidget>
+#include <QtWidgets/QTabWidget>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QTimer>
+#include <QtGui/QMouseEvent>
 #include <QtGui/QPalette>
 #include <QtGui/QKeyEvent>
 #include <QtWidgets/QApplication>
@@ -22,6 +29,9 @@
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QListWidget>
 
+#include "gui/base/singleton_window_helper.h"
+#include "gui/about_dialog/about_details.h"
+#include "gui/config_dialog/settings_window.h"
 #include "client/client.h"
 #include "client/client_interface.h"
 #include "client/client_mock.h"
@@ -32,6 +42,13 @@
 #include "protocol/config.pb.h"
 #include "testing/gunit.h"
 #include "testing/mozctest.h"
+
+#ifdef __APPLE__
+static void LoadTranslations() {
+  Q_INIT_RESOURCE(qrc_config_dialog);
+  Q_INIT_RESOURCE(qrc_about_dialog);
+}
+#endif
 
 namespace mozc::gui {
 namespace {
@@ -320,6 +337,182 @@ void CheckResetAndErase(LocalConfigClientFactory& factory) {
   }
   factory.memory = nullptr;
 }
+
+#ifdef __APPLE__
+void CheckForms(LocalConfigClientFactory& factory) {
+  Config memory = ConfigHandler::GetProductDefaultConfig();
+  factory.memory = &memory;
+  ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
+  auto* edit = dialog.findChild<QPushButton*>("editCharacterForms");
+  auto* table = dialog.findChild<QTableWidget*>("characterFormEditor");
+  ASSERT_TRUE(edit && table && table->rowCount() > 0);
+  const auto before = table->item(0, 2)->text();
+  const auto next = before == "Fullwidth" ? "Halfwidth" : "Fullwidth";
+  for (bool accept : {false, true}) {
+    QTimer::singleShot(0, [&] {
+      auto* forms = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+      ASSERT_NE(forms, nullptr);
+      EXPECT_TRUE(table->isVisible());
+      table->item(0, 2)->setText(next);
+      if (accept) forms->accept();
+      else forms->reject();
+    });
+    edit->click();
+    EXPECT_EQ(table->item(0, 2)->text(), accept ? next : before);
+  }
+  auto* apply = dialog.findChild<QDialogButtonBox*>("configDialogButtonBox")->button(QDialogButtonBox::Apply);
+  ASSERT_TRUE(apply->isEnabled());
+  apply->click();
+  EXPECT_EQ(memory.character_form_rules(0).conversion_character_form(),
+            before == "Fullwidth" ? Config::HALF_WIDTH : Config::FULL_WIDTH);
+  factory.memory = nullptr;
+}
+
+void CheckStart() {
+  for (auto mode : {SettingsStart::kTyping, SettingsStart::kAbout}) {
+    SingletonWindowHelper first("settings_test"), second("settings_test");
+    auto dialog = CreateSettingsWindow(first, mode, ConfigDialog::LoginItems::kIsolated);
+    ASSERT_NE(dialog, nullptr);
+    dialog->show();
+    QApplication::processEvents();
+    auto* nav = dialog->findChild<QListWidget*>("settingsCategories");
+    ASSERT_NE(nav, nullptr);
+    auto* focus = nav->nextInFocusChain();
+    for (int i = 0; i < 3000 && focus != nav; ++i) {
+      if (focus->isVisible() && focus->isEnabled() && (focus->focusPolicy() & Qt::TabFocus)) break;
+      focus = focus->nextInFocusChain();
+    }
+    if (mode == SettingsStart::kTyping) EXPECT_EQ(focus->objectName(), "typingCorrectionCheckBox");
+    EXPECT_EQ(nav->currentRow(), mode == SettingsStart::kTyping ? 0 : 8);
+    EXPECT_EQ(CreateSettingsWindow(second, SettingsStart::kAbout,
+                                   ConfigDialog::LoginItems::kIsolated), nullptr);
+    EXPECT_EQ(dialog->findChild<QLabel*>("aboutVersion")->text(), about::VersionText());
+    auto* model = dialog->findChild<QLabel*>("aboutModel");
+    ASSERT_NE(model, nullptr);
+    EXPECT_EQ(model->text(), about::ModelText());
+    EXPECT_TRUE(model->text().contains("Curren v2 small"));
+    QStringList links;
+    for (auto* b : dialog->findChildren<QPushButton*>()) {
+      if (b->property("destination").isValid()) links << b->property("destination").toString();
+    }
+    EXPECT_EQ(links.size(), 3);
+    EXPECT_TRUE(links.contains("https://note.curren-lumi.blog/mozlumi-download/"));
+    EXPECT_TRUE(links.contains("https://github.com/Curren-Lumi-Project/mozlumi"));
+    EXPECT_TRUE(links.contains(about::ReplaceString("file://credits_en.html")));
+    EXPECT_TRUE(QFileInfo::exists(QUrl(links.last()).toLocalFile()));
+  }
+}
+
+void CheckPages() {
+  const auto output = qEnvironmentVariable("MOZLUMI_SETTINGS_SHOTS");
+  const auto palette = QApplication::palette();
+  const QLocale locale;
+  for (const QString& lang : {QString("ja"), QString("en")}) {
+    QLocale::setDefault(QLocale(lang));
+    QTranslator tr, config, about, keymap;
+    auto install = [&lang](QTranslator& t, QString name) {
+      ASSERT_TRUE(t.load(":/" + name + "_" + lang + ".qm"));
+      QApplication::installTranslator(&t);
+    };
+    install(tr, "tr");
+    install(config, "config_dialog");
+    install(about, "about_dialog");
+    install(keymap, "keymap");
+    ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
+    auto* nav = dialog.findChild<QListWidget*>("settingsCategories");
+    auto* pages = dialog.findChild<QStackedWidget*>("settingsPages");
+    ASSERT_EQ(nav->count(), 9);
+    dialog.show();
+    const auto buttons = dialog.findChildren<QToolButton*>();
+    for (auto* b : buttons) {
+      if (b->property("disclosure").toBool()) EXPECT_FALSE(b->isChecked());
+    }
+    for (QString variant : {"light", "dark", "open", "small"}) {
+      const bool small = variant == "small";
+      const bool dark = variant == "dark";
+      const bool expanded = variant == "open" || small;
+      dialog.resize(small ? QSize(760,560) : QSize(900,700));
+      QPalette theme = dark ? QPalette(QColor("#35312f")) : QPalette(QColor("#efece8"));
+      theme.setColor(QPalette::Window, QColor(dark ? "#1f1d1b" : "#f7f5f3"));
+      QApplication::setPalette(theme);
+      for (auto* b : buttons) {
+        if (b->property("disclosure").toBool()) b->setChecked(expanded);
+      }
+      QApplication::processEvents();
+      EXPECT_TRUE(dialog.styleSheet().contains(dark ? "#1f1d1b" : "#f7f5f3"));
+      for (int i = 0; i < nav->count(); ++i) {
+        nav->setCurrentRow(i);
+        auto* page = pages->currentWidget();
+        const QString id = nav->currentItem()->data(Qt::UserRole).toString();
+        const QString base = lang + "-" + variant + "-" + id;
+        SCOPED_TRACE(base.toStdString());
+        auto* area = qobject_cast<QScrollArea*>(page);
+        if (!area) area = page->findChild<QScrollArea*>("inputAppearanceScrollArea");
+        ASSERT_NE(area, nullptr);
+        for (int j = 0; j < 3; ++j) QApplication::processEvents();
+        area->verticalScrollBar()->setValue(0);
+        if (small && id == "appearance") {
+          auto* tabs = page->findChild<QTabWidget*>("rendererWindowAppearanceTabs");
+          ASSERT_NE(tabs, nullptr);
+          for (int k = 0; k < tabs->count(); ++k) {
+            tabs->setCurrentIndex(k);
+            QApplication::processEvents();
+            for (auto* inner : tabs->currentWidget()->findChildren<QScrollArea*>()) {
+              EXPECT_EQ(inner->horizontalScrollBar()->maximum(), 0) << inner->objectName().toStdString();
+            }
+          }
+          tabs->setCurrentIndex(0);
+        }
+        EXPECT_EQ(area->horizontalScrollBar()->maximum(), 0);
+        EXPECT_EQ(dialog.size(), small ? QSize(760,560) : QSize(900,700));
+        if (small && i == 0) {
+          auto* typo = dialog.findChild<QCheckBox*>("typingCorrectionCheckBox");
+          EXPECT_FALSE(typo->accessibleName().isEmpty());
+          for (auto* label : page->findChildren<QLabel*>()) {
+            if (label->buddy() != typo) continue;
+            bool before = typo->isChecked();
+            QMouseEvent click(QEvent::MouseButtonRelease, QPointF(2,2), QPointF(2,2),
+                              Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(label, &click);
+            EXPECT_NE(before, typo->isChecked());
+            typo->click();
+          }
+        }
+        if (expanded) {
+          const char* controls[] = {
+              "typingCorrectionCheckBox typoCorrectionStrengthComboBox typoLearningCheckBox typoSuggestionCheckBox typoConversionCheckBox typoEnterCheckBox",
+              "aiConversionCheckBox aiPlacement enterCommitCandidateComboBox zenzContextAcrossAppsCheckBox aiLearning editZenzFeedbackButton zenzLiveCorrectionProfileLineEdit zenzLiveCorrectionTopicLineEdit zenzLiveCorrectionStyleLineEdit zenzLiveCorrectionSettingsLineEdit zenzLiveCorrectionRightContextCheckBox zenzLiveCorrectionRightContextLengthSpinBox zenzSuppressEmojiChangesCheckBox zenzStrictReadingPreservationCheckBox zenzFeedbackRecordingCheckBox zenzFeedbackReuseCheckBox zenzMozcHistoryLearningCheckBox zenzFeedbackAutoBlockCheckBox zenzFeedbackAutoBlockRejectThresholdSpinBox zenzFeedbackAutoBlockMinimumRejectPercentageSpinBox zenzFeedbackMinKeyLengthCheckBox zenzFeedbackMinKeyLengthSpinBox",
+              "inputModeComboBox punctuationsSettingComboBox symbolsSettingComboBox punctuationAction spaceCharacterFormComboBox numpadCharacterFormComboBox yenSignComboBox editCharacterForms shiftKeyModeSwitchComboBox autoSwitchCompositionMode useJapaneseLayout",
+              "predictionsEnabled suggestionsSizeSpinBox historySuggestCheckBox dictionarySuggestCheckBox realtimeConversionCheckBox historyLearningLevelComboBox chooseHistory incognitoModeCheckBox",
+              "editUserDictionaryButton dictionaryPack1 dictionaryPack2 dictionaryPack3 dictionaryPack4 dictionaryPack5 dictionaryPack6 dictionaryPack7 dictionaryPack8 dictionaryPack9 dictionaryPack10 dictionaryPack11 localUsageDictionaryCheckBox singleKanjiConversionCheckBox symbolConversionCheckBox emoticonConversionCheckBox t13nConversionCheckBox zipcodeConversionCheckBox spellingCorrectionCheckBox calculatorCheckBox numberConversionCheckBox dateConversionCheckBox emojiConversionCheckBox",
+              "keymapSettingComboBox editKeymapButton editRomanTableButton showCandidateWindowOnInitialConversionCheckBox selectionShortcutModeComboBox candidateShortcutOnlyAfterMoveCheckBox ignoreNumpadCandidateShortcutCheckBox",
+              "rendererWindowAppearanceTabs candidateWindowPositionComboBox candidateWindowGapComboBox",
+              "startupCheckBox mozlumiDebugLogCheckBox",
+              "updateCheckCheckBox aboutVersion aboutModel"};
+          for (auto name : QString::fromLatin1(controls[i]).split(' ')) {
+            SCOPED_TRACE(name.toStdString());
+            auto widgets = dialog.findChildren<QWidget*>(name);
+            ASSERT_EQ(widgets.size(), 1);
+            EXPECT_TRUE(widgets.first()->isVisible());
+            EXPECT_TRUE(page->isAncestorOf(widgets.first()));
+          }
+        }
+        if (output.isEmpty()) continue;
+        const QDir dir(output);
+        ASSERT_TRUE(dialog.grab().save(dir.filePath(base + ".png")));
+        if (area->verticalScrollBar()->maximum() > 0 && expanded) {
+          QPixmap content(area->widget()->size());
+          content.fill(theme.color(QPalette::Window));
+          area->widget()->render(&content);
+          ASSERT_TRUE(content.save(dir.filePath(base + "-content.png")));
+        }
+      }
+    }
+    QApplication::setPalette(palette);
+  }
+  QLocale::setDefault(locale);
+}
+#endif
 
 void ExpectColors(const ConfigDialog& dialog, bool defaults) {
   for (const SampleColor& sample : kColors) {
@@ -615,6 +808,12 @@ TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
   LocalConfigClientFactory factory;
   ASSERT_NO_FATAL_FAILURE(CheckToggle());
 #ifdef __APPLE__
+  LoadTranslations();
+  app.setStyle("Fusion");
+  app.setFont(QFont("Hiragino Sans"));
+  ASSERT_NO_FATAL_FAILURE(CheckForms(factory));
+  ASSERT_NO_FATAL_FAILURE(CheckStart());
+  ASSERT_NO_FATAL_FAILURE(CheckPages());
   ASSERT_NO_FATAL_FAILURE(CheckUnedited(factory));
   ASSERT_NO_FATAL_FAILURE(CheckGroups(factory));
   ASSERT_NO_FATAL_FAILURE(CheckResetAndErase(factory));

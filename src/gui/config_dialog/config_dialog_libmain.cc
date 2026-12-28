@@ -31,6 +31,8 @@
 
 #include <QApplication>
 #include <QDialog>
+#include <QFileSystemWatcher>
+#include <memory>
 #include <QStringList>
 #include <QtGui>
 #include <string>
@@ -40,24 +42,56 @@
 #include "gui/base/util.h"
 #include "gui/config_dialog/config_dialog.h"
 
-int RunConfigDialog(int argc, char *argv[]) {
+#include "gui/config_dialog/settings_window.h"
+
+// Q_INIT_RESOURCE needs to resolve the generated symbols in the global namespace.
+static void LoadSettingsResources() {
   Q_INIT_RESOURCE(qrc_config_dialog);
-  auto app = mozc::gui::GuiUtil::InitQt(argc, argv);
+  Q_INIT_RESOURCE(qrc_about_dialog);
+}
 
-  std::string name = "config_dialog.";
-  name += mozc::SystemUtil::GetDesktopNameAsString();
-  mozc::gui::SingletonWindowHelper window_helper(name);
-  if (window_helper.FindPreviousWindow()) {
-    // already running
-    window_helper.ActivatePreviousWindow();
-    return -1;
+namespace mozc::gui {
+std::unique_ptr<ConfigDialog> CreateSettingsWindow(
+    SingletonWindowHelper& helper, SettingsStart start, ConfigDialog::LoginItems login) {
+  if (helper.FindPreviousWindow()) {
+#ifdef _WIN32
+    helper.ActivatePreviousWindow();
+#endif
+    return nullptr;
   }
+  auto dialog = std::make_unique<ConfigDialog>(login);
+#ifndef _WIN32
+  // The POSIX mutex opens its file with O_TRUNC before attempting F_SETLK.
+  // Another launch therefore changes the lock file even if the lock is held.
+  // Watch that change instead of trying to read the now empty PID record.
+  auto* watcher = new QFileSystemWatcher(dialog.get());
+  watcher->addPath(QString::fromStdString(helper.lock_filename()));
+  QObject::connect(watcher, &QFileSystemWatcher::fileChanged, dialog.get(),
+                   [window = dialog.get()] {
+    if (window->isMinimized()) window->showNormal();
+    window->raise();
+    window->activateWindow();
+  });
+#endif
+  if (start == SettingsStart::kAbout) dialog->OpenAbout();
+  return dialog;
+}
 
-  mozc::gui::GuiUtil::InstallTranslator("config_dialog");
-  mozc::gui::GuiUtil::InstallTranslator("keymap");
-  mozc::gui::ConfigDialog mozc_config;
-
-  mozc_config.show();
-  mozc_config.raise();
+int RunSettings(int argc, char* argv[], SettingsStart start) {
+  LoadSettingsResources();
+  auto app = GuiUtil::InitQt(argc, argv);
+  GuiUtil::InstallTranslator("config_dialog");
+  GuiUtil::InstallTranslator("keymap");
+  GuiUtil::InstallTranslator("about_dialog");
+  SingletonWindowHelper helper("config_dialog." + SystemUtil::GetDesktopNameAsString());
+  auto window = CreateSettingsWindow(helper, start, ConfigDialog::LoginItems::kSystem);
+  if (!window) return -1;
+  window->show();
+  window->raise();
   return app->exec();
+}
+}  // namespace mozc::gui
+
+int RunConfigDialog(int argc, char *argv[]) {
+  return mozc::gui::RunSettings(argc, argv, mozc::gui::SettingsStart::kTyping);
 }

@@ -382,6 +382,8 @@ void ConfigDialog::UpdateTypoStrengthRowEnabled() {
       (typo_conversion_checkbox_->isChecked() || typo_enter_checkbox_->isChecked()));
 }
 
+void ConfigDialog::OpenAbout() { settings_->OpenAbout(); }
+
 ConfigDialog::ConfigDialog(LoginItems login_items)
     : login_items_(login_items),
       client_(client::ClientFactory::NewClient()),

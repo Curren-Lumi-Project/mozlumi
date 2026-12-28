@@ -52,6 +52,7 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   Q_OBJECT;
 
  public:
+  void OpenAbout();
   enum class LoginItems { kSystem, kIsolated };
   explicit ConfigDialog(LoginItems login_items = LoginItems::kSystem);
 

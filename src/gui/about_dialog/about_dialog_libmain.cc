@@ -27,34 +27,8 @@
 // (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-#include <QGuiApplication>
-#include <QtGui>
-#include <string>
-
-#include "base/system_util.h"
-#include "gui/about_dialog/about_dialog.h"
-#include "gui/base/singleton_window_helper.h"
-#include "gui/base/util.h"
+#include "gui/config_dialog/settings_window.h"
 
 int RunAboutDialog(int argc, char *argv[]) {
-  Q_INIT_RESOURCE(qrc_about_dialog);
-  auto app = mozc::gui::GuiUtil::InitQt(argc, argv);
-
-  std::string name = "about_dialog.";
-  name += mozc::SystemUtil::GetDesktopNameAsString();
-  mozc::gui::SingletonWindowHelper window_helper(name);
-
-  if (window_helper.FindPreviousWindow()) {
-    // already running
-    window_helper.ActivatePreviousWindow();
-    return -1;
-  }
-
-  mozc::gui::GuiUtil::InstallTranslator("about_dialog");
-  mozc::gui::GuiUtil::InstallTranslator("tr");
-  mozc::gui::AboutDialog about_dialog;
-
-  about_dialog.show();
-  about_dialog.raise();
-  return app->exec();
+  return mozc::gui::RunSettings(argc, argv, mozc::gui::SettingsStart::kAbout);
 }
