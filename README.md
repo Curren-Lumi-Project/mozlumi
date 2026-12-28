@@ -10,22 +10,22 @@
 
 ## 日本語
 
-Mozlumi（もずるみ）は、[Mozkey](https://github.com/koyasi777/mozkey)（[google/mozc](https://github.com/google/mozc) をベースにした非公式フォーク）をさらにフォークした、macOS・Windows・Linux（Debian 13）用の非公式の日本語入力です。Curren Lumi Project（カレン ルミリア）が管理しています。Mozkey および Google とは関係ありません。
+もずるみ（Mozlumi）は、[Mozkey](https://github.com/koyasi777/mozkey)（[google/mozc](https://github.com/google/mozc) をベースにした非公式フォーク）をさらにフォークした、macOS・Windows・Linux（Debian 13）用の非公式の日本語入力です。Curren Lumi Project（カレン ルミリア、略して「かれるみ」）が管理しています。Mozkey および Google とは関係ありません。
 
-ダウンロードと使い方は、カレンラボの [Mozlumi（もずるみ）ダウンロード＆使い方](https://note.curren-lumi.blog/mozlumi-download/) にまとめています。
+ダウンロードと使い方は、カレンラボの [もずるみ（Mozlumi）ダウンロード＆使い方](https://note.curren-lumi.blog/mozlumi-download/) にまとめています。
 
 **最新版のダウンロード**: [Mac 版（PKG）](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest/download/Mozlumi_macos_universal.pkg) ／ [Windows 版（MSI）](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest/download/Mozlumi_windows_x64.msi) ／ [Linux 版（Debian 13、deb）](https://github.com/Curren-Lumi-Project/mozlumi/releases/latest/download/Mozlumi_linux_amd64.deb)
 
 > **外部との通信について**: 通信するのは、アップデートの確認とダウンロード（GitHub）のときだけです。AI変換を含め、変換はすべてパソコン（Mac・Windows・Linux）の中で行い、入力した文字や学習データを外部に送ることはありません。
 
 ### 公式の版と、ほかの方が配る版について
-Mozlumi が配っているのは Mac 版・Windows 版・Linux 版（Debian 13 用の deb）で、こちらで対応しているのもこの3つです。ほかの方が Mozlumi を別の Linux などに組み込んで配っている場合があります。そうした版で起きた不具合は、その版を配っているところへお知らせください。
+もずるみが配っているのは Mac 版・Windows 版・Linux 版（Debian 13 用の deb）で、こちらで対応しているのもこの3つです。ほかの方がもずるみを別の Linux などに組み込んで配っている場合があります。そうした版で起きた不具合は、その版を配っているところへお知らせください。
 
-#### Mozlumi を組み込んで配る方へ
-Mozlumi は 3-Clause BSD License です。組み込みや作り変えはできますが、LICENSE と THIRD_PARTY_NOTICES.md にある著作権の表示やライセンスの文は、配るものに必ず付けてください。
+#### もずるみを組み込んで配る方へ
+もずるみは 3-Clause BSD License です。組み込みや作り変えはできますが、LICENSE と THIRD_PARTY_NOTICES.md にある著作権の表示やライセンスの文は、配るものに必ず付けてください。
 そのうえで、次のことをお願いします（ライセンスの条件ではなく、お願いです）。
-- Mozlumi を使っていることを、名前とこのリポジトリへのリンクで示す
-- Mozlumi の公式の版ではないことが分かるようにする
+- もずるみを使っていることを、名前とこのリポジトリへのリンクで示す
+- もずるみの公式の版ではないことが分かるようにする
 - その版で起きた不具合の問い合わせは、配っている方で受ける
 
 ### 主な機能
