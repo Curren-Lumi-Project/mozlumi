@@ -207,8 +207,17 @@ void CheckUnedited(LocalConfigClientFactory& factory) {
   EXPECT_TRUE(diff.Compare(before, sample)) << changes;
 }
 
+bool CanExerciseAiSettings() {
+#ifdef __linux__
+  return zenz::HasZenzCpu();
+#else
+  // The Linux/Windows x64 CPU check does not apply to the Mac dialog.
+  return true;
+#endif
+}
+
 void CheckGroups(LocalConfigClientFactory& factory) {
-  const bool use_ai = zenz::HasZenzCpu();
+  const bool use_ai = CanExerciseAiSettings();
   constexpr Config::AiAutoFirstStrength strength[] = {
       Config::AI_AUTO_FIRST_WEAK, Config::AI_AUTO_FIRST_NORMAL,
       Config::AI_AUTO_FIRST_STRONG};
@@ -290,7 +299,7 @@ void CheckResetAndErase(LocalConfigClientFactory& factory) {
   auto* learning = dialog.findChild<QCheckBox*>("aiLearning");
   auto* reuse = dialog.findChild<QCheckBox*>("zenzFeedbackReuseCheckBox");
   ASSERT_TRUE(learning && reuse);
-  if (zenz::HasZenzCpu()) {
+  if (CanExerciseAiSettings()) {
     learning->setChecked(false);
     reuse->click();
     EXPECT_TRUE(learning->isChecked());
