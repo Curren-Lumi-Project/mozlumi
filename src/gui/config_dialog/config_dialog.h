@@ -50,7 +50,8 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   Q_OBJECT;
 
  public:
-  ConfigDialog();
+  enum class LoginItems { kSystem, kIsolated };
+  explicit ConfigDialog(LoginItems login_items = LoginItems::kSystem);
 
   // Methods defined in the 'slots' section (Qt's extension) will be processed
   // by Qt's moc tool (moc.exe on Windows). Unfortunately, preprocessor macros
@@ -114,6 +115,7 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   void RecordCurrentStateAsApplied();
   bool IsModified() const;
 
+  const LoginItems login_items_;
   QWidget* conversion_status_preview_ = nullptr;
   std::unique_ptr<client::ClientInterface> client_;
   std::string custom_keymap_table_;

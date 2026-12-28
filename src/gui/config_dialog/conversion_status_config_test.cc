@@ -4,11 +4,13 @@
 #include <initializer_list>
 #include <cstdint>
 #include <memory>
+#include "google/protobuf/util/message_differencer.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QTimer>
 #include <QtGui/QPalette>
+#include <QtGui/QKeyEvent>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QLabel>
@@ -26,6 +28,7 @@
 #include "config/config_handler.h"
 #include "zenz/zenz_cpu.h"
 #include "gui/config_dialog/config_dialog.h"
+#include "gui/config_dialog/toggle_switch.h"
 #include "protocol/config.pb.h"
 #include "testing/gunit.h"
 #include "testing/mozctest.h"
@@ -62,6 +65,8 @@ class LocalConfigClientFactory : public client::ClientFactoryInterface {
     client::ClientFactory::SetClientFactory(nullptr);
   }
 
+  Config* memory = nullptr;
+  client::ClientMock* current = nullptr;
   std::unique_ptr<client::ClientInterface> NewClient() override {
     auto client = std::make_unique<::testing::NiceMock<client::ClientMock>>();
     ON_CALL(*client, CheckVersionOrRestartServer())
@@ -77,9 +82,109 @@ class LocalConfigClientFactory : public client::ClientFactoryInterface {
           ConfigHandler::SetConfig(config);
           return true;
         });
+    current = client.get();
+    if (memory != nullptr) {
+      ON_CALL(*client, GetConfig(::testing::_))
+          .WillByDefault([this](Config* config) { *config = *memory; return true; });
+      ON_CALL(*client, SetConfig(::testing::_))
+          .WillByDefault([this](const Config& config) { *memory = config; return true; });
+    }
     return client;
   }
 };
+
+// Vary the entire configuration, including the nested appearance settings.
+void AlternateValues(google::protobuf::Message* message) {
+  using Field = google::protobuf::FieldDescriptor;
+  const auto* descriptor = message->GetDescriptor();
+  const auto* r = message->GetReflection();
+  for (int i = 0; i < descriptor->field_count(); ++i) {
+    const auto* f = descriptor->field(i);
+    if (f->is_repeated()) continue;
+    switch (f->cpp_type()) {
+      case Field::CPPTYPE_MESSAGE:
+        AlternateValues(r->MutableMessage(message, f));
+        break;
+      case Field::CPPTYPE_BOOL:
+        r->SetBool(message, f, !r->GetBool(*message, f));
+        break;
+      case Field::CPPTYPE_ENUM: {
+        const auto* type = f->enum_type();
+        const auto* old = r->GetEnum(*message, f);
+        r->SetEnum(message, f, type->value((old->index() + 1) % type->value_count()));
+        break;
+      }
+      case Field::CPPTYPE_UINT32: {
+        const auto value = r->GetUInt32(*message, f);
+        r->SetUInt32(message, f, value >= 100 ? value - 1 : value + 1);
+        break;
+      }
+      case Field::CPPTYPE_INT32:
+        r->SetInt32(message, f, r->GetInt32(*message, f) + 1);
+        break;
+      case Field::CPPTYPE_UINT64:
+        r->SetUInt64(message, f, 0xffe);
+        break;
+      case Field::CPPTYPE_STRING:
+        r->SetString(message, f, "Test");
+        break;
+      default:
+        break;
+    }
+  }
+}
+
+void CheckToggle() {
+  ToggleSwitch box;
+  box.show();
+  box.setFocus();
+  QApplication::processEvents();
+  for (bool enabled : {true, false, true}) {
+    box.setEnabled(enabled);
+    const bool before = box.isChecked();
+    for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+      QKeyEvent space(type, Qt::Key_Space, Qt::NoModifier);
+      QApplication::sendEvent(&box, &space);
+    }
+    EXPECT_EQ(box.isChecked(), enabled ? !before : before);
+  }
+}
+
+void CheckUnedited(LocalConfigClientFactory& factory) {
+  Config sample = ConfigHandler::GetProductDefaultConfig();
+  AlternateValues(&sample);
+  sample.set_session_keymap(Config::ATOK);
+  sample.set_use_auto_conversion(true);
+  sample.set_use_direct_commit(true);
+  sample.set_auto_conversion_key(3);
+  sample.set_direct_commit_key(11);
+  for (auto& rule : *sample.mutable_character_form_rules()) {
+    rule.set_conversion_character_form(Config::HALF_WIDTH);
+  }
+  Config before = sample;
+  // Build 144 already normalizes these values on macOS, including the
+  // legacy dark flag and weights between the editor's available steps.
+#ifdef __APPLE__
+  before.set_use_keyboard_to_change_preedit_method(false);
+  before.set_use_dark_mode_candidate_window(false);
+  before.set_candidate_window_font_weight(400);
+  before.set_suggest_window_font_weight(400);
+  before.set_ruby_window_font_weight(400);
+#endif
+  before.set_use_auto_conversion(false);
+  before.set_auto_conversion_key(0);
+  factory.memory = &sample;
+  {
+    ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
+    dialog.findChild<QDialogButtonBox*>("configDialogButtonBox")
+        ->button(QDialogButtonBox::Ok)->click();
+  }
+  factory.memory = nullptr;
+  google::protobuf::util::MessageDifferencer diff;
+  std::string changes;
+  diff.ReportDifferencesToString(&changes);
+  EXPECT_TRUE(diff.Compare(before, sample)) << changes;
+}
 
 void ExpectColors(const ConfigDialog& dialog, bool defaults) {
   for (const SampleColor& sample : kColors) {
@@ -122,7 +227,7 @@ void CheckDictionaryPacks() {
   legacy.set_incognito_mode(true);
   ConfigHandler::SetConfig(legacy);
   {
-    ConfigDialog dialog;
+    ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
     auto* box = dialog.findChild<QCheckBox*>("dictionaryPack4");
     ASSERT_NE(box, nullptr);
     auto* group = dialog.findChild<QWidget*>("dictionaryPacksGroup");
@@ -144,7 +249,7 @@ void CheckDictionaryPacks() {
   legacy.set_enabled_dictionary_packs((1ULL << 63) | (1ULL << 4));
   ConfigHandler::SetConfig(legacy);
   {
-    ConfigDialog dialog;
+    ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
     auto* box = dialog.findChild<QCheckBox*>("dictionaryPack4");
     ASSERT_NE(box, nullptr);
     EXPECT_TRUE(box->isChecked());
@@ -162,7 +267,7 @@ void CheckCandidatePlacement() {
   Config original = ConfigHandler::GetProductDefaultConfig();
   original.set_candidate_window_gap_percent(37);
   ConfigHandler::SetConfig(original);
-  ConfigDialog dialog;
+  ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
   auto* appearance = dialog.findChild<QWidget*>("inputAppearanceTab");
   ASSERT_NE(appearance, nullptr);
   auto* tabs = qobject_cast<QTabWidget*>(appearance->parentWidget()->parentWidget());
@@ -216,7 +321,7 @@ void CheckCandidatePlacement() {
     if (value == 50) capture("above-half");
   }
   {
-    ConfigDialog reopened;
+    ConfigDialog reopened(ConfigDialog::LoginItems::kIsolated);
     auto* restored = reopened.findChild<QComboBox*>("candidateWindowPositionComboBox");
     ASSERT_NE(restored, nullptr);
     EXPECT_EQ(restored->currentData().toInt(), 1);
@@ -234,7 +339,7 @@ void CheckCandidatePlacement() {
   dialog.hide();
   original.set_candidate_window_gap_percent(0xffffffffu);
   ConfigHandler::SetConfig(original);
-  ConfigDialog custom;
+  ConfigDialog custom(ConfigDialog::LoginItems::kIsolated);
   auto* nearest = custom.findChild<QComboBox*>("candidateWindowGapComboBox");
   ASSERT_NE(nearest, nullptr);
   EXPECT_EQ(nearest->currentData().toInt(), 100);
@@ -321,9 +426,10 @@ TEST_F(ConversionStatusConfigTest, LinuxOnlyOffersAvailableFeatures) {
   char* argv[] = {program, nullptr};
   QApplication app(argc, argv);
   LocalConfigClientFactory factory;
+  ASSERT_NO_FATAL_FAILURE(CheckToggle());
   ASSERT_NO_FATAL_FAILURE(CheckDictionaryPacks());
   ASSERT_NO_FATAL_FAILURE(CheckCandidatePlacement());
-  ConfigDialog dialog;
+  ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
   for (const char* name : {"aiConversionCheckBox", "aiCandidateFirstCheckBox",
                            "aiCandidateAutoFirstCheckBox", "aiAutoFirstStrengthRow",
                            "enterCommitCandidateRow", "editZenzFeedbackButton",
@@ -373,6 +479,10 @@ TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
   char* argv[] = {program, nullptr};
   QApplication app(argc, argv);
   LocalConfigClientFactory factory;
+  ASSERT_NO_FATAL_FAILURE(CheckToggle());
+#ifdef __APPLE__
+  ASSERT_NO_FATAL_FAILURE(CheckUnedited(factory));
+#endif
   ASSERT_NO_FATAL_FAILURE(CheckDictionaryPacks());
   ASSERT_NO_FATAL_FAILURE(CheckCandidatePlacement());
 
@@ -387,7 +497,7 @@ TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
   ConfigHandler::SetConfig(legacy);
 
   {
-    ConfigDialog dialog;
+    ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
     ASSERT_NO_FATAL_FAILURE(ExpectColors(dialog, true));
     for (const SampleColor& sample : kColors) {
       ASSERT_NO_FATAL_FAILURE(ChooseColor(dialog, sample));
@@ -404,7 +514,7 @@ TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
   EXPECT_EQ(saved.shape(), Config::CONVERSION_STATUS_CIRCLE);
   for (const auto& color : kColors) EXPECT_EQ((saved.*color.read)(), color.test_color);
 
-  ConfigDialog dialog;
+  ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
   ASSERT_NO_FATAL_FAILURE(ExpectColors(dialog, false));
   auto* preset = dialog.findChild<QComboBox*>("conversionStatusPresetComboBox");
   auto* apply = dialog.findChild<QPushButton*>("conversionStatusApplyPresetButton");
@@ -418,7 +528,7 @@ TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
     ASSERT_NO_FATAL_FAILURE(ExpectColors(dialog, true));
   }
   // Reload the persisted custom colors, then exercise the actual reset button.
-  ConfigDialog reloaded;
+  ConfigDialog reloaded(ConfigDialog::LoginItems::kIsolated);
   ASSERT_NO_FATAL_FAILURE(ExpectColors(reloaded, false));
   auto* position = reloaded.findChild<QComboBox*>("candidateWindowPositionComboBox");
   auto* gap = reloaded.findChild<QComboBox*>("candidateWindowGapComboBox");

@@ -381,8 +381,9 @@ void ConfigDialog::UpdateTypoStrengthRowEnabled() {
                                  typo_enter_checkbox_->isChecked());
 }
 
-ConfigDialog::ConfigDialog()
-    : client_(client::ClientFactory::NewClient()),
+ConfigDialog::ConfigDialog(LoginItems login_items)
+    : login_items_(login_items),
+      client_(client::ClientFactory::NewClient()),
       initial_ime_hot_key_disabled_(false),
       initial_startup_enabled_(false),
       suppress_apply_button_update_(true),
@@ -1670,13 +1671,15 @@ bool ConfigDialog::Update() {
 #endif  // _WIN32
 
 #ifdef __APPLE__
-  if (startupCheckBox->isChecked()) {
-    if (!MacUtil::CheckPrelauncherLoginItemStatus()) {
-      MacUtil::AddPrelauncherLoginItem();
-    }
-  } else {
-    if (MacUtil::CheckPrelauncherLoginItemStatus()) {
-      MacUtil::RemovePrelauncherLoginItem();
+  if (login_items_ == LoginItems::kSystem) {
+    if (startupCheckBox->isChecked()) {
+      if (!MacUtil::CheckPrelauncherLoginItemStatus()) {
+        MacUtil::AddPrelauncherLoginItem();
+      }
+    } else {
+      if (MacUtil::CheckPrelauncherLoginItemStatus()) {
+        MacUtil::RemovePrelauncherLoginItem();
+      }
     }
   }
   if (update_check_checkbox_ != nullptr) {
@@ -7312,7 +7315,8 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   characterFormEditor->Load(config);
 
 #ifdef __APPLE__
-  startupCheckBox->setChecked(MacUtil::CheckPrelauncherLoginItemStatus());
+  startupCheckBox->setChecked(login_items_ == LoginItems::kSystem &&
+                              MacUtil::CheckPrelauncherLoginItemStatus());
   if (update_check_checkbox_ != nullptr) {
     update_check_checkbox_->setChecked(IsUpdateCheckEnabled());
   }
