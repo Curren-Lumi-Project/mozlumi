@@ -433,9 +433,13 @@ void CheckLockNotifications() {
   // The handler restores a minimized window before requesting activation.
   // This is observable even with the offscreen platform plugin.
   QFile file(path);
-  // ProcessMutex leaves the file read-only. Mirror the next launch's chmod
-  // before truncating this test's isolated lock.
+  // ProcessMutex leaves this isolated file read-only. Do not count the
+  // permission change as a launch (inotify also reports IN_ATTRIB).
+  ASSERT_TRUE(watcher->removePath(path));
   ASSERT_TRUE(file.setPermissions(QFile::ReadOwner | QFile::WriteOwner));
+  ASSERT_TRUE(watcher->addPath(path));
+  dialog->show();
+  QApplication::processEvents();
   for (int i = 0; i < 4; ++i) {
     SCOPED_TRACE(i);
     if (i == 3) {
