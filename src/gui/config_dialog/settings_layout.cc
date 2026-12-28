@@ -30,6 +30,11 @@
 
 namespace mozc::gui {
 namespace {
+using Config = config::Config;
+constexpr Config::AiAutoFirstStrength kStrength[] = {
+    Config::AI_AUTO_FIRST_WEAK, Config::AI_AUTO_FIRST_NORMAL,
+    Config::AI_AUTO_FIRST_STRONG};
+
 QString Text(const char* en, const char* ja) {
   const QString existing = QCoreApplication::translate("ConfigDialog", en);
   if (existing != QString::fromUtf8(en)) return existing;
@@ -262,6 +267,7 @@ SettingsLayout::SettingsLayout(QDialog* dialog, Ui::ConfigDialog& ui)
   connect(nav_, &QListWidget::currentRowChanged, stack_, &QStackedWidget::setCurrentIndex);
   nav_->setCurrentRow(0);
   nav_->setFocus();
+  Refresh();
   ApplyTheme();
   qApp->installEventFilter(this);
   dialog->setMinimumSize(710, 470);
@@ -346,9 +352,24 @@ void SettingsLayout::AI() {
           ? Text("Add AI candidates. AI runs entirely on this computer.",
                  "変換候補に AI の候補を追加します。AI はパソコンの中だけで動きます。")
           : Text("This CPU does not support AI.", "この PC の CPU では AI を使えません"));
-  card->addWidget(Control("aiCandidateFirstCheckBox"));
-  card->addWidget(Control("aiCandidateAutoFirstCheckBox"));
-  card->addWidget(Control("aiAutoFirstStrengthComboBox"));
+  placement_ = new QComboBox;
+  placement_->setObjectName("aiPlacement");
+  placement_->addItems({Text("Only show second", "2 番目に出すだけ"),
+                        Text("First if suitable (weak)", "合うときは 1 番目（控えめ）"),
+                        Text("First if suitable (normal)", "合うときは 1 番目（ふつう）"),
+                        Text("First if suitable (strong)", "合うときは 1 番目（強め）"),
+                        Text("Always first", "いつも 1 番目")});
+  Combo(placement_, 238);
+  position_hint_ = Row(card, Text("AI candidate position", "AI の候補の出し方"), {placement_});
+  connect(placement_, &QComboBox::currentIndexChanged, this, [this](int index) {
+    auto* always = qobject_cast<QCheckBox*>(Control("aiCandidateFirstCheckBox"));
+    auto* automatic = qobject_cast<QCheckBox*>(Control("aiCandidateAutoFirstCheckBox"));
+    auto* strength = qobject_cast<QComboBox*>(Control("aiAutoFirstStrengthComboBox"));
+    always->setChecked(index == 4);
+    if (index != 4) automatic->setChecked(index != 0);
+    if (index >= 1 && index <= 3) strength->setCurrentIndex(strength->findData(static_cast<int>(kStrength[index - 1])));
+    DescribePlacement();
+  });
   auto* enter = qobject_cast<QComboBox*>(Control("enterCommitCandidateComboBox"));
   Combo(enter, 238);
   enter->setItemText(0, Text("Wait for AI", "AI の判定を待って確定"));
@@ -371,7 +392,18 @@ void SettingsLayout::AI() {
            "直前の文の流れに合わせます。文はメモリの中だけに置き、5 分で忘れます。"));
 #endif
   ui_.editZenzFeedbackButton->setText(Text("Manage...", "管理..."));
-  card->addWidget(ui_.editZenzFeedbackButton);
+  learning_ = new ToggleSwitch;
+  learning_->setObjectName("aiLearning");
+  Row(card, Text("Learn from AI candidate choices", "AI の候補の選び方を覚える"),
+      {ui_.editZenzFeedbackButton, learning_},
+      Text("Remember choices and rejections for future conversions.",
+           "選んだ候補、選ばなかった候補を覚えて、次から使います。"));
+  for (auto* option : {ui_.zenzFeedbackRecordingCheckBox, ui_.zenzFeedbackReuseCheckBox,
+                       ui_.zenzMozcHistoryLearningCheckBox}) {
+    connect(learning_, &QCheckBox::toggled, option, &QCheckBox::setChecked);
+    connect(option, &QCheckBox::toggled, this, [this] { Refresh(); });
+  }
+  connect(ui_.aiConversionCheckBox, &QCheckBox::toggled, this, [this] { Refresh(); });
   auto* details = Fold(Card(page), "aiDetails", Text("Advanced settings", "詳しい設定"));
   auto field = [&](const QString& name, QWidget* w) {
     auto* line = new QHBoxLayout;
@@ -413,20 +445,36 @@ void SettingsLayout::Input() {
   Combo(ui_.symbolsSettingComboBox, 96);
   Row(card, Text("Punctuation and symbols", "句読点・記号"),
       {ui_.punctuationsSettingComboBox, ui_.symbolsSettingComboBox});
-  card->addWidget(ui_.useAutoConversion);
-  card->addWidget(ui_.useDirectCommit);
-  auto* marks = new QGridLayout;
-  int i = 0;
-  for (auto* box : {ui_.kutenCheckBox, ui_.toutenCheckBox, ui_.questionMarkCheckBox,
-                    ui_.exclamationMarkCheckBox, ui_.directCommitKutenCheckBox,
-                    ui_.directCommitToutenCheckBox, ui_.directCommitQuestionMarkCheckBox,
-                    ui_.directCommitExclamationMarkCheckBox, ui_.directCommitOpenParenthesisCheckBox,
-                    ui_.directCommitCloseParenthesisCheckBox, ui_.directCommitOpenBracketCheckBox,
-                    ui_.directCommitCloseBracketCheckBox, ui_.directCommitMiddleDotCheckBox}) {
-    marks->addWidget(box, i / 5, i % 5);
-    ++i;
-  }
-  card->addLayout(marks);
+  punctuation_ = new QComboBox;
+  punctuation_->setObjectName("punctuationAction");
+  punctuation_->addItems({Text("Do nothing", "何もしない"), Text("Convert", "変換する"),
+                          Text("Commit as typed", "そのまま確定する")});
+  Combo(punctuation_, 204);
+  Row(card, Text("When typing punctuation", "句読点を打ったとき"), {punctuation_});
+  auto marks = [card](std::initializer_list<QCheckBox*> boxes, int cols) {
+    auto* body = new QWidget;
+    auto* grid = new QGridLayout(body);
+    grid->setContentsMargins(16, 0, 16, 12);
+    int i = 0;
+    for (auto* box : boxes) {
+      grid->addWidget(box, i / cols, i % cols);
+      ++i;
+    }
+    card->addWidget(body);
+    return body;
+  };
+  convert_marks_ = marks({ui_.kutenCheckBox, ui_.toutenCheckBox, ui_.questionMarkCheckBox,
+                          ui_.exclamationMarkCheckBox}, 4);
+  commit_marks_ = marks({ui_.directCommitKutenCheckBox, ui_.directCommitToutenCheckBox,
+                         ui_.directCommitQuestionMarkCheckBox, ui_.directCommitExclamationMarkCheckBox,
+                         ui_.directCommitOpenParenthesisCheckBox, ui_.directCommitCloseParenthesisCheckBox,
+                         ui_.directCommitOpenBracketCheckBox, ui_.directCommitCloseBracketCheckBox,
+                         ui_.directCommitMiddleDotCheckBox}, 5);
+  connect(punctuation_, &QComboBox::currentIndexChanged, this, [this](int mode) {
+    ui_.useAutoConversion->setChecked(mode == 1);
+    ui_.useDirectCommit->setChecked(mode == 2);
+    Refresh();
+  });
   card = Card(page);
   Combo(ui_.spaceCharacterFormComboBox, 215);
   Row(card, Text("Space", "スペースの入力"), {ui_.spaceCharacterFormComboBox});
@@ -454,7 +502,14 @@ void SettingsLayout::Input() {
 void SettingsLayout::Prediction() {
   auto* page = Page("prediction", Text("Prediction & learning", "予測と学習"));
   auto* card = Card(page);
-  card->addWidget(ui_.presentationModeCheckBox);
+  predictions_ = new ToggleSwitch;
+  predictions_->setObjectName("predictionsEnabled");
+  Row(card, Text("Show suggestions while typing", "入力中に予測の候補を出す"), {predictions_},
+      Text("Turning this off disables all suggestions, including Tab (presentation mode).",
+           "オフにすると、Tab キーの予測も含めて全部止まります（プレゼンテーションモード）。"));
+  connect(predictions_, &QCheckBox::toggled, this, [this](bool on) {
+    ui_.presentationModeCheckBox->setChecked(!on);
+  });
   Row(card, Text("Maximum suggestions", "予測の最大数"), {ui_.suggestionsSizeSpinBox});
   auto* details = Fold(card, "suggestionDetails", Text("Suggestion sources", "予測のもと"));
   for (auto* box : {ui_.historySuggestCheckBox, ui_.dictionarySuggestCheckBox,
@@ -462,9 +517,9 @@ void SettingsLayout::Prediction() {
   card = Card(page);
   Combo(ui_.historyLearningLevelComboBox, 228);
   Row(card, Text("Conversion history", "変換の学習"), {ui_.historyLearningLevelComboBox});
-  card->addWidget(ui_.clearUserHistoryButton);
-  card->addWidget(ui_.clearUserPredictionButton);
-  card->addWidget(ui_.clearUnusedUserPredictionButton);
+  auto* choose = new QPushButton(Text("Choose...", "選んで消す..."));
+  choose->setObjectName("chooseHistory");
+  Row(card, Text("Clear saved data", "覚えたものを消す"), {choose});
   Row(Card(page), Text("Incognito mode", "シークレットモード"), {ui_.incognitoModeCheckBox},
       ui_.incognitoModeMessage->text());
 }
@@ -538,7 +593,39 @@ void SettingsLayout::About() {
       {ui_.updateCheckCheckBox});
 }
 
-void SettingsLayout::Refresh() {}
+void SettingsLayout::DescribePlacement() {
+    const int mode = placement_->currentIndex();
+    position_hint_->setText(mode == 0
+        ? Text("Keep the regular conversion first.", "通常の変換を 1 番目に残します。")
+        : mode == 4
+        ? Text("Prefer the AI candidate whenever available.", "AI の候補があれば 1 番目にします。")
+        : Text("Use the first position when the context matches.",
+               "前の文の流れにはっきり合うときだけ、1 番目にします。"));
+    position_hint_->show();
+}
+
+void SettingsLayout::Refresh() {
+  // Reflect the underlying properties without writing the visible summary
+  // back to them (e.g. both punctuation modes, or partially enabled feedback).
+  const QSignalBlocker a(punctuation_), b(placement_), c(learning_), d(predictions_);
+  const int mode = ui_.useAutoConversion->isChecked() ? 1 : ui_.useDirectCommit->isChecked() ? 2 : 0;
+  punctuation_->setCurrentIndex(mode);
+  convert_marks_->setVisible(mode == 1);
+  commit_marks_->setVisible(mode == 2);
+  const bool ai = ui_.aiConversionCheckBox->isEnabled() && ui_.aiConversionCheckBox->isChecked();
+  placement_->setEnabled(ai);
+  const int strength = qobject_cast<QComboBox*>(Control("aiAutoFirstStrengthComboBox"))->currentData().toInt();
+  placement_->setCurrentIndex(qobject_cast<QCheckBox*>(Control("aiCandidateFirstCheckBox"))->isChecked() ? 4 :
+      !qobject_cast<QCheckBox*>(Control("aiCandidateAutoFirstCheckBox"))->isChecked() ? 0 :
+      strength == Config::AI_AUTO_FIRST_WEAK ? 1 : strength == Config::AI_AUTO_FIRST_STRONG ? 3 : 2);
+  DescribePlacement();
+  learning_->setEnabled(ai);
+  learning_->setChecked(ui_.zenzFeedbackRecordingCheckBox->isChecked() ||
+                        ui_.zenzFeedbackReuseCheckBox->isChecked() ||
+                        ui_.zenzMozcHistoryLearningCheckBox->isChecked());
+  predictions_->setEnabled(ui_.presentationModeCheckBox->isEnabled());
+  predictions_->setChecked(!ui_.presentationModeCheckBox->isChecked());
+}
 
 bool SettingsLayout::eventFilter(QObject* source, QEvent* event) {
   if (event->type() == QEvent::ApplicationPaletteChange &&

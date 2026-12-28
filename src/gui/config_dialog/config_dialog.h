@@ -67,9 +67,7 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   // failure. See b/5935351 about how we found this issue.
  protected slots:
   virtual void clicked(QAbstractButton *button);
-  virtual void ClearUserHistory();
-  virtual void ClearUserPrediction();
-  virtual void ClearUnusedUserPrediction();
+  void ChooseHistory();
   virtual void EditZenzFeedback();
   virtual void EditUserDictionary();
   virtual void EditKeymap();

@@ -661,12 +661,6 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
   // signal/slot
   QObject::connect(configDialogButtonBox, SIGNAL(clicked(QAbstractButton *)),
                    this, SLOT(clicked(QAbstractButton *)));
-  QObject::connect(clearUserHistoryButton, SIGNAL(clicked()), this,
-                   SLOT(ClearUserHistory()));
-  QObject::connect(clearUserPredictionButton, SIGNAL(clicked()), this,
-                   SLOT(ClearUserPrediction()));
-  QObject::connect(clearUnusedUserPredictionButton, SIGNAL(clicked()), this,
-                   SLOT(ClearUnusedUserPrediction()));
   QObject::connect(editZenzFeedbackButton, SIGNAL(clicked()), this,
                    SLOT(EditZenzFeedback()));
   QObject::connect(editUserDictionaryButton, SIGNAL(clicked()), this,
@@ -1290,6 +1284,8 @@ ConfigDialog::ConfigDialog(LoginItems login_items)
 #endif  // _WIN32
 
   settings_ = new SettingsLayout(this, *this);
+  connect(findChild<QPushButton*>("chooseHistory"), &QPushButton::clicked,
+          this, &ConfigDialog::ChooseHistory);
   connect(findChild<QPushButton*>("editCharacterForms"), &QPushButton::clicked,
           this, &ConfigDialog::EnableApplyButton);
   RecordCurrentStateAsApplied();
@@ -7636,15 +7632,6 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
   }
   config->set_direct_commit_key(direct_commit_key);
 
-  // Mutual exclusion normalization.
-  if (config->use_auto_conversion()) {
-    config->set_use_direct_commit(false);
-    config->set_direct_commit_key(0);
-  } else if (config->use_direct_commit()) {
-    config->set_use_auto_conversion(false);
-    config->set_auto_conversion_key(0);
-  }
-
   GET_COMBOBOX(shiftKeyModeSwitchComboBox, ShiftKeyModeSwitch,
                shift_key_mode_switch);
 
@@ -8654,64 +8641,57 @@ void ConfigDialog::clicked(QAbstractButton *button) {
   }
 }
 
-void ConfigDialog::ClearUserHistory() {
-  if (QMessageBox::Ok !=
-      QMessageBox::question(
-          this, windowTitle(),
-          tr("This operation clears the conversion learning, including "
-             "learning reflected from accepted AI results, and the "
-             "learning of the typing correction (typo habits and retyped "
-             "fixes). Input history "
-             "data and AI learning data itself are not cleared. To remove "
-             "input history data, use \"Suggestion\" -> \"Clear all history\". "
-             "To manage AI learning data, use "
-             "\"Advanced\" -> \"AI Learning\". Do you want to continue?"),
-          QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel)) {
-    return;
+void ConfigDialog::ChooseHistory() {
+  QDialog question(this);
+  question.setWindowTitle(StatusUiText("Clear saved data", "覚えたものを消す"));
+  auto* layout = new QVBoxLayout(&question);
+  auto choice = [&](const QString& title, const char* name) {
+    auto* box = new QCheckBox(title, &question);
+    box->setObjectName(name);
+    layout->addWidget(box);
+    return box;
+  };
+  auto* learning = choice(StatusUiText("Conversion learning", "変換の学習"), "eraseLearning");
+  auto* all = choice(StatusUiText("All input history", "入力履歴（全部）"), "eraseAll");
+  auto* unused = choice(StatusUiText("Unused input history", "使っていない入力履歴"), "eraseUnused");
+  auto* notice = new QLabel(StatusUiText(
+      "Clearing conversion learning includes accepted AI results learned by conversion, "
+      "typing habits and retyped fixes. Input history is cleared only when selected. "
+      "AI learning data itself is not cleared. Manage it under AI conversion.",
+      "変換の学習には、確定した AI の結果から覚えた変換と、打ち癖・打ち直しも含みます。"
+      "入力履歴は選んだ場合だけ消します。AI 学習のデータ自体は消えません。"
+      "「AI変換」の「管理...」から消せます。"));
+  notice->setWordWrap(true);
+  notice->setMinimumWidth(350);
+  layout->addWidget(notice);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  layout->addWidget(buttons);
+  auto* ok = buttons->button(QDialogButtonBox::Ok);
+  ok->setText(StatusUiText("Clear selected", "選んだものを消す"));
+  ok->setEnabled(false);
+  buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+  for (auto* box : {learning, all, unused}) {
+    connect(box, &QCheckBox::toggled, &question, [=] {
+      unused->setEnabled(!all->isChecked());
+      ok->setEnabled(learning->isChecked() || all->isChecked() || unused->isChecked());
+    });
   }
+  connect(buttons, &QDialogButtonBox::accepted, &question, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &question, &QDialog::reject);
+  if (question.exec() != QDialog::Accepted || !ok->isEnabled()) return;
 
   client_->CheckVersionOrRestartServer();
-
-  if (!client_->ClearUserHistory()) {
-    QMessageBox::critical(this, windowTitle(),
-                          tr("Could not clear all learning history. "
-                             "Please try again."));
+  QStringList failed;
+  if (learning->isChecked() && !client_->ClearUserHistory()) failed << learning->text();
+  if (all->isChecked()) {
+    if (!client_->ClearUserPrediction()) failed << all->text();
+  } else if (unused->isChecked() && !client_->ClearUnusedUserPrediction()) {
+    failed << unused->text();
   }
-}
-
-void ConfigDialog::ClearUserPrediction() {
-  if (QMessageBox::Ok !=
-      QMessageBox::question(
-          this, windowTitle(), tr("Do you want to clear all history data?"),
-          QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel)) {
-    return;
-  }
-
-  client_->CheckVersionOrRestartServer();
-
-  if (!client_->ClearUserPrediction()) {
-    QMessageBox::critical(
-        this, windowTitle(),
-        tr("%1 Converter is not running. Settings were not saved.")
-            .arg(GuiUtil::ProductName()));
-  }
-}
-
-void ConfigDialog::ClearUnusedUserPrediction() {
-  if (QMessageBox::Ok !=
-      QMessageBox::question(
-          this, windowTitle(), tr("Do you want to clear unused history data?"),
-          QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel)) {
-    return;
-  }
-
-  client_->CheckVersionOrRestartServer();
-
-  if (!client_->ClearUnusedUserPrediction()) {
-    QMessageBox::critical(
-        this, windowTitle(),
-        tr("%1 Converter is not running. Operation was not executed.")
-            .arg(GuiUtil::ProductName()));
+  if (!failed.isEmpty()) {
+    QMessageBox::critical(this, windowTitle(), StatusUiText(
+        "Could not clear the following data. Please try again.\n%1",
+        "次の項目を消せませんでした。もう一度お試しください。\n%1").arg(failed.join("\n")));
   }
 }
 
@@ -8862,10 +8842,6 @@ void ConfigDialog::SelectAutoConversionSetting(int state) {
   toutenCheckBox->setEnabled(enabled);
   questionMarkCheckBox->setEnabled(enabled);
   exclamationMarkCheckBox->setEnabled(enabled);
-
-  if (enabled && useDirectCommit->isChecked()) {
-    useDirectCommit->setChecked(false);
-  }
 }
 
 void ConfigDialog::SelectDirectCommitSetting(int state) {
@@ -8880,10 +8856,6 @@ void ConfigDialog::SelectDirectCommitSetting(int state) {
   directCommitOpenBracketCheckBox->setEnabled(enabled);
   directCommitCloseBracketCheckBox->setEnabled(enabled);
   directCommitMiddleDotCheckBox->setEnabled(enabled);
-
-  if (enabled && useAutoConversion->isChecked()) {
-    useAutoConversion->setChecked(false);
-  }
 }
 
 void ConfigDialog::SelectSuggestionSetting(int state) {
@@ -8894,6 +8866,7 @@ void ConfigDialog::SelectSuggestionSetting(int state) {
   } else {
     presentationModeCheckBox->setEnabled(false);
   }
+  if (settings_) settings_->Refresh();
 }
 
 void ConfigDialog::ResetToDefaults() {

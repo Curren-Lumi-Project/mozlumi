@@ -171,8 +171,6 @@ void CheckUnedited(LocalConfigClientFactory& factory) {
   before.set_suggest_window_font_weight(400);
   before.set_ruby_window_font_weight(400);
 #endif
-  before.set_use_auto_conversion(false);
-  before.set_auto_conversion_key(0);
   factory.memory = &sample;
   {
     ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
@@ -184,6 +182,143 @@ void CheckUnedited(LocalConfigClientFactory& factory) {
   std::string changes;
   diff.ReportDifferencesToString(&changes);
   EXPECT_TRUE(diff.Compare(before, sample)) << changes;
+}
+
+void CheckGroups(LocalConfigClientFactory& factory) {
+  constexpr Config::AiAutoFirstStrength strength[] = {
+      Config::AI_AUTO_FIRST_WEAK, Config::AI_AUTO_FIRST_NORMAL,
+      Config::AI_AUTO_FIRST_STRONG};
+  // Enumerate each group's input states and every possible new selection.
+  for (int i = 0; i < 60; ++i) {
+    SCOPED_TRACE(i);
+    Config c = ConfigHandler::GetProductDefaultConfig();
+    c.set_use_auto_conversion(i % 2);
+    c.set_use_direct_commit((i / 2) % 2);
+    c.set_auto_conversion_key(3);
+    c.set_direct_commit_key(257);
+    c.set_use_ai_conversion(true);
+    c.set_ai_candidate_first(i % 2);
+    c.set_ai_candidate_auto_first((i / 2) % 2);
+    c.set_ai_auto_first_strength(strength[(i / 4) % 3]);
+    c.set_use_zenz_feedback_recording(i & 1);
+    c.set_use_zenz_feedback_reuse(i & 2);
+    c.set_use_zenz_mozc_history_learning(i & 4);
+    c.set_presentation_mode(i & 1);
+    const auto old = c;
+    factory.memory = &c;
+    ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
+    auto* a = dialog.findChild<QComboBox*>("punctuationAction");
+    auto* b = dialog.findChild<QComboBox*>("aiPlacement");
+    auto* learn = dialog.findChild<QCheckBox*>("aiLearning");
+    auto* predict = dialog.findChild<QCheckBox*>("predictionsEnabled");
+    ASSERT_TRUE(a && b && learn && predict);
+    const int original_a = c.use_auto_conversion() ? 1 : c.use_direct_commit() ? 2 : 0;
+    EXPECT_EQ(a->currentIndex(), original_a);
+    EXPECT_EQ(b->currentIndex(), c.ai_candidate_first() ? 4 :
+        c.ai_candidate_auto_first() ? 1 + (i / 4) % 3 : 0);
+    EXPECT_EQ(learn->isChecked(), !!(i & 7));
+    EXPECT_EQ(predict->isChecked(), !c.presentation_mode());
+    const int next_a = (i / 4) % 3;
+    const int next_b = i / 12;
+    a->setCurrentIndex(next_a);
+    b->setCurrentIndex(next_b);
+    const bool change = (i & 8) != 0;
+    if (change) {
+      predict->click();
+      learn->click();
+    }
+    dialog.findChild<QDialogButtonBox*>("configDialogButtonBox")
+        ->button(QDialogButtonBox::Ok)->click();
+    factory.memory = nullptr;
+    EXPECT_EQ(c.use_auto_conversion(), next_a == 1);
+    EXPECT_EQ(c.use_direct_commit(), original_a == next_a ? old.use_direct_commit() : next_a == 2);
+    EXPECT_EQ(c.auto_conversion_key(), 3);
+    EXPECT_EQ(c.direct_commit_key(), 257);
+    EXPECT_EQ(c.ai_candidate_first(), next_b == 4);
+    EXPECT_EQ(c.ai_candidate_auto_first(), next_b == 4 ? old.ai_candidate_auto_first() : next_b > 0);
+    EXPECT_EQ(c.ai_auto_first_strength(), next_b == 0 || next_b == 4 ?
+              old.ai_auto_first_strength() : strength[next_b - 1]);
+    EXPECT_EQ(c.use_zenz_feedback_recording(), change ? !(i & 7) : bool(i & 1));
+    EXPECT_EQ(c.use_zenz_feedback_reuse(), change ? !(i & 7) : bool(i & 2));
+    EXPECT_EQ(c.use_zenz_mozc_history_learning(), change ? !(i & 7) : bool(i & 4));
+    EXPECT_EQ(c.presentation_mode(), old.presentation_mode() != change);
+  }
+}
+
+void CheckResetAndErase(LocalConfigClientFactory& factory) {
+  Config defaults = ConfigHandler::GetProductDefaultConfig();
+  Config c = defaults;
+  c.set_use_auto_conversion(true);
+  c.set_ai_candidate_first(true);
+  c.set_use_ai_conversion(true);
+  c.set_presentation_mode(true);
+  factory.memory = &c;
+  ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
+  auto* learning = dialog.findChild<QCheckBox*>("aiLearning");
+  auto* reuse = dialog.findChild<QCheckBox*>("zenzFeedbackReuseCheckBox");
+  ASSERT_TRUE(learning && reuse);
+  learning->setChecked(false);
+  reuse->click();
+  EXPECT_TRUE(learning->isChecked());
+  reuse->click();
+  EXPECT_FALSE(learning->isChecked());
+  QTimer::singleShot(0, [] {
+    auto* confirm = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    ASSERT_NE(confirm, nullptr);
+    confirm->button(QMessageBox::Ok)->click();
+  });
+  dialog.findChild<QPushButton*>("resetToDefaultsButton")->click();
+  EXPECT_EQ(dialog.findChild<QComboBox*>("punctuationAction")->currentIndex(),
+            defaults.use_auto_conversion() ? 1 : defaults.use_direct_commit() ? 2 : 0);
+  EXPECT_EQ(dialog.findChild<QComboBox*>("aiPlacement")->currentIndex(),
+            defaults.ai_candidate_first() ? 4 : defaults.ai_candidate_auto_first() ?
+            (defaults.ai_auto_first_strength() == Config::AI_AUTO_FIRST_STRONG ? 3 :
+             defaults.ai_auto_first_strength() == Config::AI_AUTO_FIRST_NORMAL ? 2 : 1) : 0);
+  EXPECT_EQ(learning->isChecked(), defaults.use_zenz_feedback_recording() ||
+            defaults.use_zenz_feedback_reuse() || defaults.use_zenz_mozc_history_learning());
+  EXPECT_EQ(dialog.findChild<QCheckBox*>("predictionsEnabled")->isChecked(), !defaults.presentation_mode());
+  auto* erase = dialog.findChild<QPushButton*>("chooseHistory");
+  ASSERT_NE(erase, nullptr);
+  for (int mode : {0, 1, 2}) {
+    ON_CALL(*factory.current, ClearUserHistory()).WillByDefault(::testing::Return(true));
+    EXPECT_CALL(*factory.current, ClearUserHistory()).Times(mode == 1);
+    ON_CALL(*factory.current, ClearUserPrediction()).WillByDefault(::testing::Return(true));
+    EXPECT_CALL(*factory.current, ClearUserPrediction()).Times(mode == 1);
+    ON_CALL(*factory.current, ClearUnusedUserPrediction()).WillByDefault(::testing::Return(false));
+    EXPECT_CALL(*factory.current, ClearUnusedUserPrediction()).Times(mode == 2);
+    bool failed = false;
+    QTimer::singleShot(0, [&] {
+      auto* prompt = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+      ASSERT_NE(prompt, nullptr);
+      auto* ok = prompt->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+      auto* unused = prompt->findChild<QCheckBox*>("eraseUnused");
+      EXPECT_FALSE(ok->isEnabled());
+      unused->click();
+      EXPECT_TRUE(ok->isEnabled());
+      if (mode == 0) {
+        prompt->reject();
+        return;
+      }
+      if (mode == 1) {
+        prompt->findChild<QCheckBox*>("eraseLearning")->click();
+        prompt->findChild<QCheckBox*>("eraseAll")->click();
+        EXPECT_FALSE(unused->isEnabled());
+      } else {
+        QTimer::singleShot(0, [&] {
+          auto* error = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+          ASSERT_NE(error, nullptr);
+          failed = error->text().contains("unused", Qt::CaseInsensitive) ||
+                   error->text().contains("使っていない");
+          error->accept();
+        });
+      }
+      ok->click();
+    });
+    erase->click();
+    EXPECT_EQ(failed, mode == 2);
+    ::testing::Mock::VerifyAndClearExpectations(factory.current);
+  }
+  factory.memory = nullptr;
 }
 
 void ExpectColors(const ConfigDialog& dialog, bool defaults) {
@@ -430,8 +565,7 @@ TEST_F(ConversionStatusConfigTest, LinuxOnlyOffersAvailableFeatures) {
   ASSERT_NO_FATAL_FAILURE(CheckDictionaryPacks());
   ASSERT_NO_FATAL_FAILURE(CheckCandidatePlacement());
   ConfigDialog dialog(ConfigDialog::LoginItems::kIsolated);
-  for (const char* name : {"aiConversionCheckBox", "aiCandidateFirstCheckBox",
-                           "aiCandidateAutoFirstCheckBox", "aiAutoFirstStrengthComboBox",
+  for (const char* name : {"aiConversionCheckBox", "aiPlacement", "aiLearning",
                            "enterCommitCandidateComboBox", "editZenzFeedbackButton",
                            "zenzLiveCorrectionTopicLineEdit"}) {
     SCOPED_TRACE(name);
@@ -482,6 +616,8 @@ TEST_F(ConversionStatusConfigTest, ColorsRoundTrip) {
   ASSERT_NO_FATAL_FAILURE(CheckToggle());
 #ifdef __APPLE__
   ASSERT_NO_FATAL_FAILURE(CheckUnedited(factory));
+  ASSERT_NO_FATAL_FAILURE(CheckGroups(factory));
+  ASSERT_NO_FATAL_FAILURE(CheckResetAndErase(factory));
 #endif
   ASSERT_NO_FATAL_FAILURE(CheckDictionaryPacks());
   ASSERT_NO_FATAL_FAILURE(CheckCandidatePlacement());

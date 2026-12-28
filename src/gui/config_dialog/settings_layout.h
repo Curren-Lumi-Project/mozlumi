@@ -9,6 +9,7 @@
 class QCheckBox;
 class QComboBox;
 class QDialog;
+class QLabel;
 class QListWidget;
 class QStackedWidget;
 class QVBoxLayout;
@@ -33,6 +34,7 @@ class SettingsLayout final : public QObject {
   QWidget* Control(const char* name) const;
   void Typing();
   void AI();
+  void DescribePlacement();
   void Input();
   void Prediction();
   void Dictionaries();
@@ -44,6 +46,13 @@ class SettingsLayout final : public QObject {
   Ui::ConfigDialog& ui_;
   QListWidget* nav_;
   QStackedWidget* stack_;
+  QComboBox* punctuation_;
+  QComboBox* placement_;
+  QLabel* position_hint_;
+  QCheckBox* learning_;
+  QCheckBox* predictions_;
+  QWidget* convert_marks_;
+  QWidget* commit_marks_;
   bool dark_ = false;
 };
 
