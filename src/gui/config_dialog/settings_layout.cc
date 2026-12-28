@@ -23,6 +23,7 @@
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QStyle>
 #include <QStackedWidget>
 #include <QToolButton>
 #include <QTabWidget>
@@ -286,6 +287,48 @@ void Combo(QComboBox* combo, int width = 190) {
   new DownArrow(combo);
 }
 
+// Keep color swatches under SetColorButton's control, including when disabled.
+void StyleEditorButtons(QWidget* editor) {
+  for (auto* button : editor->findChildren<QPushButton*>()) {
+    if (button->property("rgb").isValid()) continue;
+    if (!button->property("angleSpinBox").isValid()) {
+      button->setProperty("settingsAction", true);
+      continue;
+    }
+    button->setProperty("shadowDirection", true);
+    auto* angle = editor->findChild<QSpinBox*>(button->property("angleSpinBox").toString());
+    auto* distance = editor->findChild<QSpinBox*>(button->property("distanceSpinBox").toString());
+    if (!angle || !distance) continue;
+    auto refresh = [button, angle, distance] {
+      const bool active = distance->value() == 0
+          ? button->property("center").toBool()
+          : !button->property("center").toBool() &&
+                angle->value() == button->property("angle").toInt();
+      if (active == button->property("currentDirection").toBool()) return;
+      button->setProperty("currentDirection", active);
+      button->style()->unpolish(button);
+      button->style()->polish(button);
+      button->update();
+    };
+    QObject::connect(angle, &QSpinBox::valueChanged, button, refresh);
+    QObject::connect(distance, &QSpinBox::valueChanged, button, refresh);
+    refresh();
+  }
+}
+
+QColor DisabledTextColor() {
+  const bool dark = QApplication::palette().color(QPalette::Window).lightness() < 128;
+  return QColor(dark ? "#b5aea6" : "#66615b");
+}
+
+// Apply after reparenting or repolishing the table. Qt can otherwise restore
+// the previous theme's palette when the dialog stylesheet changes.
+void StyleCharacterForms(CharacterFormEditor* table, const QColor& muted) {
+  auto palette = table->palette();
+  palette.setColor(QPalette::Disabled, QPalette::Text, muted);
+  table->setPalette(palette);
+}
+
 void EditCharacterForms(QDialog* parent, CharacterFormEditor* table) {
   config::Config old;
   table->Save(&old);
@@ -296,7 +339,10 @@ void EditCharacterForms(QDialog* parent, CharacterFormEditor* table) {
   auto* layout = new QVBoxLayout(&dialog);
   layout->addWidget(table);
   table->show();
+  StyleCharacterForms(table, DisabledTextColor());
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  buttons->button(QDialogButtonBox::Cancel)->setText(Text("Cancel", "キャンセル"));
+  buttons->button(QDialogButtonBox::Ok)->setObjectName("settingsOk");
   QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
   QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   layout->addWidget(buttons);
@@ -807,6 +853,7 @@ void SettingsLayout::Appearance() {
     }
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->widget()->setProperty("editorBody", true);
+    StyleEditorButtons(content);
     for (auto* combo : content->findChildren<QComboBox*>()) {
       new DownArrow(combo);
       if (combo->objectName().contains("Font")) {
@@ -1003,6 +1050,7 @@ void SettingsLayout::ApplyTheme() {
     icon.addPixmap(active, QIcon::Selected, QIcon::On);
     item->setIcon(icon);
   }
+  const QColor muted = DisabledTextColor();
   dialog_->setStyleSheet(QStringLiteral(R"(
     QDialog#ConfigDialog, #settingsPages, #settingsContent {background:%1;}
     #settingsCategories {background:%2; border:0; border-right:1px solid %3;
@@ -1039,11 +1087,22 @@ void SettingsLayout::ApplyTheme() {
     #settingsContent #settingNote, #settingsContent #aboutModel {font-size:12px; color:%5;}
     #settingsContent QToolButton {text-align:left; padding-left:12px; background:transparent;
         border:1px solid transparent; color:%4; font-size:14px;}
+    #appearanceEditor QPushButton[settingsAction="true"], #settingsSubdialog QPushButton,
     #settingsContent QPushButton, #settingsFooter QPushButton,
     #settingsContent QComboBox, #settingsContent QLineEdit {
         background:%9; border:1px solid %10; border-radius:7px; color:%4; font-size:13px;
         padding:3px 8px; min-height:22px;}
-    #settingsContent QPushButton, #settingsFooter QPushButton {min-width:64px; padding:4px 12px;}
+    #settingsSubdialog QPushButton, #settingsContent QPushButton,
+    #settingsFooter QPushButton {min-width:64px; padding:4px 12px;}
+    #appearanceEditor QPushButton[settingsAction="true"] {padding:4px 8px;}
+    #appearanceEditor QPushButton[shadowDirection="true"] {
+        color:%4; border:1px solid %10; border-radius:6px; padding:0; background:%9;}
+    #appearanceEditor QPushButton[shadowDirection="true"]:hover,
+    #appearanceEditor QPushButton[settingsAction="true"]:hover,
+    #settingsSubdialog QPushButton:hover {background:%6;}
+    #appearanceEditor QPushButton[currentDirection="true"] {
+        background:%11; border-color:%11; color:white; font-weight:bold;}
+    #settingsSubdialog #settingsOk:enabled,
     #settingsFooter #settingsOk {background:%11; color:white; font-weight:bold; border-color:%11;}
     #settingsPages QSpinBox {
         background:%9; color:%4; border:1px solid %10; border-radius:7px;
@@ -1080,16 +1139,27 @@ void SettingsLayout::ApplyTheme() {
     #settingsSubdialog QScrollBar::sub-page:vertical {background:transparent;}
     #settingsContent QPushButton:hover, #settingsFooter QPushButton:hover,
     #settingsContent QToolButton:hover {background:%6; color:%4;}
+    #appearanceEditor QLabel:disabled, #appearanceEditor QGroupBox:disabled,
+    #appearanceEditor QCheckBox:disabled, #appearanceEditor QSpinBox:disabled,
+    #appearanceEditor QSpinBox QLineEdit:disabled,
+    #appearanceEditor QPushButton[settingsAction="true"]:disabled,
+    #appearanceEditor QPushButton[shadowDirection="true"]:disabled,
+    #settingsSubdialog QLabel:disabled, #settingsSubdialog QCheckBox:disabled,
+    #settingsSubdialog QPushButton:disabled,
     #settingsContent QWidget:disabled, #settingsFooter QPushButton:disabled {color:%5;}
+    #appearanceEditor QPushButton[settingsAction="true"]:focus,
+    #appearanceEditor QPushButton[shadowDirection="true"]:focus,
+    #settingsSubdialog QPushButton:focus,
     #settingsContent QPushButton:focus, #settingsContent QComboBox:focus,
     #settingsContent QLineEdit:focus, #settingsContent QToolButton:focus,
     #settingsFooter QPushButton:focus {border:1px solid %11;}
   )").arg(c("#f7f5f3","#1f1d1b"),c("#efece8","#272422"),c("#dcd7d0","#3a3633"),
-          c("#24211e","#f2eee9"),c("#66615b","#b5aea6"),c("#fbdcab","#5c3b0c"),
+          c("#24211e","#f2eee9"),muted.name(),c("#fbdcab","#5c3b0c"),
           c("#ffffff","#2b2826"),c("#e2dfda","#3d3936"),c("#ffffff","#3a3633"))
      .arg(c("#c9c4bd","#565049"), c("#a85500","#c26500"), c("#a85500","#e08a1a"),
           c("#8a837b","#9b938a"), c("#d07000","#c26500"), c("#a9a29a","#756e66"))
      .arg(kStepWidth));
+  StyleCharacterForms(ui_.characterFormEditor, muted);
   // Keep the standard roles and clicked() signal, only change their order.
   auto* box = ui_.configDialogButtonBox;
   if (auto* buttons = qobject_cast<QBoxLayout*>(box->layout())) {

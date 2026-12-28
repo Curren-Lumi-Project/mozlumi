@@ -8682,7 +8682,10 @@ void ConfigDialog::ChooseHistory() {
   auto* ok = buttons->button(QDialogButtonBox::Ok);
   ok->setText(StatusUiText("Clear selected", "選んだものを消す"));
   ok->setEnabled(false);
-  buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+  ok->setObjectName("settingsOk");
+  auto* cancel = buttons->button(QDialogButtonBox::Cancel);
+  cancel->setText(StatusUiText("Cancel", "キャンセル"));
+  cancel->setDefault(true);
   for (auto* box : {learning, all, unused}) {
     connect(box, &QCheckBox::toggled, &question, [=] {
       if (all->isChecked()) unused->setChecked(false);
