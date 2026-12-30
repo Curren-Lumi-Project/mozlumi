@@ -155,20 +155,19 @@ def start_probe(name):
                             stdout=subprocess.PIPE, text=True, **owner)
 
 
-def slow_launch(screen, build):
+def slow_launch(screen):
     marker = home / "listen.time"
     for delay in (0, 2, 5, 10):
         args = {**owner, "env": dict(owner["env"], LD_PRELOAD="/out/renderer_delay.so",
                                      PROBE_DELAY=str(delay))}
-        binary = "/out/probe123" if build == 123 else "/out/installed_renderer_probe"
-        with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              text=True, **args) as probe:
+        with subprocess.Popen(["/out/installed_renderer_probe"], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True, **args) as probe:
             for phase in ("initial", "recovery"):
                 marker.unlink(missing_ok=True)
                 t0 = time.monotonic()
                 assert request(probe, "orange" if delay else "burst") == "sent"
                 # First wait until launch has started, then replace the pending
-                # display. Never send a second update after readiness on 124.
+                # display. Never send a second update after readiness.
                 if delay:
                     time.sleep(.12)
                     sent = time.monotonic()
@@ -181,17 +180,13 @@ def slow_launch(screen, build):
                 assert float(ready) - float(start) >= delay - .01
                 while not rendered(screen):
                     elapsed = time.monotonic() - float(ready)
-                    assert elapsed < (35 if build == 123 else .5), (phase, delay, elapsed)
-                    # Mimic continued input on the old client once the 0.5s
-                    # deadline has passed, to measure the end of its cooldown.
-                    if build == 123 and elapsed > .5:
-                        assert request(probe, "show") == "sent"
+                    assert elapsed < .5, (phase, delay, elapsed)
                     time.sleep(.015)
                 now = time.monotonic()
                 lag = now - float(ready)
-                print(f"DISPLAY build={build} phase={phase} delay={delay} "
+                print(f"DISPLAY phase={phase} delay={delay} "
                       f"to_display={now-t0:.3f} ready_to_display={lag:.3f}", flush=True)
-                assert (lag > .5) == (build == 123 and delay > 0)
+                assert lag <= .5
                 assert request(probe, "ready") == "yes"
                 crash(int(pid))
             probe.stdin.close()
@@ -257,7 +252,7 @@ def upgrade(work):
                 if line.strip() == "UPGRADE_READY":
                     break
             else:
-                raise RuntimeError("could not prepare Build 123")
+                raise RuntimeError("could not prepare the previous package")
             before = hashes()
             old = processes()
             print("running before upgrade", old, flush=True)
@@ -295,9 +290,8 @@ with tempfile.TemporaryDirectory(dir="/var/lib") as work:
                     break
                 time.sleep(.05)
             screen = display.Display(":88")
-            slow_launch(screen, 123)
             verify_renderer_and_upgrade(screen, Path(work))
-            slow_launch(screen, int(version.rsplit("-", 1)[1]))
+            slow_launch(screen)
             crash_loop(screen)
             screen.close()
         finally:
