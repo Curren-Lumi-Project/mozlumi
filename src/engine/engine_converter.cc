@@ -1307,7 +1307,9 @@ void EngineConverter::AddTypingCorrectionCandidates(
   const Segment& top = segments_.conversion_segment(0);
   if (top.candidates_size() == 0) return;
   int focused = segment_index_ == 0 ? candidate_list_.focused_id() : 0;
-  const auto* selected = focused > 0 ? &top.candidate(focused) : nullptr;
+  const auto* selected = focused > 0 && top.is_valid_index(focused)
+                             ? &top.candidate(focused)
+                             : nullptr;
   Segments predicted;
   if (words || history) PredictCorrections(composer, context, &predicted);
   const Segment* prediction = predicted.conversion_segments_size() == 0
@@ -1334,6 +1336,7 @@ void EngineConverter::AddTypingCorrectionCandidates(
     }
     UpdateCandidateList();
     candidate_list_.MoveToId(focused);
+    if (focused > 0) UpdateSelectedCandidateIndex();
   }
 }
 
@@ -1376,7 +1379,7 @@ void EngineConverter::PredictCorrections(const composer::Composer& composer,
   ConversionRequest::Options options;
   options.request_type = ConversionRequest::PREDICTION;
   options.enable_user_history_for_conversion =
-      conversion_preferences_.use_history;
+      conversion_uses_history_;
   // Only the corrected words are used; skip the costly sentence conversion.
   config::Config prediction_config = *config_;
   prediction_config.set_use_realtime_conversion(false);
@@ -1651,7 +1654,7 @@ bool EngineConverter::AddShortCorrections(const composer::Composer& composer,
     }
     auto fix = ConvertSentenceTypoFix(*converter_, composer, edit.romaji,
                                       *request_, *config_, context,
-                                      conversion_preferences_.use_history, {});
+                                      conversion_uses_history_, {});
     if (fix) {
       fix->edit = edit.edit;
       fix->typo_cost = edit.cost;
@@ -3557,14 +3560,15 @@ bool EngineConverter::ResizeConversionSegmentsForExternal(
     return false;
   }
   const Segment& old = backup.conversion_segment(0);
-  Segment* merged = segments_.mutable_conversion_segment(0);
-  int position = 1;
-  for (size_t i = 1; i < old.candidates_size(); ++i) {
-    const auto& c = old.candidate(i);
-    if (!c.mozlumi_supplemental_fix) continue;
-    auto copy = std::make_unique<converter::Candidate>(c);
-    copy->converted_segment_count = new_sizes.size();
-    merged->insert_candidate(position++, std::move(copy));
+  if (segments_.conversion_segment(0).candidates_size() > 0) {
+    size_t position = 1;
+    for (size_t i = 1; i < old.candidates_size(); ++i) {
+      const auto& c = old.candidate(i);
+      if (c.mozlumi_supplemental_fix &&
+          PlaceSupplementalFix(c, c.key, c.value, position)) {
+        ++position;
+      }
+    }
   }
 #if MOZLUMI_CURREN_DESKTOP
   if (!before_kana_ai_merge_ && !sentence_typo_original_.empty() &&
@@ -3580,7 +3584,7 @@ bool EngineConverter::ResizeConversionSegmentsForExternal(
   ResetResult();
   UpdateCandidateList();
   selected_candidate_indices_.assign(segments_.conversion_segments_size(), 0);
-  UpdateSelectedCandidateIndex();
+  if (candidate_list_.size() > 0) UpdateSelectedCandidateIndex();
   return true;
 }
 
@@ -4589,6 +4593,7 @@ void EngineConverter::ClearSentenceTypoState() {
 void EngineConverter::ResetState() {
   focused_suggestion_for_learning_ = false;
   typing_correction_offered_ = false;
+  conversion_uses_history_ = false;
   ClearSentenceTypoState();
   user_edited_conversion_ = false;
   recognized_latin_word_ = false;
