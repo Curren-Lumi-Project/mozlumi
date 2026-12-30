@@ -208,6 +208,10 @@ class EngineConverterTest : public testing::TestWithTempUserProfile {
         std::make_shared<Segments>(converter.segments_);
   }
 
+  static bool IsHistoryTypoKey(absl::string_view key) {
+    return EngineConverter::IsHistoryTypoKey(key);
+  }
+
   bool TryShortCorrections(EngineConverter& converter) {
     return converter.AddShortCorrections(*composer_, {}, composer_->GetRawString(),
                                          composer_->GetQueryForConversion(), 1);
@@ -1563,6 +1567,136 @@ TEST_F(EngineConverterTest, SupplementalFixYieldsOnlyToMatchingSentenceChoice) {
   ASSERT_EQ(top.candidates_size(), 2);
   EXPECT_EQ(top.candidate(1).value, "また");
   EXPECT_FALSE(top.candidate(1).mozlumi_supplemental_fix);
+}
+
+TEST_F(EngineConverterTest, HistoryTypoSkipsLongPredictionInReadOnlyMode) {
+  config_->set_history_learning_level(Config::READ_ONLY);
+  composer_->InsertCharacter("mtaa");
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  Segments typed;
+  AddSegmentWithSingleCandidate(&typed, "mたあ", "mたあ");
+  EXPECT_CALL(*mock, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(typed), Return(true)))
+      .WillRepeatedly(Return(false));
+  Segments predicted;
+  auto* segment = predicted.add_segment();
+  segment->set_key("mたあ");
+  for (const auto* key : {"またあした", "ま", "また", "まあ"}) {
+    auto* c = segment->add_candidate();
+    c->key = c->content_key = key;
+    c->value = c->content_value = key;
+    c->attributes = converter::Attribute::USER_HISTORY_PREDICTION |
+                    converter::Attribute::SPELLING_CORRECTION;
+  }
+  EXPECT_CALL(*mock, StartPrediction(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(predicted), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  converter.AddTypingCorrectionCandidates(*composer_, {});
+  const auto& top = GetSegments(converter).conversion_segment(0);
+  ASSERT_EQ(top.candidates_size(), 2);
+  EXPECT_EQ(top.candidate(1).value, "また");
+  EXPECT_TRUE(top.candidate(1).mozlumi_supplemental_fix);
+  EXPECT_TRUE(top.candidate(1).attributes & converter::Attribute::NO_LEARNING);
+}
+
+TEST_F(EngineConverterTest, HistoryTypoRequiresOneLowercaseLetter) {
+  for (const auto key : {"ｍたあ", "mたあ", "あーｚ", "aー"}) {
+    EXPECT_TRUE(IsHistoryTypoKey(key)) << key;
+  }
+  for (const auto key : {"Ｍたあ", "Mたあ", "?たあ", "！たあ", "ｍtあ",
+                         "ｍ", "また", "マt", "a字"}) {
+    EXPECT_FALSE(IsHistoryTypoKey(key)) << key;
+  }
+}
+
+TEST_F(EngineConverterTest, HistoryTypoSharesWordPredictionAndHonorsPrivacy) {
+  enum Mode { kNormal, kIncognito, kRequestPrivate, kReadOnly, kOff,
+              kWithoutHistory, kTooLong, kMissingFlag, kTwoLetters };
+  for (Mode mode : {kNormal, kIncognito, kRequestPrivate, kReadOnly, kOff,
+                    kWithoutHistory, kTooLong, kMissingFlag, kTwoLetters}) {
+    SCOPED_TRACE(mode);
+    config_->set_incognito_mode(mode == kIncognito);
+    request_->set_is_incognito_mode(mode == kRequestPrivate);
+    config_->set_history_learning_level(mode == kOff ? Config::NO_HISTORY :
+        mode == kReadOnly ? Config::READ_ONLY : Config::DEFAULT_HISTORY);
+    composer_->Reset();
+    composer_->InsertCharacter(mode == kTwoLetters ? "mktaa" : "mtaa");
+    auto mock = std::make_shared<MockConverter>();
+    EngineConverter converter(mock, request_, config_);
+    const auto key = composer_->GetQueryForConversion();
+    Segments typed;
+    AddSegmentWithSingleCandidate(&typed, key, key);
+    EXPECT_CALL(*mock, StartConversion(_, _))
+        .WillOnce(DoAll(SetArgPointee<1>(typed), Return(true)))
+        .WillRepeatedly(Return(false));
+    Segments predicted;
+    AddSegmentWithSingleCandidate(&predicted, "また", "又");
+    auto* seg = predicted.mutable_conversion_segment(0);
+    seg->mutable_candidate(0)->attributes = converter::Attribute::TYPING_CORRECTION;
+    auto* c = seg->add_candidate();
+    c->value = c->content_value = "また";
+    c->key = c->content_key = mode == kTooLong ? "またあした" : "また";
+    c->prefix = "→ ";
+    c->mozlumi_misreading_correction = "また";
+    c->attributes = converter::Attribute::SPELLING_CORRECTION;
+    if (mode != kMissingFlag) c->attributes |= converter::Attribute::USER_HISTORY_PREDICTION;
+    EXPECT_CALL(*mock, StartPrediction(_, _))
+        .WillOnce(DoAll(SetArgPointee<1>(predicted), Return(true)));
+    auto prefs = converter.conversion_preferences();
+    prefs.use_history = mode != kWithoutHistory;
+    ASSERT_TRUE(converter.Convert(*composer_, prefs));
+    converter.AddTypingCorrectionCandidates(*composer_, {});
+    const auto& top = GetSegments(converter).conversion_segment(0);
+    EXPECT_EQ(top.candidate(0).value, key);
+    const bool use_history = mode == kNormal || mode == kReadOnly;
+    ASSERT_EQ(top.candidates_size(), use_history ? 3 : 2);
+    EXPECT_EQ(top.candidate(top.candidates_size() - 1).value, "又");
+    if (!use_history) continue;
+    const auto& fix = top.candidate(1);
+    EXPECT_EQ(fix.value, "また");
+    EXPECT_TRUE(fix.mozlumi_supplemental_fix);
+    EXPECT_TRUE(fix.attributes & converter::Attribute::NO_LEARNING);
+    EXPECT_FALSE(fix.attributes & (converter::Attribute::SPELLING_CORRECTION |
+                                   converter::Attribute::USER_HISTORY_PREDICTION));
+    EXPECT_EQ(fix.description, "補正");
+    EXPECT_TRUE(fix.prefix.empty());
+    EXPECT_TRUE(fix.mozlumi_misreading_correction.empty());
+  }
+}
+
+TEST_F(EngineConverterTest, HistoryTypoMovesExistingFullSpanCandidateIntact) {
+  composer_->InsertCharacter("mta");
+  auto mock = std::make_shared<MockConverter>();
+  EngineConverter converter(mock, request_, config_);
+  Segments typed;
+  AddSegmentWithSingleCandidate(&typed, "m", "m");
+  AddSegmentWithSingleCandidate(&typed, "た", "他");
+  auto* top = typed.mutable_conversion_segment(0);
+  auto* partial = top->add_candidate();
+  partial->value = "また";
+  auto* existing = top->add_candidate();
+  existing->value = "また";
+  existing->key = "また";
+  existing->converted_segment_count = 2;
+  existing->cost = 456;
+  EXPECT_CALL(*mock, StartConversion(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(typed), Return(true)))
+      .WillRepeatedly(Return(false));
+  Segments predicted;
+  AddSegmentWithSingleCandidate(&predicted, "また", "また");
+  predicted.mutable_conversion_segment(0)->mutable_candidate(0)->attributes =
+      converter::Attribute::USER_HISTORY_PREDICTION |
+      converter::Attribute::SPELLING_CORRECTION;
+  EXPECT_CALL(*mock, StartPrediction(_, _))
+      .WillOnce(DoAll(SetArgPointee<1>(predicted), Return(true)));
+  ASSERT_TRUE(converter.Convert(*composer_));
+  converter.AddTypingCorrectionCandidates(*composer_, {});
+  const auto& current = GetSegments(converter).conversion_segment(0);
+  ASSERT_EQ(current.candidates_size(), 3);
+  EXPECT_EQ(current.candidate(1).cost, 456);
+  EXPECT_FALSE(current.candidate(1).mozlumi_supplemental_fix);
+  EXPECT_EQ(current.candidate(2).effective_converted_segment_count(), 1);
 }
 
 TEST_F(EngineConverterTest, PutsDanglingRomajiFixFirst) {

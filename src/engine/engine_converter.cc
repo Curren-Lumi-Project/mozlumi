@@ -355,6 +355,7 @@ bool EngineConverter::Convert(const composer::Composer& composer,
 
   segment_index_ = 0;
   state_ = CONVERSION;
+  conversion_uses_history_ = preferences.use_history;
   // Capture the original even when conversion produces no typo pool.
   size_t offset = 0;
   for (const Segment& segment : segments_.conversion_segments()) {
@@ -1291,25 +1292,36 @@ void EngineConverter::AddTypingCorrectionCandidates(
   const bool has_sentence_fix =
       raw.size() >= 4 && (AddDanglingRomajiFix(composer, context) ||
                           AddSentenceTypoFixes(composer, context));
-  if (has_sentence_fix || !romaji_only) return;
+  const std::string key = composer.GetQueryForConversion();
+  const bool history = conversion_uses_history_ && !config_->incognito_mode() &&
+                       !request_->is_incognito_mode() &&
+                       config_->history_learning_level() != Config::NO_HISTORY &&
+                       config_->use_history_suggest() && !context.is_private_input() &&
+                       context.input_field_type() != commands::Context::PASSWORD &&
+                       composer.GetInputFieldType() != commands::Context::PASSWORD &&
+                       IsHistoryTypoKey(key);
+  const bool words = !has_sentence_fix && romaji_only && raw.size() >= 4;
+  const bool short_input = !has_sentence_fix && romaji_only && raw.size() <= 5;
+  if (!history && !words && !short_input) return;
 
   const Segment& top = segments_.conversion_segment(0);
   if (top.candidates_size() == 0) return;
   int focused = segment_index_ == 0 ? candidate_list_.focused_id() : 0;
   const auto* selected = focused > 0 ? &top.candidate(focused) : nullptr;
-  const std::string key = composer.GetQueryForConversion();
   Segments predicted;
-  if (raw.size() >= 4) {
-    PredictCorrections(composer, context, &predicted);
-  }
-  const size_t words = predicted.conversion_segments_size() == 0
-                           ? 0
-                           : AddWordCorrections(predicted.conversion_segment(0),
-                                                Util::CharsLen(key));
-  const bool placed = raw.size() <= 5 &&
+  if (words || history) PredictCorrections(composer, context, &predicted);
+  const Segment* prediction = predicted.conversion_segments_size() == 0
+                                  ? nullptr
+                                  : &predicted.conversion_segment(0);
+  const size_t length = Util::CharsLen(key);
+  const size_t word_count =
+      words && prediction ? AddWordCorrections(*prediction, length) : 0;
+  const bool placed = short_input &&
                       AddShortCorrections(composer, context, raw, key,
-                                          words == 0 ? 1 : 2);
-  if (words == 0 && !placed) return;
+                                          word_count == 0 ? 1 : 2);
+  const bool from_history =
+      history && prediction && AddHistoryCorrection(*prediction, length);
+  if (word_count == 0 && !placed && !from_history) return;
   typing_correction_offered_ = true;
   if (segment_index_ == 0) {
     if (selected) {
@@ -1323,6 +1335,39 @@ void EngineConverter::AddTypingCorrectionCandidates(
     UpdateCandidateList();
     candidate_list_.MoveToId(focused);
   }
+}
+
+bool EngineConverter::IsHistoryTypoKey(absl::string_view key) {
+  bool has_letter = false;
+  bool has_kana = false;
+  for (char32_t c : Util::Utf8ToUtf32(key)) {
+    if (Util::GetScriptType(c) == Util::HIRAGANA || c == U'ー') {
+      has_kana = true;
+    } else if (!has_letter &&
+               ((c >= U'a' && c <= U'z') || (c >= U'ａ' && c <= U'ｚ'))) {
+      has_letter = true;
+    } else {
+      return false;
+    }
+  }
+  return has_kana && has_letter;
+}
+
+bool EngineConverter::AddHistoryCorrection(const Segment& predicted,
+                                            size_t key_len) {
+  constexpr auto flags = converter::Attribute::USER_HISTORY_PREDICTION |
+                         converter::Attribute::SPELLING_CORRECTION;
+  for (size_t i = 0; i < predicted.candidates_size(); ++i) {
+    const auto& c = predicted.candidate(i);
+    if ((c.attributes & flags) != flags) continue;
+    const size_t length = Util::CharsLen(c.key);
+    if (c.key.empty() || c.value.empty() || length + 1 < key_len ||
+        length > key_len + 1) {
+      continue;
+    }
+    return PlaceSupplementalFix(c, c.key, c.value, 1);
+  }
+  return false;
 }
 
 void EngineConverter::PredictCorrections(const composer::Composer& composer,
