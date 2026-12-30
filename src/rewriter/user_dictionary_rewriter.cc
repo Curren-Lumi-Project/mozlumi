@@ -32,12 +32,78 @@
 #include <cstddef>
 
 #include "absl/log/check.h"
+#include "absl/strings/string_view.h"
 #include "converter/attribute.h"
 #include "converter/candidate.h"
 #include "converter/segments.h"
+#include "dictionary/dictionary_interface.h"
+#include "dictionary/dictionary_token.h"
+#include "protocol/commands.pb.h"
 #include "request/conversion_request.h"
 
 namespace mozc {
+
+// N-best enumeration can stop at an expensive ordinary path before an
+// exact registration is visited. Keep the cutoff and the existing candidates.
+// Append only missing whole-input entries before the usual stable promotion.
+bool UserDictionaryRewriter::AppendMissingEntries(
+    const ConversionRequest& request, Segments& segments) const {
+  if (request.request_type() != ConversionRequest::CONVERSION ||
+      request.options().used_in_predictor_realtime_conversion ||
+      request.incognito_mode() ||
+      request.context().input_field_type() == commands::Context::PASSWORD ||
+      request.composer().GetInputFieldType() == commands::Context::PASSWORD ||
+      request.key().empty() || segments.conversion_segments_size() == 0 ||
+      segments.resized()) {
+    return false;
+  }
+
+  absl::string_view remaining = request.key();
+  for (const Segment& segment : segments.conversion_segments()) {
+    if (segment.candidates_size() == 0 ||
+        !remaining.starts_with(segment.key())) {
+      return false;
+    }
+    remaining.remove_prefix(segment.key().size());
+  }
+  if (!remaining.empty()) return false;
+
+  constexpr int kMaxAdditionalEntries = 10;
+  const size_t span = segments.conversion_segments_size();
+  Segment& first = *segments.mutable_conversion_segment(0);
+  int added = 0;
+  using Callback = dictionary::DictionaryInterface::Callback;
+  dictionary::InlineCallback callback;
+  callback.OnToken([&](absl::string_view, absl::string_view,
+                       const dictionary::Token& token) {
+    if (token.key != request.key() || token.value.empty() ||
+        dictionary_.IsSuppressedEntry(token.key, token.value)) {
+      return Callback::TRAVERSE_CONTINUE;
+    }
+    for (size_t i = 0; i < first.candidates_size(); ++i) {
+      const auto& candidate = first.candidate(i);
+      if (candidate.effective_converted_segment_count() == span &&
+          candidate.value == token.value) {
+        return Callback::TRAVERSE_CONTINUE;
+      }
+    }
+    auto* candidate = first.add_candidate();
+    candidate->key = candidate->content_key = token.key;
+    candidate->value = candidate->content_value = token.value;
+    candidate->lid = token.lid;
+    candidate->rid = token.rid;
+    candidate->cost = candidate->wcost = token.cost;
+    candidate->attributes = converter::Attribute::USER_DICTIONARY;
+    candidate->converted_segment_count = span;
+    if (token.attributes & dictionary::Token::EMOTICON) {
+      candidate->ranking_constraints |= converter::RankingConstraint::NO_TOP;
+    }
+    return ++added == kMaxAdditionalEntries ? Callback::TRAVERSE_DONE
+                                            : Callback::TRAVERSE_CONTINUE;
+  });
+  dictionary_.LookupExact(request.key(), &callback);
+  return added != 0;
+}
 
 // User-dictionary candidates are not always placed at the top.
 // Since user expects that user-dictionary candidates may appear
@@ -47,7 +113,7 @@ bool UserDictionaryRewriter::Rewrite(const ConversionRequest& request,
                                      Segments* segments) const {
   DCHECK(segments);
 
-  bool modified = false;
+  bool modified = AppendMissingEntries(request, *segments);
   for (Segment& segment : segments->conversion_segments()) {
     // final destination of the user dictionary candidate.
     int move_to_start = 1;

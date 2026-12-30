@@ -31,6 +31,7 @@
 #define MOZC_REWRITER_USER_DICTIONARY_REWRITER_H_
 
 #include "converter/segments.h"
+#include "dictionary/dictionary_interface.h"
 #include "request/conversion_request.h"
 #include "rewriter/rewriter_interface.h"
 
@@ -39,12 +40,22 @@ namespace mozc {
 // A special rewriter that tweaks the ranking of user dictionary candidates.
 class UserDictionaryRewriter : public RewriterInterface {
  public:
+  explicit UserDictionaryRewriter(
+      const dictionary::UserDictionaryInterface& dictionary)
+      : dictionary_(dictionary) {}
+
   int capability(const ConversionRequest& request) const override {
     return RewriterInterface::CONVERSION | RewriterInterface::PREDICTION;
   }
 
   bool Rewrite(const ConversionRequest& request,
                Segments* segments) const override;
+
+ private:
+  bool AppendMissingEntries(const ConversionRequest& request,
+                            Segments& segments) const;
+
+  const dictionary::UserDictionaryInterface& dictionary_;
 };
 
 }  // namespace mozc
