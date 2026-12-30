@@ -44,6 +44,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -291,6 +292,7 @@ void MarkTypingCorrection(converter::Candidate* candidate) {
                              A::USER_HISTORY_PREDICTION | A::USER_DICTIONARY);
   candidate->attributes |= A::TYPING_CORRECTION | A::NO_LEARNING;
   candidate->mozlumi_ai_reading_fix = false;
+  candidate->mozlumi_supplemental_fix = false;
 }
 }  // namespace
 
@@ -1262,12 +1264,6 @@ bool EngineConverter::ReceiveExternalConversionLearningOwnership(
 
 void EngineConverter::AddTypingCorrectionCandidates(
     const composer::Composer& composer, const commands::Context& context) {
-  // At most this many corrected candidates are added after the top candidate.
-  constexpr size_t kMaxCorrections = 3;
-  // A corrected reading may differ from the typed one by this many
-  // characters (e.g. a missed or an extra mora). Longer predicted words are
-  // not what the user typed.
-  constexpr size_t kMaxLengthDiff = 2;
   // Mozlumi (Build 89): the fixes of a conversion can be turned off apart
   // from the other typo fixes (use_typo_correction_conversion). Build 92:
   // romaji input only (IsRomajiInput()).
@@ -1286,25 +1282,52 @@ void EngineConverter::AddTypingCorrectionCandidates(
   // in the alphabet such as "ChiFi", numbers, "、") is corrected too, by the
   // sentence fixes, which keep those keys (GenerateTypedRomajiTypos(),
   // RetypeComposer()). Until Build 93 such input was not corrected at all.
-  if (raw.size() < 4 ||
+  if (raw.size() < 3 ||
       (!romaji_only && std::any_of(raw.begin(), raw.end(), [](char c) {
         return c < 0x21 || c > 0x7E;
       }))) {
     return;
   }
-  if (AddDanglingRomajiFix(composer, context)) {
-    return;
-  }
-  if (AddSentenceTypoFixes(composer, context)) {
-    return;
-  }
-  // The word fixes below are for romaji only.
-  if (!romaji_only) {
-    return;
-  }
-  const std::string key = composer.GetQueryForConversion();
-  const size_t key_len = Util::CharsLen(key);
+  const bool has_sentence_fix =
+      raw.size() >= 4 && (AddDanglingRomajiFix(composer, context) ||
+                          AddSentenceTypoFixes(composer, context));
+  if (has_sentence_fix || !romaji_only) return;
 
+  const Segment& top = segments_.conversion_segment(0);
+  if (top.candidates_size() == 0) return;
+  int focused = segment_index_ == 0 ? candidate_list_.focused_id() : 0;
+  const auto* selected = focused > 0 ? &top.candidate(focused) : nullptr;
+  const std::string key = composer.GetQueryForConversion();
+  Segments predicted;
+  if (raw.size() >= 4) {
+    PredictCorrections(composer, context, &predicted);
+  }
+  const size_t words = predicted.conversion_segments_size() == 0
+                           ? 0
+                           : AddWordCorrections(predicted.conversion_segment(0),
+                                                Util::CharsLen(key));
+  const bool placed = raw.size() <= 5 &&
+                      AddShortCorrections(composer, context, raw, key,
+                                          words == 0 ? 1 : 2);
+  if (words == 0 && !placed) return;
+  typing_correction_offered_ = true;
+  if (segment_index_ == 0) {
+    if (selected) {
+      for (size_t i = 1; i < top.candidates_size(); ++i) {
+        if (&top.candidate(i) == selected) {
+          focused = i;
+          break;
+        }
+      }
+    }
+    UpdateCandidateList();
+    candidate_list_.MoveToId(focused);
+  }
+}
+
+void EngineConverter::PredictCorrections(const composer::Composer& composer,
+                                         const commands::Context& context,
+                                         Segments* predicted) const {
   ConversionRequest::Options options;
   options.request_type = ConversionRequest::PREDICTION;
   options.enable_user_history_for_conversion =
@@ -1323,17 +1346,23 @@ void EngineConverter::AddTypingCorrectionCandidates(
           .SetConfigView(prediction_config)
           .SetOptions(std::move(options))
           .Build();
-  Segments predicted;
-  if (!converter_->StartPrediction(prediction_request, &predicted) ||
-      predicted.conversion_segments_size() == 0) {
-    return;
+  if (!converter_->StartPrediction(prediction_request, predicted)) {
+    predicted->Clear();
   }
+}
 
+size_t EngineConverter::AddWordCorrections(const Segment& predicted_segment,
+                                           size_t key_len) {
+  // At most this many corrected candidates are added after the top candidate.
+  constexpr size_t kMaxCorrections = 3;
+  // A corrected reading may differ from the typed one by this many
+  // characters (e.g. a missed or an extra mora). Longer predicted words are
+  // not what the user typed.
+  constexpr size_t kMaxLengthDiff = 2;
   Segment* top_segment = segments_.mutable_conversion_segment(0);
   const uint32_t span = segments_.conversion_segments_size();
   int position = std::min<int>(1, top_segment->candidates_size());
   size_t added = 0;
-  const Segment& predicted_segment = predicted.conversion_segment(0);
   for (size_t i = 0;
        i < predicted_segment.candidates_size() && added < kMaxCorrections;
        ++i) {
@@ -1366,18 +1395,40 @@ void EngineConverter::AddTypingCorrectionCandidates(
     top_segment->insert_candidate(position++, std::move(candidate));
     ++added;
   }
-  if (added > 0) {
-    // Mozlumi (1.3.7 Build 101): the badge shows the fix ("補正：..."), as
-    // for the sentence fixes. Until Build 100 the word fixes had no badge.
-    typing_correction_offered_ = true;
+  return added;
+}
+
+bool EngineConverter::PlaceSupplementalFix(const converter::Candidate& source,
+                                           const std::string& key,
+                                           const std::string& value,
+                                           size_t position) {
+  Segment* top = segments_.mutable_conversion_segment(0);
+  const uint32_t span = segments_.conversion_segments_size();
+  for (size_t i = 0; i < top->candidates_size(); ++i) {
+    const auto& existing = top->candidate(i);
+    if (existing.value != value ||
+        existing.effective_converted_segment_count() != span) {
+      continue;
+    }
+    if (i < position) return false;
+    if (i > position) top->move_candidate(i, position);
+    return true;
   }
-  if (added > 0 && segment_index_ == 0) {
-    const int focused_id = candidate_list_.focused_id();
-    UpdateCandidateList();
-    candidate_list_.MoveToId(focused_id >= 1
-                                 ? focused_id + static_cast<int>(added)
-                                 : focused_id);
-  }
+  auto candidate = std::make_unique<converter::Candidate>(source);
+  candidate->key = candidate->content_key = key;
+  candidate->value = candidate->content_value = value;
+  candidate->converted_segment_count = span;
+  candidate->inner_segment_boundary = converter::InnerSegmentBoundary();
+  candidate->proper_noun_spans.clear();
+  MarkTypingCorrection(candidate.get());
+  candidate->mozlumi_supplemental_fix = true;
+  candidate->description = "補正";
+  candidate->a11y_description.clear();
+  candidate->display_value.clear();
+  candidate->prefix.clear();
+  candidate->mozlumi_misreading_correction.clear();
+  top->insert_candidate(position, std::move(candidate));
+  return true;
 }
 
 namespace {
@@ -1479,6 +1530,109 @@ bool IsRecognizedLatinWord(const composer::Composer& composer,
 }
 
 }  // namespace
+
+namespace {
+constexpr double kShortTypoCost = 3000;
+constexpr int kShortSwapMargin = 2000;
+constexpr size_t kShortConversionLimit = 24;
+constexpr size_t kShortOfferLimit = 2;
+constexpr size_t kShortWeakOfferLimit = 1;
+constexpr size_t kShortSwapLimit = 1;
+
+bool UnusualInitial(absl::string_view key) {
+  return !key.empty() &&
+         std::u32string_view(U"んっーぁぃぅぇぉゃゅょゎ").find(
+             Util::Utf8ToCodepoint(key)) != std::u32string_view::npos;
+}
+
+bool HasShortTypoSignal(absl::string_view key) {
+  if (key.empty()) return false;
+  const char32_t first = Util::Utf8ToCodepoint(key);
+  if (std::u32string_view(U"ぁぃぅぇぉゃゅょゎ").find(first) !=
+      std::u32string_view::npos) {
+    return false;
+  }
+  if (HasStrayRomaji(key)) return true;
+  if (first != U'ん' && first != U'っ' && first != U'ー') return false;
+  for (const auto prefix : {"んで", "んじゃ", "んだ", "んな", "んち", "って",
+                            "っす", "っぽ", "っけ", "っしょ", "っと"}) {
+    if (absl::StartsWith(key, prefix)) return false;
+  }
+  return true;
+}
+}  // namespace
+
+bool EngineConverter::AddShortCorrections(const composer::Composer& composer,
+                                           const commands::Context& context,
+                                           const std::string& raw,
+                                           const std::string& key,
+                                           size_t position) {
+  const bool signal = HasShortTypoSignal(key);
+  const bool weak =
+      config_->typo_correction_strength() == Config::TYPO_CORRECTION_WEAK;
+  if (!signal && (weak || raw.size() < 4 || HasLatinFrom(key, 0))) return false;
+  const Segment& top = segments_.conversion_segment(0);
+  if (top.candidates_size() == 0) return false;
+
+  const size_t limit = signal ? (weak ? kShortWeakOfferLimit : kShortOfferLimit)
+                              : kShortSwapLimit;
+  const auto original_cost = SentenceCost(segments_);
+  auto edits = prediction::GenerateRomanTypoCandidates(raw, 3);
+  auto* habits = prediction::TypoHabitStore::Get();
+  if (CanUseLearnedTypos(*config_, *request_)) {
+    for (auto& edit : edits) {
+      edit.cost = std::max(0.0f, edit.cost + habits->CostAdjustment(edit.edit));
+    }
+    std::stable_sort(edits.begin(), edits.end(),
+                     [](const auto& a, const auto& b) { return a.cost < b.cost; });
+  }
+  const auto score = [](const SentenceTypoCandidate& c) {
+    return c.sentence_cost + kShortTypoCost * c.typo_cost;
+  };
+  std::set<std::string> seen = {key};
+  std::vector<SentenceTypoCandidate> fixes;
+  for (const auto& edit : edits) {
+    // Even a zero-cost conversion must beat the typed sentence.
+    if (!signal && (!absl::StartsWith(edit.edit, "t:") ||
+                    kShortTypoCost * edit.cost + kShortSwapMargin >= original_cost)) {
+      continue;
+    }
+    const auto retyped = RetypeComposer(composer, edit.romaji);
+    if (!retyped) continue;
+    const std::string reading = retyped->GetQueryForConversion();
+    if (reading.empty() || UnusualInitial(reading) || HasLatinFrom(reading, 0) ||
+        !seen.insert(reading).second) {
+      continue;
+    }
+    auto fix = ConvertSentenceTypoFix(*converter_, composer, edit.romaji,
+                                      *request_, *config_, context,
+                                      conversion_preferences_.use_history, {});
+    if (fix) {
+      fix->edit = edit.edit;
+      fix->typo_cost = edit.cost;
+      if (signal || score(*fix) + kShortSwapMargin < original_cost) {
+        fixes.push_back(std::move(*fix));
+      }
+    }
+    if (seen.size() - 1 >= kShortConversionLimit) break;
+  }
+  std::stable_sort(fixes.begin(), fixes.end(), [&](const auto& a, const auto& b) {
+    return score(a) < score(b);
+  });
+  const bool learn = CanLearnTypos(*config_, *request_, context, composer);
+  size_t added = 0;
+  for (const auto& fix : fixes) {
+    if (!PlaceSupplementalFix(top.candidate(0), fix.key, fix.value,
+                              position + added)) {
+      continue;
+    }
+    if (learn && top.candidate(position + added).mozlumi_supplemental_fix) {
+      habits->Remember(raw, fix.key, fix.edit);
+    }
+    if (++added == limit) break;
+  }
+  return added != 0;
+}
 
 bool EngineConverter::AddDanglingRomajiFix(const composer::Composer& composer,
                                            const commands::Context& context) {
@@ -2719,6 +2873,7 @@ int EngineConverter::ReadingKeyDistance(const composer::Composer& composer,
 namespace {
 bool IsKanaTypoOffer(const converter::Candidate& c, size_t span) {
   return c.description == "補正" && !c.mozlumi_ai_reading_fix &&
+         !c.mozlumi_supplemental_fix &&
          (c.attributes & converter::Attribute::TYPING_CORRECTION) &&
          c.effective_converted_segment_count() == span;
 }
@@ -3008,7 +3163,7 @@ int EngineConverter::ReplaceSentenceTypoFixes(
        i >= (reading_first ? 2 : 1);
        --i) {
     const converter::Candidate& c = top_segment->candidate(i);
-    if (c.mozlumi_ai_reading_fix ||
+    if (c.mozlumi_ai_reading_fix || c.mozlumi_supplemental_fix ||
         !(c.attributes & converter::Attribute::TYPING_CORRECTION) ||
         c.effective_converted_segment_count() != span) {
       continue;
@@ -3053,7 +3208,7 @@ int EngineConverter::ReplaceSentenceTypoFixes(
           existing.effective_converted_segment_count() == span) {
         // An AI candidate may already have this surface form. Keep one
         // instance with the corrected reading and typing-correction flag.
-        if (first && j > 0) {
+        if ((first || existing.mozlumi_supplemental_fix) && j > 0) {
           top_segment->erase_candidate(j);
         } else {
           duplicated = true;
@@ -3129,7 +3284,8 @@ size_t EngineConverter::InsertExternalSegmentCandidates(
 
     int existing = -1;
     for (size_t i = 0; i < segment->candidates_size(); ++i) {
-      if (segment->candidate(i).value == item.value) {
+      if (!segment->candidate(i).mozlumi_supplemental_fix &&
+          segment->candidate(i).value == item.value) {
         existing = static_cast<int>(i);
         break;
       }
@@ -3302,7 +3458,7 @@ bool EngineConverter::CanAiReplaceContextIndependentHistory(
   }
   for (size_t i = 1; i < segment.candidates_size(); ++i) {
     const converter::Candidate& replacement = segment.candidate(i);
-    if (replacement.value == item.value) {
+    if (!replacement.mozlumi_supplemental_fix && replacement.value == item.value) {
       return converter_->AllowsAiHistoryReplacement(top, replacement);
     }
   }
@@ -3354,6 +3510,16 @@ bool EngineConverter::ResizeConversionSegmentsForExternal(
       segments_.conversion_segments_size() != new_sizes.size()) {
     segments_ = std::move(backup);
     return false;
+  }
+  const Segment& old = backup.conversion_segment(0);
+  Segment* merged = segments_.mutable_conversion_segment(0);
+  int position = 1;
+  for (size_t i = 1; i < old.candidates_size(); ++i) {
+    const auto& c = old.candidate(i);
+    if (!c.mozlumi_supplemental_fix) continue;
+    auto copy = std::make_unique<converter::Candidate>(c);
+    copy->converted_segment_count = new_sizes.size();
+    merged->insert_candidate(position++, std::move(copy));
   }
 #if MOZLUMI_CURREN_DESKTOP
   if (!before_kana_ai_merge_ && !sentence_typo_original_.empty() &&
@@ -4517,7 +4683,9 @@ std::vector<std::string> EngineConverter::GetOfferedTypingCorrectionKeys()
   const Segment& top_segment = segments_.conversion_segment(0);
   for (size_t i = 0; i < top_segment.candidates_size(); ++i) {
     const converter::Candidate& candidate = top_segment.candidate(i);
-    if (!IsOfferedTypingCorrection(candidate) || candidate.key.empty() ||
+    // This list also gates AI promotion of kana-only answers.
+    if (candidate.mozlumi_supplemental_fix ||
+        !IsOfferedTypingCorrection(candidate) || candidate.key.empty() ||
         std::find(keys.begin(), keys.end(), candidate.key) != keys.end()) {
       continue;
     }
