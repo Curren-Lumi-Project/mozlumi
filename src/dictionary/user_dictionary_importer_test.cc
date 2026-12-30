@@ -129,6 +129,101 @@ TEST(UserDictionaryImporter, ImportFromNormalTextTest) {
   EXPECT_EQ(user_dic.entries(4).locale(), "en");
 }
 
+TEST(UserDictionaryImporter, GboardFormatAndGoogleSelection) {
+  constexpr absl::string_view kInput =
+      "\xEF\xBB\xBF# Gboard Dictionary version:2\r\n"
+      "# Gboard Dictionary format:shortcut\tword\tlanguage_tag\tpos_tag\r\n"
+      "ぬぽ\t星綿晶\tja-JP\t名詞\r\n"
+      "\t星綿灯\tja-JP\t名詞\r\n"
+      "ぬぺ\t星綿澄\tja-JP\t\r\n"
+      "るぺ\t星綿雲\tja-JP\t星綿詞\r\n";
+  for (const IMEType ime : {IME_AUTO_DETECT, MOZC}) {
+    StringTextLineIterator iter(kInput);
+    UserDictionary dic;
+    EXPECT_OK(ImportFromTextLineIterator(ime, &iter, &dic));
+    ASSERT_EQ(dic.entries_size(), 3);
+    EXPECT_EQ(dic.entries(0).key(), "ぬぽ");
+    EXPECT_EQ(dic.entries(0).value(), "星綿晶");
+    EXPECT_EQ(dic.entries(0).pos(), UserDictionary::NOUN);
+    EXPECT_EQ(dic.entries(1).key(), "ぬぺ");
+    EXPECT_EQ(dic.entries(1).pos(), UserDictionary::NO_POS);
+    EXPECT_EQ(dic.entries(2).key(), "るぺ");
+    EXPECT_EQ(dic.entries(2).pos(), UserDictionary::NO_POS);
+    for (const auto& entry : dic.entries()) {
+      EXPECT_EQ(entry.locale(), "ja-JP");
+      EXPECT_TRUE(entry.comment().empty());
+    }
+  }
+}
+
+TEST(UserDictionaryImporter, GboardDefaultColumns) {
+  constexpr absl::string_view kInput =
+      "# Gboard Dictionary version:2\n"
+      "ぽね\t澄羽雫\tja-JP\t人名\n"
+      "ぽむ\t澄羽灯\tja-JP\n";
+  StringTextLineIterator iter(kInput);
+  UserDictionary dic;
+  EXPECT_OK(ImportFromTextLineIterator(IME_AUTO_DETECT, &iter, &dic));
+  ASSERT_EQ(dic.entries_size(), 2);
+  EXPECT_EQ(dic.entries(0).pos(), UserDictionary::PERSONAL_NAME);
+  EXPECT_EQ(dic.entries(0).locale(), "ja-JP");
+  EXPECT_EQ(dic.entries(1).pos(), UserDictionary::NO_POS);
+}
+
+TEST(UserDictionaryImporter, GboardReorderedColumns) {
+  for (const absl::string_view input : {
+           "# Gboard Dictionary version:2\n"
+           "# Gboard Dictionary format:pos_tag\tword\tlanguage_tag\tshortcut\n"
+           "名詞\t星綿鐘\tja-JP\tぬぴ\n",
+           "# Gboard Dictionary version:3\n"
+           "# Gboard Dictionary format:word\tshortcut\tpos_tag\tlanguage_tag\n"
+           "星綿鐘\tぬぴ\t名詞\tja-JP\n"}) {
+    StringTextLineIterator iter(input);
+    UserDictionary dic;
+    EXPECT_OK(ImportFromTextLineIterator(IME_AUTO_DETECT, &iter, &dic));
+    ASSERT_EQ(dic.entries_size(), 1);
+    EXPECT_EQ(dic.entries(0).key(), "ぬぴ");
+    EXPECT_EQ(dic.entries(0).value(), "星綿鐘");
+    EXPECT_EQ(dic.entries(0).pos(), UserDictionary::NOUN);
+    EXPECT_EQ(dic.entries(0).locale(), "ja-JP");
+    EXPECT_TRUE(dic.entries(0).comment().empty());
+  }
+}
+
+TEST(UserDictionaryImporter, GboardRequiredColumns) {
+  for (const absl::string_view input : {
+           "# Gboard Dictionary version:2\n"
+           "# Gboard Dictionary format:word\tpos_tag\n星綿灯\t名詞\n",
+           "# Gboard Dictionary version:2\n"
+           "# Gboard Dictionary format:shortcut\tpos_tag\nぬぽ\t名詞\n"}) {
+    StringTextLineIterator iter(input);
+    UserDictionary dic;
+    EXPECT_EQ(ImportFromTextLineIterator(MOZC, &iter, &dic).raw_code(),
+              IMPORT_NOT_SUPPORTED);
+    EXPECT_EQ(dic.entries_size(), 0);
+  }
+  StringTextLineIterator iter(
+      "# Gboard Dictionary version:10\n"
+      "# Gboard Dictionary format:word\tshortcut\n星綿灯\tぬぽ\n");
+  UserDictionary dic;
+  EXPECT_OK(ImportFromTextLineIterator(MOZC, &iter, &dic));
+  ASSERT_EQ(dic.entries_size(), 1);
+  EXPECT_EQ(dic.entries(0).pos(), UserDictionary::NO_POS);
+  EXPECT_TRUE(dic.entries(0).locale().empty());
+  EXPECT_EQ(GuessIMEType("# Gboard Dictionary version:1x"), MOZC);
+}
+
+TEST(UserDictionaryImporter, GboardLegacyComment) {
+  StringTextLineIterator iter(
+      "# Gboard Dictionary version:1\nぬぽ\t星綿灯\tja-JP\t名詞\n");
+  UserDictionary dic;
+  EXPECT_OK(ImportFromTextLineIterator(MOZC, &iter, &dic));
+  ASSERT_EQ(dic.entries_size(), 1);
+  EXPECT_EQ(dic.entries(0).pos(), UserDictionary::NO_POS);
+  EXPECT_EQ(dic.entries(0).locale(), "ja-JP");
+  EXPECT_EQ(dic.entries(0).comment(), "名詞");
+}
+
 TEST(UserDictionaryImporter, ImportFromGboardTextTest) {
   constexpr absl::string_view kInput =
       "# Gboard Dictionary Version:1\n"

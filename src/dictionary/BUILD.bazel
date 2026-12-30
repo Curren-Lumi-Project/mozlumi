@@ -427,6 +427,7 @@ mozc_cc_library(
     deps = [
         ":user_dictionary_storage",
         ":user_dictionary_util",
+        ":user_pos",
         "//base:hash",
         "//base:japanese_util",
         "//base:mmap",

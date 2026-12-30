@@ -139,6 +139,8 @@ class Candidate {
 
   // A whole-sentence AI reading fix, independent of the scored typo pool.
   bool mozlumi_ai_reading_fix = false;
+  // A supplemental correction that must not influence AI ranking.
+  bool mozlumi_supplemental_fix = false;
 
   // Usage ID
   int32_t usage_id = 0;

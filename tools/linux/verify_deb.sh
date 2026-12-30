@@ -8,7 +8,7 @@ sha256sum -c "$deb.sha256"
 apt-get update
 previous=(previous/*.deb)
 [[ ${#previous[@]} == 1 ]]
-echo "89d4e745e08243444d2dbc781705a1717cccd89014b46470aea442e9e014519e  ${previous[0]}" | sha256sum -c -
+echo "626f6ca3048dacb0c5ee3f10a24eb4c3c60c2baf26cc0e863613d832d8290b63  ${previous[0]}" | sha256sum -c -
 apt-get install -y --no-install-recommends "./${previous[0]}"
 useradd -m ime-test
 apt-get install -y --no-install-recommends python3 python3-xlib xvfb xauth

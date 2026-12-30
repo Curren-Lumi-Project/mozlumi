@@ -30,6 +30,7 @@
 #ifndef MOZC_DICTIONARY_USER_DICTIONARY_IMPORTER_H_
 #define MOZC_DICTIONARY_USER_DICTIONARY_IMPORTER_H_
 
+#include <cstddef>
 #include <string>
 
 #include "absl/strings/string_view.h"
@@ -120,7 +121,8 @@ enum IMEType {
   ATOK = 3,
   KOTOERI = 4,
   GBOARD_V1 = 5,
-  NUM_IMES = 6,
+  GBOARD_V2 = 6,  // Version 2 and later.
+  NUM_IMES = 7,
 };
 
 // Guess IME type from the first line of IME file.
@@ -157,7 +159,11 @@ class TextInputIterator : public InputIteratorInterface {
  private:
   IMEType ime_type_;
   TextLineIteratorInterface* iter_;
-  std::string first_line_;
+  // Default column order when the Gboard header omits the format line.
+  size_t shortcut_ = 0;
+  size_t word_ = 1;
+  size_t language_tag_ = 2;
+  size_t pos_tag_ = 3;
 };
 
 // Convert POS's of other IME's into Mozc's.

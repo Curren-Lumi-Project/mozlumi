@@ -440,6 +440,19 @@ class EngineConverter : public EngineConverterInterface {
   // badge (Output.typing_correction_hint). Empty while a fix is the selected
   // candidate.
   std::string GetTypingCorrectionHint() const;
+  static bool IsHistoryTypoKey(absl::string_view key);
+  bool AddHistoryCorrection(const Segment& predicted, size_t key_len);
+  void PredictCorrections(const composer::Composer& composer,
+                          const commands::Context& context,
+                          Segments* predicted) const;
+  size_t AddWordCorrections(const Segment& predicted, size_t key_len);
+  bool AddShortCorrections(const composer::Composer& composer,
+                           const commands::Context& context,
+                           const std::string& raw, const std::string& key,
+                           size_t position);
+  bool PlaceSupplementalFix(const converter::Candidate& source,
+                            const std::string& key, const std::string& value,
+                            size_t position);
   bool RestoreTypedSegmentsForTypoPromotion();
   void ClearSentenceTypoState();
   bool CanRestoreTypedReading(const AiReadingPromotion& fix) const;
@@ -579,6 +592,8 @@ class EngineConverter : public EngineConverterInterface {
 
   // Selected index data of each segments for usage stats.
   std::vector<int> selected_candidate_indices_;
+  // The last explicit conversion can override the default history preference.
+  bool conversion_uses_history_ = false;
   // Mozlumi: a typing correction of the whole conversion was offered.
   bool typing_correction_offered_ = false;
   // Mozlumi: the best sentence typo fixes of the last explicit conversion,

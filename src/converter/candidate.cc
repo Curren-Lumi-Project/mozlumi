@@ -66,6 +66,7 @@ void Candidate::Clear() {
   display_value.clear();
   mozlumi_misreading_correction.clear();
   mozlumi_ai_reading_fix = false;
+  mozlumi_supplemental_fix = false;
   usage_title.clear();
   usage_description.clear();
   cost = 0;

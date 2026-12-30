@@ -48,6 +48,7 @@
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
@@ -62,6 +63,7 @@
 #include "base/vlog.h"
 #include "dictionary/user_dictionary_storage.h"
 #include "dictionary/user_dictionary_util.h"
+#include "dictionary/user_pos.h"
 #include "protocol/user_dictionary_storage.pb.h"
 
 namespace mozc {
@@ -253,10 +255,39 @@ TextInputIterator::TextInputIterator(IMEType ime_type,
   std::string line;
   if (iter_->Next(&line)) {
     guessed_type = GuessIMEType(line);
-    iter_->Reset();
   }
 
   ime_type_ = DetermineFinalIMEType(ime_type, guessed_type);
+  if (ime_type_ == GBOARD_V2) {
+    // Check the header before importing any entries.
+    while (iter_->Next(&line)) {
+      Util::ChopReturns(&line);
+      if (line.empty()) continue;
+      if (line.front() != '#') break;
+      Util::LowerString(&line);
+      absl::string_view format = line;
+      if (!absl::ConsumePrefix(&format, "# gboard dictionary format:")) {
+        continue;
+      }
+      const std::vector<absl::string_view> columns = absl::StrSplit(format, '\t');
+      auto index = [&](absl::string_view name) -> size_t {
+        for (size_t i = 0; i < columns.size(); ++i) {
+          if (absl::StripAsciiWhitespace(columns[i]) == name) return i;
+        }
+        return absl::string_view::npos;
+      };
+      shortcut_ = index("shortcut");
+      word_ = index("word");
+      language_tag_ = index("language_tag");
+      pos_tag_ = index("pos_tag");
+      if (shortcut_ == absl::string_view::npos ||
+          word_ == absl::string_view::npos) {
+        ime_type_ = NUM_IMES;
+      }
+      break;
+    }
+  }
+  iter_->Reset();
 
   MOZC_VLOG(1) << "Setting type to: " << static_cast<int>(ime_type_);
 }
@@ -291,7 +322,9 @@ bool TextInputIterator::Next(RawEntry* entry) {
     // Skip comment lines.
     // TODO(yukawa): Use string::front once C++11 is enabled on Mac.
     if (((ime_type_ == MSIME || ime_type_ == ATOK) && line[0] == '!') ||
-        ((ime_type_ == MOZC || ime_type_ == GBOARD_V1) && line[0] == '#') ||
+        (ime_type_ == MOZC && line[0] == '#') ||
+        ((ime_type_ == GBOARD_V1 || ime_type_ == GBOARD_V2) &&
+         (line[0] == '#' || line.starts_with("\xEF\xBB\xBF#"))) ||
         (ime_type_ == KOTOERI && line.starts_with("//"))) {
       continue;
     }
@@ -323,6 +356,21 @@ bool TextInputIterator::Next(RawEntry* entry) {
         }
         return true;
         break;
+      case GBOARD_V2: {
+        const std::vector<absl::string_view> fields = absl::StrSplit(line, '\t');
+        auto field = [&](size_t i) {
+          return i < fields.size() ? fields[i] : absl::string_view();
+        };
+        if (field(shortcut_).empty() || word_ >= fields.size()) continue;
+        entry->key = field(shortcut_);
+        entry->value = field(word_);
+        absl::string_view pos = field(pos_tag_);
+        if (!UserDictionary::PosType_IsValid(dictionary::UserPos::ToPosType(pos))) {
+          pos = "品詞なし";
+        }
+        entry->pos = absl::StrCat(pos, ":", field(language_tag_));
+        return true;
+      }
       case KOTOERI:
         Util::SplitCSV(line, &values);
         if (values.size() < 3) {
@@ -374,8 +422,18 @@ IMEType GuessIMEType(absl::string_view line) {
     return KOTOERI;
   }
 
-  if (lower.starts_with("# gboard dictionary version:1")) {
-    return GBOARD_V1;
+  absl::string_view version = lower;
+  absl::ConsumePrefix(&version, "\xEF\xBB\xBF");
+  if (absl::ConsumePrefix(&version, "# gboard dictionary version:")) {
+    version = absl::StripAsciiWhitespace(version);
+    if (!version.empty() && version.find_first_not_of("0123456789") ==
+                                absl::string_view::npos) {
+      // Compare without imposing an upper bound on the version number.
+      while (version.size() > 1 && version.front() == '0') {
+        version.remove_prefix(1);
+      }
+      return (version == "0" || version == "1") ? GBOARD_V1 : GBOARD_V2;
+    }
   }
 
   if (line.front() == '#' || absl::StrContains(line, '\t')) {
@@ -394,6 +452,9 @@ IMEType DetermineFinalIMEType(IMEType user_ime_type, IMEType guessed_ime_type) {
   } else if (user_ime_type == MOZC) {
     // MOZC is compatible with MS-IME and ATOK.
     // Even if the auto detection failed, try to use Mozc format.
+    if (guessed_ime_type == GBOARD_V1 || guessed_ime_type == GBOARD_V2) {
+      return guessed_ime_type;
+    }
     if (guessed_ime_type != KOTOERI) {
       result_ime_type = user_ime_type;
     }

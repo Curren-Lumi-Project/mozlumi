@@ -19,6 +19,11 @@ components, and the local inference privacy note.
 - Curren Lumi Project fine-tuned [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small) by Miwa-Keita and modified the model weights.
 - Both models are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
+## Zen Maru Gothic
+
+- [Zen Maru Gothic](https://github.com/googlefonts/zen-marugothic)
+- The shape of the character "も" in the Mozlumi icon is based on Zen Maru Gothic. Copyright 2021 The Zen Maru Gothic Project Authors. Licensed under the SIL Open Font License 1.1 (https://openfontlicense.org/). The font itself is not included.
+
 ## Generated dictionary data
 
 Release-bundled dictionary notices, source revisions and upstream legal
