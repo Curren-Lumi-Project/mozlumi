@@ -1593,6 +1593,86 @@ TEST_F(EngineConverterTest, CorrectionKeepsSecondChoiceFocused) {
   EXPECT_EQ(output.preedit().segment(0).value(), "盛り");
 }
 
+TEST_F(EngineConverterTest, KeepSpanningRegistrationsAfterAiMerge) {
+  composer_->InsertCharacter("nuporamu");
+  for (bool whole : {false, true}) {
+    auto mock = std::make_shared<MockConverter>();
+    EngineConverter converter(mock, request_, config_);
+    Segments original;
+    AddSegmentWithSingleCandidate(&original, "ぬ", "星雫");
+    AddSegmentWithSingleCandidate(&original, "ぽ", "澄雫");
+    AddSegmentWithSingleCandidate(&original, "らむ", "羽雫");
+    auto add = [&](const char* value, int span) {
+      auto* c = original.mutable_conversion_segment(0)->add_candidate();
+      c->key = c->content_key = span == 3 ? "ぬぽらむ" : "ぬぽ";
+      c->value = c->content_value = value;
+      c->attributes |= converter::Attribute::USER_DICTIONARY;
+      c->converted_segment_count = span;
+    };
+    add("綿晶", 2);
+    add("星綿澄羽", 3);
+    add("星綿羽雫", 3);
+    add("星綿羽晶", 3);
+    EXPECT_CALL(*mock, StartConversion(_, _))
+        .WillOnce(DoAll(SetArgPointee<1>(original), Return(true)));
+    ASSERT_TRUE(converter.Convert(*composer_));
+    Segments merged;
+    AddSegmentWithSingleCandidate(&merged, whole ? "ぬぽらむ" : "ぬぽ",
+                                  "星綿羽雫");
+    if (!whole) AddSegmentWithSingleCandidate(&merged, "らむ", "羽雫");
+    EXPECT_CALL(*mock, ResizeSegments(_, _, 0, _))
+        .WillOnce(DoAll(SetArgPointee<0>(merged), Return(true)));
+    ASSERT_TRUE(whole ? converter.ResizeConversionSegmentsForExternal(
+                            *composer_, {4})
+                      : converter.ResizeConversionSegmentsForExternal(
+                            *composer_, {2, 2}));
+    const Segment& seg = GetSegments(converter).conversion_segment(0);
+    ASSERT_EQ(seg.candidates_size(), 3);
+    EXPECT_EQ(seg.candidate(0).value, "星綿羽雫");
+    EXPECT_EQ(seg.candidate(1).value, "星綿澄羽");
+    EXPECT_EQ(seg.candidate(2).value, "星綿羽晶");
+    for (int i : {1, 2}) {
+      const auto& c = seg.candidate(i);
+      EXPECT_EQ(c.effective_converted_segment_count(), whole ? 1 : 2);
+      EXPECT_EQ(c.key, "ぬぽらむ");
+      EXPECT_TRUE(c.attributes & converter::Attribute::USER_DICTIONARY);
+      EXPECT_FALSE(c.mozlumi_supplemental_fix);
+    }
+  }
+}
+
+TEST_F(EngineConverterTest, SkipSpanningAiHistoryReplacement) {
+  class HistoryConverter : public MockConverter {
+   public:
+    bool AllowsAiHistoryReplacement(
+        const converter::Candidate&,
+        const converter::Candidate& replacement) const override {
+      EXPECT_EQ(replacement.effective_converted_segment_count(), 1);
+      return true;
+    }
+  };
+  composer_->InsertCharacter("nuporamu");
+  for (bool ordinary : {false, true}) {
+    auto mock = std::make_shared<HistoryConverter>();
+    EngineConverter converter(mock, request_, config_);
+    Segments typed;
+    AddSegmentWithSingleCandidate(&typed, "ぬぽ", "星綿");
+    AddSegmentWithSingleCandidate(&typed, "らむ", "羽雫");
+    auto* seg = typed.mutable_conversion_segment(0);
+    seg->set_context_independent_top_for_ai("星綿");
+    auto* word = seg->add_candidate();
+    word->value = "星澄";
+    word->converted_segment_count = 2;
+    word->attributes |= converter::Attribute::USER_DICTIONARY;
+    if (ordinary) seg->add_candidate()->value = "星澄";
+    EXPECT_CALL(*mock, StartConversion(_, _))
+        .WillOnce(DoAll(SetArgPointee<1>(typed), Return(true)));
+    ASSERT_TRUE(converter.Convert(*composer_));
+    EXPECT_EQ(converter.CanAiReplaceContextIndependentHistory(
+                  {0, "ぬぽ", "星澄"}), ordinary);
+  }
+}
+
 TEST_F(EngineConverterTest, AiHistoryReplacementSkipsSupplementalMatch) {
   class HistoryConverter : public MockConverter {
    public:

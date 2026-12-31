@@ -3506,7 +3506,9 @@ bool EngineConverter::CanAiReplaceContextIndependentHistory(
   }
   for (size_t i = 1; i < segment.candidates_size(); ++i) {
     const converter::Candidate& replacement = segment.candidate(i);
-    if (!replacement.mozlumi_supplemental_fix && replacement.value == item.value) {
+    if (!replacement.mozlumi_supplemental_fix &&
+        replacement.effective_converted_segment_count() == 1 &&
+        replacement.value == item.value) {
       return converter_->AllowsAiHistoryReplacement(top, replacement);
     }
   }
@@ -3560,13 +3562,32 @@ bool EngineConverter::ResizeConversionSegmentsForExternal(
     return false;
   }
   const Segment& old = backup.conversion_segment(0);
-  if (segments_.conversion_segment(0).candidates_size() > 0) {
+  Segment* first = segments_.mutable_conversion_segment(0);
+  if (first->candidates_size() > 0) {
     size_t position = 1;
-    for (size_t i = 1; i < old.candidates_size(); ++i) {
+    for (size_t i = 0; i < old.candidates_size(); ++i) {
       const auto& c = old.candidate(i);
-      if (c.mozlumi_supplemental_fix &&
-          PlaceSupplementalFix(c, c.key, c.value, position)) {
-        ++position;
+      if (c.mozlumi_supplemental_fix) {
+        if (i > 0 && PlaceSupplementalFix(c, c.key, c.value, position)) {
+          ++position;
+        }
+        continue;
+      }
+      if (!(c.attributes & converter::Attribute::USER_DICTIONARY) ||
+          c.effective_converted_segment_count() != segments_size) {
+        continue;
+      }
+      bool present = false;
+      for (size_t j = 0; j < first->candidates_size(); ++j) {
+        if (first->candidate(j).value == c.value) {
+          present = true;
+          break;
+        }
+      }
+      if (!present) {
+        auto word = std::make_unique<converter::Candidate>(c);
+        word->converted_segment_count = new_sizes.size();
+        first->insert_candidate(position++, std::move(word));
       }
     }
   }
