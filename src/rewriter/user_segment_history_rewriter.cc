@@ -34,6 +34,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <new>
 #include <string>
@@ -41,6 +42,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/container/btree_set.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
@@ -161,6 +163,15 @@ inline int GetDefaultCandidateIndex(const Segment& segment) {
   return 0;
 }
 
+// Returns nullptr if `segment` has no regular candidates.
+inline const converter::Candidate* absl_nullable GetDefaultCandidate(
+    const Segment& segment) {
+  if (segment.candidates_size() == 0) {
+    return nullptr;
+  }
+  return &segment.candidate(GetDefaultCandidateIndex(segment));
+}
+
 template <typename... Strings>
 std::string StrJoinWithTabs(const Strings&... strings) {
   // Make sure we use the string_view overload so the buffer is preallocated.
@@ -215,13 +226,16 @@ std::string FeatureKey::LeftRight(absl::string_view base_key,
   if (index_ + 1 >= segments_.segments_size() || index_ <= 0) {
     return "";
   }
-  const int j1 = GetDefaultCandidateIndex(segments_.segment(index_ - 1));
-  const int j2 = GetDefaultCandidateIndex(segments_.segment(index_ + 1));
-  return StrJoinWithTabs(
-      "LR", base_key,
-      NormalizeValue(segments_.segment(index_ - 1).candidate(j1).value),
-      NormalizeValue(base_value),
-      NormalizeValue(segments_.segment(index_ + 1).candidate(j2).value));
+  const converter::Candidate* left =
+      GetDefaultCandidate(segments_.segment(index_ - 1));
+  const converter::Candidate* right =
+      GetDefaultCandidate(segments_.segment(index_ + 1));
+  if (left == nullptr || right == nullptr) {
+    return "";
+  }
+  return StrJoinWithTabs("LR", base_key, NormalizeValue(left->value),
+                         NormalizeValue(base_value),
+                         NormalizeValue(right->value));
 }
 
 // Feature "Left Left"
@@ -230,13 +244,16 @@ std::string FeatureKey::LeftLeft(absl::string_view base_key,
   if (index_ < 2) {
     return "";
   }
-  const int j1 = GetDefaultCandidateIndex(segments_.segment(index_ - 2));
-  const int j2 = GetDefaultCandidateIndex(segments_.segment(index_ - 1));
-  return StrJoinWithTabs(
-      "LL", base_key,
-      NormalizeValue(segments_.segment(index_ - 2).candidate(j1).value),
-      NormalizeValue(segments_.segment(index_ - 1).candidate(j2).value),
-      NormalizeValue(base_value));
+  const converter::Candidate* left2 =
+      GetDefaultCandidate(segments_.segment(index_ - 2));
+  const converter::Candidate* left1 =
+      GetDefaultCandidate(segments_.segment(index_ - 1));
+  if (left2 == nullptr || left1 == nullptr) {
+    return "";
+  }
+  return StrJoinWithTabs("LL", base_key, NormalizeValue(left2->value),
+                         NormalizeValue(left1->value),
+                         NormalizeValue(base_value));
 }
 
 // Feature "Right Right"
@@ -245,12 +262,16 @@ std::string FeatureKey::RightRight(absl::string_view base_key,
   if (index_ + 2 >= segments_.segments_size()) {
     return "";
   }
-  const int j1 = GetDefaultCandidateIndex(segments_.segment(index_ + 1));
-  const int j2 = GetDefaultCandidateIndex(segments_.segment(index_ + 2));
-  return StrJoinWithTabs(
-      "RR", base_key, NormalizeValue(base_value),
-      NormalizeValue(segments_.segment(index_ + 1).candidate(j1).value),
-      NormalizeValue(segments_.segment(index_ + 2).candidate(j2).value));
+  const converter::Candidate* right1 =
+      GetDefaultCandidate(segments_.segment(index_ + 1));
+  const converter::Candidate* right2 =
+      GetDefaultCandidate(segments_.segment(index_ + 2));
+  if (right1 == nullptr || right2 == nullptr) {
+    return "";
+  }
+  return StrJoinWithTabs("RR", base_key, NormalizeValue(base_value),
+                         NormalizeValue(right1->value),
+                         NormalizeValue(right2->value));
 }
 
 // Feature "Left"
@@ -259,11 +280,13 @@ std::string FeatureKey::Left(absl::string_view base_key,
   if (index_ < 1) {
     return "";
   }
-  const int j = GetDefaultCandidateIndex(segments_.segment(index_ - 1));
-  return StrJoinWithTabs(
-      "L", base_key,
-      NormalizeValue(segments_.segment(index_ - 1).candidate(j).value),
-      NormalizeValue(base_value));
+  const converter::Candidate* left =
+      GetDefaultCandidate(segments_.segment(index_ - 1));
+  if (left == nullptr) {
+    return "";
+  }
+  return StrJoinWithTabs("L", base_key, NormalizeValue(left->value),
+                         NormalizeValue(base_value));
 }
 
 // Feature "Right"
@@ -272,10 +295,13 @@ std::string FeatureKey::Right(absl::string_view base_key,
   if (index_ + 1 >= segments_.segments_size()) {
     return "";
   }
-  const int j = GetDefaultCandidateIndex(segments_.segment(index_ + 1));
-  return StrJoinWithTabs(
-      "R", base_key, NormalizeValue(base_value),
-      NormalizeValue(segments_.segment(index_ + 1).candidate(j).value));
+  const converter::Candidate* right =
+      GetDefaultCandidate(segments_.segment(index_ + 1));
+  if (right == nullptr) {
+    return "";
+  }
+  return StrJoinWithTabs("R", base_key, NormalizeValue(base_value),
+                         NormalizeValue(right->value));
 }
 
 // Feature "Current"
@@ -321,12 +347,14 @@ std::string FeatureKey::LeftNumber(absl::string_view base_key,
   if (index_ < 1) {
     return "";
   }
-  const int j = GetDefaultCandidateIndex(segments_.segment(index_ - 1));
-  const converter::Candidate& candidate =
-      segments_.segment(index_ - 1).candidate(j);
-  if (pos_matcher_.IsNumber(candidate.rid) ||
-      pos_matcher_.IsKanjiNumber(candidate.rid) ||
-      Util::GetScriptType(candidate.value) == Util::NUMBER) {
+  const converter::Candidate* candidate =
+      GetDefaultCandidate(segments_.segment(index_ - 1));
+  if (candidate == nullptr) {
+    return "";
+  }
+  if (pos_matcher_.IsNumber(candidate->rid) ||
+      pos_matcher_.IsKanjiNumber(candidate->rid) ||
+      Util::GetScriptType(candidate->value) == Util::NUMBER) {
     return StrJoinWithTabs("LN", base_key, NormalizeValue(base_value));
   }
   return "";
@@ -338,12 +366,14 @@ std::string FeatureKey::RightNumber(absl::string_view base_key,
   if (index_ + 1 >= segments_.segments_size()) {
     return "";
   }
-  const int j = GetDefaultCandidateIndex(segments_.segment(index_ + 1));
-  const converter::Candidate& candidate =
-      segments_.segment(index_ + 1).candidate(j);
-  if (pos_matcher_.IsNumber(candidate.lid) ||
-      pos_matcher_.IsKanjiNumber(candidate.lid) ||
-      Util::GetScriptType(candidate.value) == Util::NUMBER) {
+  const converter::Candidate* candidate =
+      GetDefaultCandidate(segments_.segment(index_ + 1));
+  if (candidate == nullptr) {
+    return "";
+  }
+  if (pos_matcher_.IsNumber(candidate->lid) ||
+      pos_matcher_.IsKanjiNumber(candidate->lid) ||
+      Util::GetScriptType(candidate->value) == Util::NUMBER) {
     return StrJoinWithTabs("RN", base_key, NormalizeValue(base_value));
   }
   return "";
@@ -849,11 +879,16 @@ void UserSegmentHistoryRewriter::Finish(const ConversionRequest& request,
 bool UserSegmentHistoryRewriter::Sync() { return true; }
 
 bool UserSegmentHistoryRewriter::Reload() {
+  if (storage_ == nullptr) {
+    storage_ = std::make_unique<LruStorage>();
+  }
   const std::string filename = ConfigFileStream::GetFileName(kFileName);
   if (!storage_->OpenOrCreate(filename.c_str(), kValueSize, kLruSize,
                               kSeedValue)) {
     LOG(WARNING) << "cannot initialize UserSegmentHistoryRewriter";
     storage_.reset();
+    // Cached snapshots belong to the previous storage.
+    revert_cache_.Clear();
     return false;
   }
 
@@ -1045,6 +1080,9 @@ void UserSegmentHistoryRewriter::Clear() {
 }
 
 void UserSegmentHistoryRewriter::Revert(const Segments& segments) {
+  if (storage_ == nullptr) {
+    return;
+  }
   const PendingRevert* revert_data =
       revert_cache_.LookupWithoutInsert(segments.revert_id());
   if (!revert_data) {
@@ -1052,14 +1090,12 @@ void UserSegmentHistoryRewriter::Revert(const Segments& segments) {
   }
 
   if (revert_data->reversible_external_learning) {
-    if (storage_ != nullptr) {
-      for (auto it = revert_data->external_storage_entries.rbegin();
-           it != revert_data->external_storage_entries.rend(); ++it) {
-        if (it->previous_value.has_value()) {
-          storage_->Insert(it->key, it->previous_value->data());
-        } else {
-          storage_->Delete(it->key);
-        }
+    for (auto it = revert_data->external_storage_entries.rbegin();
+         it != revert_data->external_storage_entries.rend(); ++it) {
+      if (it->previous_value.has_value()) {
+        storage_->Insert(it->key, it->previous_value->data());
+      } else {
+        storage_->Delete(it->key);
       }
     }
     revert_cache_.Erase(segments.revert_id());
@@ -1113,13 +1149,20 @@ void UserSegmentHistoryRewriter::MaybeApplyPendingRevert(
 bool UserSegmentHistoryRewriter::ClearHistoryEntry(const Segments& segments,
                                                    size_t segment_index,
                                                    int candidate_index) {
-  DCHECK_LT(segment_index, segments.segments_size());
+  if (storage_ == nullptr || segment_index >= segments.segments_size()) {
+    return false;
+  }
   const Segment& segment = segments.segment(segment_index);
-  DCHECK(segment.is_valid_index(candidate_index));
-  const converter::Candidate& candidate =
-      segment.candidate(candidate_index);
-  absl::string_view key = candidate.key;
-  absl::string_view value = candidate.value;
+  if (candidate_index == std::numeric_limits<int>::min() ||
+      !segment.is_valid_index(candidate_index)) {
+    return false;
+  }
+  const converter::Candidate& candidate = segment.candidate(candidate_index);
+  // RememberFirstCandidate() uses segment.key(). Delete both when the key of
+  // the candidate is different, and never look up an empty key.
+  const absl::string_view key =
+      candidate.key.empty() ? segment.key() : absl::string_view(candidate.key);
+  const absl::string_view value = candidate.value;
 
   FeatureKey fkey(segments, *pos_matcher_, segment_index);
   bool result = false;
@@ -1136,6 +1179,9 @@ bool UserSegmentHistoryRewriter::ClearHistoryEntry(const Segments& segments,
     result |= DeleteEntry(fkey.Current(entry_key, entry_value));
   };
   delete_entries(key, value);
+  if (segment.key() != key) {
+    delete_entries(segment.key(), value);
+  }
 
   // Mozlumi (Build 76): RememberFirstCandidate() also remembers the content
   // word alone (かっ -> 勝っ for 勝ってんだろうけど), and that alone raises the
@@ -1168,7 +1214,7 @@ bool UserSegmentHistoryRewriter::IsPunctuation(
 
 UserSegmentHistoryRewriter::Score UserSegmentHistoryRewriter::Fetch(
     const absl::string_view key, const uint32_t weight) const {
-  if (!key.empty()) {
+  if (storage_ != nullptr && !key.empty()) {
     uint32_t atime;
     const FeatureValue* v = std::launder(
         reinterpret_cast<const FeatureValue*>(storage_->Lookup(key, &atime)));
@@ -1182,7 +1228,7 @@ UserSegmentHistoryRewriter::Score UserSegmentHistoryRewriter::Fetch(
 UserSegmentHistoryRewriter::Score UserSegmentHistoryRewriter::FetchChosen(
     const absl::string_view key, const uint32_t weight,
     const uint32_t min_chosen_count) const {
-  if (!key.empty()) {
+  if (storage_ != nullptr && !key.empty()) {
     uint32_t atime;
     const FeatureValue* v = std::launder(
         reinterpret_cast<const FeatureValue*>(storage_->Lookup(key, &atime)));
@@ -1291,7 +1337,7 @@ bool UserSegmentHistoryRewriter::PrepareExternalStorageWrite(
 }
 
 bool UserSegmentHistoryRewriter::DeleteEntry(absl::string_view key) {
-  if (storage_->Lookup(key) == nullptr) {
+  if (key.empty() || storage_ == nullptr || storage_->Lookup(key) == nullptr) {
     return false;
   }
   MOZC_VLOG(2) << "Erasing the key: " << key;

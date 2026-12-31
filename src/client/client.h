@@ -174,11 +174,6 @@ class Client : public ClientInterface {
     SERVER_FATAL              // cannot start server (binary is broken/missing)
   };
 
-  // Dump the recent user inputs to specified file with label
-  // This is used for debugging
-  void DumpHistorySnapshot(absl::string_view filename,
-                           absl::string_view label) const;
-
   // Start server:
   // * Return true if server is launched successfully or server is already
   //   running.
@@ -222,10 +217,9 @@ class Client : public ClientInterface {
                    const commands::Output& output);
   void ResetHistory();
 
-  // The alias of
-  // DumpHistorySnapshot("query_of_death.log", "QUERY OF DEATH");
-  // and history_inputs_.clear();
-  void DumpQueryOfDeath();
+  // Forgets the inputs which the server could not process twice. They hold
+  // what the user typed, so they are never written to a file.
+  void DiscardQueryOfDeath();
 
   // Execute |input| and check the version by seeing the
   // initial response. If a new version is available, automatically

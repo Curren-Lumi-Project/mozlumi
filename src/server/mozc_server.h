@@ -43,6 +43,10 @@ class MozcServer {
   MozcServer &operator=(const MozcServer &) = delete;
   static int Run();
   static int Finalize();
+
+ private:
+  friend class MozcServerTestPeer;
+  static int RunWithSessionLoop(int (*loop)());
 };
 
 }  // namespace server
