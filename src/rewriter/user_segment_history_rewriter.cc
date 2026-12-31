@@ -402,13 +402,15 @@ bool GetSameValueCandidatePosition(const Segment* segment,
                                    int* position) {
   DCHECK(position);
   for (size_t i = 0; i < segment->candidates_size(); ++i) {
-    if (segment->candidate(i).value == candidate->value) {
+    if (segment->candidate(i).effective_converted_segment_count() == 1 &&
+        segment->candidate(i).value == candidate->value) {
       *position = i;
       return true;
     }
   }
   for (size_t i = 0; i < segment->meta_candidates_size(); ++i) {
-    if (segment->meta_candidate(i).value == candidate->value) {
+    if (segment->meta_candidate(i).effective_converted_segment_count() == 1 &&
+        segment->meta_candidate(i).value == candidate->value) {
       *position = (-static_cast<int>(i) - 1);  // meta candidate index
       return true;
     }
@@ -1004,7 +1006,8 @@ bool UserSegmentHistoryRewriter::Rewrite(const ConversionRequest& request,
     DCHECK(segment);
     DCHECK_GT(segment->candidates_size(), 0);
 
-    if (segment->segment_type() == Segment::FIXED_VALUE) {
+    if (segment->segment_type() == Segment::FIXED_VALUE ||
+        segment->candidate(0).effective_converted_segment_count() != 1) {
       continue;
     }
 
@@ -1029,6 +1032,9 @@ bool UserSegmentHistoryRewriter::Rewrite(const ConversionRequest& request,
     // for each all candidates expanded
     std::vector<ScoreCandidate> scores;
     for (size_t l = 0; l < segment->candidates_size(); ++l) {
+      if (segment->candidate(l).effective_converted_segment_count() != 1) {
+        continue;
+      }
       const Score score = GetScore(request, *segments, i, l);
       if (score.score > 0) {
         scores.emplace_back(score, &segment->candidate(l));
@@ -1036,6 +1042,9 @@ bool UserSegmentHistoryRewriter::Rewrite(const ConversionRequest& request,
     }
     for (size_t k = 0; k < segment->meta_candidates_size(); ++k) {
       const int j = -static_cast<int>(k) - 1;
+      if (segment->candidate(j).effective_converted_segment_count() != 1) {
+        continue;
+      }
       const Score score = GetScore(request, *segments, i, j);
       if (score.score > 0) {
         scores.emplace_back(score, &segment->candidate(j));

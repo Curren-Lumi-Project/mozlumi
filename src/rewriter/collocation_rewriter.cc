@@ -564,6 +564,10 @@ bool CollocationRewriter::IsName(const converter::Candidate& cand) const {
 
 bool CollocationRewriter::RewriteFromPrevSegment(
     const converter::Candidate& prev_cand, Segment* seg) const {
+  if (prev_cand.effective_converted_segment_count() != 1 ||
+      seg->candidate(0).effective_converted_segment_count() != 1) {
+    return false;
+  }
   std::string prev;
   CollocationUtil::GetNormalizedScript(prev_cand.value, true, &prev);
 
@@ -575,7 +579,8 @@ bool CollocationRewriter::RewriteFromPrevSegment(
     if (seg->candidate(i).cost > seg->candidate(0).cost + kMaxCostDiff) {
       continue;
     }
-    if (IsName(seg->candidate(i))) {
+    if (seg->candidate(i).effective_converted_segment_count() != 1 ||
+        IsName(seg->candidate(i))) {
       continue;
     }
     if (suppression_filter_.Exists(seg->candidate(i))) {
@@ -606,6 +611,10 @@ bool CollocationRewriter::RewriteFromPrevSegment(
 bool CollocationRewriter::RewriteUsingNextSegment(Segment* next_seg,
                                                   Segment* seg) const {
   const size_t i_max = std::min(seg->candidates_size(), kCandidateSize);
+  if (seg->candidate(0).effective_converted_segment_count() != 1 ||
+      next_seg->candidate(0).effective_converted_segment_count() != 1) {
+    return false;
+  }
   const size_t j_max = std::min(next_seg->candidates_size(), kCandidateSize);
 
   // Cache the results for the next segment
@@ -614,7 +623,8 @@ bool CollocationRewriter::RewriteUsingNextSegment(Segment* next_seg,
   for (size_t j = 0; j < j_max; ++j) {
     next_seg_ok[j] = 0;
 
-    if (IsName(next_seg->candidate(j))) {
+    if (next_seg->candidate(j).effective_converted_segment_count() != 1 ||
+        IsName(next_seg->candidate(j))) {
       continue;
     }
     if (suppression_filter_.Exists(next_seg->candidate(j))) {
@@ -634,7 +644,8 @@ bool CollocationRewriter::RewriteUsingNextSegment(Segment* next_seg,
     if (seg->candidate(i).cost > seg->candidate(0).cost + kMaxCostDiff) {
       continue;
     }
-    if (IsName(seg->candidate(i))) {
+    if (seg->candidate(i).effective_converted_segment_count() != 1 ||
+        IsName(seg->candidate(i))) {
       continue;
     }
     if (suppression_filter_.Exists(seg->candidate(i))) {

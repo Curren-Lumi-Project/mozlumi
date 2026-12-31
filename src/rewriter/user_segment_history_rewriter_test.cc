@@ -936,6 +936,33 @@ TEST_F(UserSegmentHistoryRewriterTest, LearnedDefaultIsOnlyProtectedForAi) {
   EXPECT_TRUE(segment->learned_top_for_ai().empty());
 }
 
+TEST_F(UserSegmentHistoryRewriterTest, KeepSpanningHistoryBelowTop) {
+  auto rewriter = CreateUserSegmentHistoryRewriter();
+  rewriter->Clear();
+  const ConversionRequest request = CreateConversionRequest();
+  Segments source;
+  InitSegments(&source, 2);
+  Segment* first = source.mutable_segment(0);
+  first->mutable_candidate(2)->value = "星綿澄羽";
+  Segments committed = source;
+  Segment* selected = committed.mutable_segment(0);
+  selected->move_candidate(2, 0);
+  selected->mutable_candidate(0)->attributes |= converter::Attribute::RERANKED;
+  selected->set_segment_type(Segment::FIXED_VALUE);
+  rewriter->Finish(request, committed);
+
+  for (int span : {1, 2}) {
+    Segments segments = source;
+    auto* seg = segments.mutable_segment(0);
+    seg->mutable_candidate(2)->converted_segment_count = span;
+    rewriter->Rewrite(request, &segments);
+    EXPECT_EQ(seg->candidate(0).value, span == 1 ? "星綿澄羽" : "candidate0");
+  }
+  first->mutable_candidate(0)->converted_segment_count = 2;
+  rewriter->Rewrite(request, &source);
+  EXPECT_EQ(first->candidate(0).value, "candidate0");
+}
+
 TEST_F(UserSegmentHistoryRewriterTest, BasicTest) {
   Segments segments;
   std::unique_ptr<UserSegmentHistoryRewriter> rewriter(
