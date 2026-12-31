@@ -8682,7 +8682,6 @@ void ConfigDialog::ChooseHistory() {
   auto* ok = buttons->button(QDialogButtonBox::Ok);
   ok->setText(StatusUiText("Clear selected", "選んだものを消す"));
   ok->setEnabled(false);
-  ok->setObjectName("settingsOk");
   auto* cancel = buttons->button(QDialogButtonBox::Cancel);
   cancel->setText(StatusUiText("Cancel", "キャンセル"));
   cancel->setDefault(true);

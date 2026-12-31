@@ -43,6 +43,7 @@
 #include "data_manager/testing/mock_data_manager.h"
 #include "dictionary/pos_matcher.h"
 #include "request/conversion_request.h"
+#include "storage/existence_filter.h"
 #include "testing/gunit.h"
 #include "testing/mozctest.h"
 
@@ -127,6 +128,45 @@ class CollocationRewriterTest : public testing::TestWithTempUserProfile {
  private:
   std::unique_ptr<CollocationRewriter> collocation_rewriter_;
 };
+
+TEST_F(CollocationRewriterTest, KeepSpanningAlternativesBelowTop) {
+  using collocation_rewriter_internal::CollocationFilter;
+  using collocation_rewriter_internal::SuppressionFilter;
+  auto pairs = storage::ExistenceFilterBuilder::CreateOptimal(1024, 1);
+  auto empty = storage::ExistenceFilterBuilder::CreateOptimal(1024, 1);
+  pairs.Insert("星綿澄羽");
+  CollocationRewriter rewriter(pos_matcher_, CollocationFilter(pairs.Build()),
+                               SuppressionFilter(empty.Build()));
+  for (int side : {0, 1, 2}) {
+    for (int span : {1, 2}) {
+      SCOPED_TRACE(side);
+      SCOPED_TRACE(span);
+      Segments segments;
+      auto append = [&](const char* key, const char* value) {
+        auto* seg = segments.add_segment();
+        seg->set_key(key);
+        auto* c = seg->add_candidate();
+        c->key = c->content_key = key;
+        c->value = c->content_value = value;
+        c->lid = c->rid = pos_matcher_.GetUnknownId();
+        return seg;
+      };
+      auto* left = append("ぬぽ", side == 0 ? "星雫" : "星綿");
+      if (side == 2) left->set_segment_type(Segment::HISTORY);
+      auto* right = append("らむ", side == 0 ? "澄羽" : "澄晶");
+      append("ぬぺ", "雫綿");
+      Segment* target = side == 0 ? left : right;
+      auto* match = target->add_candidate();
+      *match = target->candidate(0);
+      match->value = match->content_value = side == 0 ? "星綿" : "澄羽";
+      match->converted_segment_count = span;
+      const std::string original = target->candidate(0).value;
+      rewriter.Rewrite(ConversionRequest(), &segments);
+      EXPECT_EQ(target->candidate(0).value,
+                span == 1 ? match->value : original);
+    }
+  }
+}
 
 TEST_F(CollocationRewriterTest, NekowoKaitai) {
   // Make the following Segments:

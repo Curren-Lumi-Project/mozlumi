@@ -30,7 +30,9 @@
 #include "client/client.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,8 +43,11 @@
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
+#include "absl/time/time.h"
 #include "base/number_util.h"
 #include "base/strings/assign.h"
+#include "base/strings/pfchar.h"
+#include "base/system_util.h"
 #include "base/version.h"
 #include "client/character_renderability.h"
 #include "client/client_interface.h"
@@ -255,6 +260,65 @@ TEST_F(ClientTest, ConnectionError) {
   commands::SessionCommand command;
   output.Clear();
   EXPECT_FALSE(client_->SendCommand(command, &output));
+}
+
+TEST_F(ClientTest, RepeatedCallFailureLeavesProfileUnchanged) {
+  class FailingClient : public IPCClientMock {
+   public:
+    FailingClient(IPCClientFactoryMock* factory, int* attempts)
+        : IPCClientMock(factory), attempts_(attempts) {
+      set_connection(true);
+      set_server_protocol_version(IPC_PROTOCOL_VERSION);
+    }
+
+    bool Call(absl::string_view request, std::string* response,
+              absl::Duration) override {
+      commands::Input input;
+      if (!input.ParseFromArray(request.data(), request.size())) return false;
+      if (input.type() == commands::Input::SEND_KEY) {
+        ++*attempts_;
+        return false;
+      }
+      commands::Output output;
+      output.set_id(123);
+      output.set_error_code(commands::Output::SESSION_SUCCESS);
+      return output.SerializeToString(response);
+    }
+
+   private:
+    int* attempts_;
+  };
+  class Factory : public IPCClientFactoryMock {
+   public:
+    using IPCClientFactoryMock::NewClient;
+    std::unique_ptr<IPCClientInterface> NewClient(
+        absl::string_view, absl::string_view) override {
+      return std::make_unique<FailingClient>(this, &attempts);
+    }
+    int attempts = 0;
+  };
+
+  const auto files = [] {
+    std::set<std::filesystem::path> result;
+    for (const auto& entry : std::filesystem::directory_iterator(
+             to_pfstring(SystemUtil::GetUserProfileDirectory()))) {
+      result.insert(entry.path());
+    }
+    return result;
+  };
+  Factory factory;
+  ASSERT_TRUE(SetupConnection(123));
+  client_->SetIPCClientFactory(&factory);
+  commands::KeyEvent key;
+  key.set_key_code('p');
+  commands::Context context;
+  context.set_preceding_text("星綿澄羽");
+  commands::Output output;
+  const auto before = files();
+  EXPECT_FALSE(client_->SendKeyWithContext(key, context, &output));
+  EXPECT_EQ(factory.attempts, 2);
+  EXPECT_EQ(files(), before);
+  client_->SetIPCClientFactory(client_factory_.get());
 }
 
 TEST_F(ClientTest, ClearHistoryPropagatesServerFailure) {

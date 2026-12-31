@@ -33,7 +33,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <ios>
 #include <memory>
 #include <ostream>
 #include <string>
@@ -45,8 +44,6 @@
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
 #include "base/const.h"
-#include "base/file_stream.h"
-#include "base/file_util.h"
 #include "base/process.h"
 #include "base/system_util.h"
 #include "base/version.h"
@@ -232,27 +229,11 @@ bool Client::EnsureSession() {
   return true;
 }
 
-void Client::DumpQueryOfDeath() {
+void Client::DiscardQueryOfDeath() {
+  // Mozlumi: the playback history holds the typed keys and the text around the
+  // cursor. Never write it to a file. It is kept in memory for recovery only.
   LOG(ERROR) << "The playback history looks like a query of death";
-  constexpr char kFilename[] = "query_of_death.log";
-  constexpr char kLabel[] = "Query of Death";
-  DumpHistorySnapshot(kFilename, kLabel);
   ResetHistory();
-}
-
-void Client::DumpHistorySnapshot(const absl::string_view filename,
-                                 const absl::string_view label) const {
-  const std::string snapshot_file =
-      FileUtil::JoinPath(SystemUtil::GetUserProfileDirectory(), filename);
-  // open with append mode
-  OutputFileStream output(snapshot_file, std::ios::app);
-
-  output << "---- Start history snapshot for " << label << std::endl;
-  output << "Version " << Version::GetMozcVersion() << std::endl;
-  for (size_t i = 0; i < history_inputs_.size(); ++i) {
-    output << absl::StrCat(history_inputs_[i]);
-  }
-  output << "---- End history snapshot for " << label << std::endl;
 }
 
 void Client::PlaybackHistory() {
@@ -266,7 +247,7 @@ void Client::PlaybackHistory() {
   for (size_t i = 0; i < history_inputs_.size(); ++i) {
     history_inputs_[i].set_id(id_);
     if (!Call(history_inputs_[i], &output)) {
-      LOG(ERROR) << "playback history failed: " << history_inputs_[i];
+      LOG(ERROR) << "playback history failed";
       break;
     }
   }
@@ -411,20 +392,17 @@ bool Client::EnsureCallCommand(commands::Input *input,
       PlaybackHistory();
       InitInput(input);
 #ifdef DEBUG
-      // The debug binary dumps query of death at the first trial.
+      // The debug binary discards the history at the first trial.
       history_inputs_.push_back(*input);
-      DumpQueryOfDeath();
+      DiscardQueryOfDeath();
 #endif  // DEBUG
       // second trial
       if (!CallAndCheckVersion(*input, output)) {
 #ifndef DEBUG
         // if second trial failed, record the input
         history_inputs_.push_back(*input);
-        // Opt or release binaries refrain from dumping query of death
-        // at the first trial, but dumps it at the second trial.
-        //
-        // TODO(komatsu, taku): Should release binary dump query of death?
-        DumpQueryOfDeath();
+        // Opt or release binaries discard the history at the second trial.
+        DiscardQueryOfDeath();
 #endif  // DEBUG
         return false;
       }
@@ -707,7 +685,7 @@ bool Client::Call(const commands::Input &input, commands::Output *output) {
   }
 
   if (!client->Call(request, &response_, timeout_)) {
-    LOG(ERROR) << "Call failure" << input.DebugString();
+    LOG(ERROR) << "Call failure: " << input.type();
     if (client->GetLastIPCError() == IPC_TIMEOUT_ERROR) {
       server_status_ = SERVER_TIMEOUT;
     } else {
@@ -718,8 +696,8 @@ bool Client::Call(const commands::Input &input, commands::Output *output) {
   }
 
   if (!output->ParseFromString(response_)) {
-    LOG(ERROR) << "Parse failure of the result of the request:"
-               << input.DebugString();
+    LOG(ERROR) << "Parse failure of the result of the request: "
+               << input.type();
     server_status_ = SERVER_BROKEN_MESSAGE;
     return false;
   }

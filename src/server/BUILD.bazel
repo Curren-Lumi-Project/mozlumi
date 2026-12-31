@@ -35,6 +35,7 @@ load(
     "MOZC_TAGS",
     "mozc_cc_binary",
     "mozc_cc_library",
+    "mozc_cc_test",
     "mozc_macos_application",
     "mozc_select",
     "mozc_win32_cc_prod_binary",
@@ -88,15 +89,21 @@ mozc_win32_resource_from_template(
 
 mozc_cc_library(
     name = "mozc_server_lib",
-    srcs = [
-        "mozc_server.cc",
-        "mozc_server_main.cc",
-    ],
+    srcs = ["mozc_server_main.cc"],
+    deps = [":mozc_server_core"] + mozc_select(
+        windows = ["//base/win32:winmain"],
+    ),
+)
+
+mozc_cc_library(
+    name = "mozc_server_core",
+    srcs = ["mozc_server.cc"],
     hdrs = [
         "mozc_server.h",
     ],
     copts = ["$(STACK_FRAME_UNLIMITED)"],  # mozc_server.cc
     deps = [
+        "//base:file_util",
         "//base:init_mozc",
         "//base:process_mutex",
         "//base:run_level",
@@ -108,9 +115,22 @@ mozc_cc_library(
         "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/log",
         "@com_google_absl//absl/log:check",
-    ] + mozc_select(
-        windows = ["//base/win32:winmain"],
-    ),
+        "@com_google_absl//absl/status",
+    ],
+)
+
+mozc_cc_test(
+    name = "mozc_server_test",
+    size = "small",
+    srcs = ["mozc_server_test.cc"],
+    deps = [
+        ":mozc_server_core",
+        "//base:file_util",
+        "//base:system_util",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+        "@com_google_absl//absl/status",
+    ],
 )
 
 mozc_macos_application(

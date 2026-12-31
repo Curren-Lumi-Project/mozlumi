@@ -37,6 +37,8 @@
 #include "absl/flags/flag.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
+#include "absl/status/status.h"
+#include "base/file_util.h"
 #include "base/init_mozc.h"
 #include "base/process_mutex.h"
 #include "base/run_level.h"
@@ -91,7 +93,7 @@ void InitMozcAndMozcServer(const char *arg0, int *argc, char ***argv,
   }
 }
 
-int MozcServer::Run() {
+int MozcServer::RunWithSessionLoop(int (*loop)()) {
   std::string mutex_name = "server";
   mozc::ProcessMutex mutex(mutex_name);
   if (!mutex.Lock()) {
@@ -99,7 +101,18 @@ int MozcServer::Run() {
     return -1;
   }
 
-  {
+  // Mozlumi: remove a file which older versions could leave here.
+  if (const absl::Status s = FileUtil::UnlinkIfExists(FileUtil::JoinPath(
+          SystemUtil::GetUserProfileDirectory(), "query_of_death.log"));
+      !s.ok()) {
+    LOG(WARNING) << "Cannot remove the old file: " << s;
+  }
+
+  return loop();
+}
+
+int MozcServer::Run() {
+  return RunWithSessionLoop([] {
     std::unique_ptr<mozc::SessionServer> session_server =
         std::make_unique<mozc::SessionServer>();
     g_session_server = session_server.get();
@@ -123,9 +136,8 @@ int MozcServer::Run() {
     // Wait until the session server thread finishes.
     g_session_server->Wait();
 #endif  // defined(_WIN32)
-  }
-
-  return 0;
+    return 0;
+  });
 }
 
 int MozcServer::Finalize() {
